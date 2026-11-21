@@ -700,3 +700,61 @@ export function Personalizar<Id extends string, Filtros extends object>({
     </>
   )
 }
+
+// ----------------------------------------------------------------------------------------------------------------------------------------------
+// v9.6c: a rosca (o "Atraso por tempo" do desenho aprovado). Desenhada à mão em SVG (um círculo por fatia), fora do leitor de tela: os mesmos
+// números estão escritos ao lado e na tabela do cartão.
+// ----------------------------------------------------------------------------------------------------------------------------------------------
+export function Rosca({
+  fatias,
+  centro,
+  className,
+}: {
+  fatias: { nome: string; valor: number; cor: string }[]
+  centro?: ReactNode
+  className?: string
+}) {
+  const total = fatias.reduce((soma, f) => soma + Math.max(0, f.valor), 0)
+  const comValor = fatias.filter((f) => f.valor > 0)
+  // um respiro entre as fatias quando há mais de uma
+  const respiro = comValor.length > 1 ? 1 : 0
+  let inicio = 0
+  return (
+    <div aria-hidden="true" className={cn('relative aspect-square', className)}>
+      <svg viewBox="0 0 42 42" className="h-full w-full -rotate-90">
+        <circle
+          cx="21"
+          cy="21"
+          r="15.9155"
+          fill="none"
+          stroke="hsl(var(--muted))"
+          strokeWidth="6"
+        />
+        {total > 0 &&
+          comValor.map((f) => {
+            const parte = (f.valor / total) * 100
+            const desenho = (
+              <circle
+                key={f.nome}
+                cx="21"
+                cy="21"
+                r="15.9155"
+                fill="none"
+                stroke={f.cor}
+                strokeWidth="6"
+                strokeDasharray={`${Math.max(0.5, parte - respiro)} ${100 - Math.max(0.5, parte - respiro)}`}
+                strokeDashoffset={-inicio}
+              />
+            )
+            inicio += parte
+            return desenho
+          })}
+      </svg>
+      {centro && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+          {centro}
+        </div>
+      )}
+    </div>
+  )
+}

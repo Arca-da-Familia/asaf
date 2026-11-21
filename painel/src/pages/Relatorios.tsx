@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useSearchParams } from 'react-router'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { useId, useState } from 'react'
 
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -26,6 +26,9 @@ import { Abas } from '@/components/ui/abas'
 // contas do exercício, versionada, com o parecer do Conselho Fiscal (v2.6) já emitido anexado.
 // Exportação contábil pro contador é a FASE 17, já contemplada no desenho desde a v3.0; versão
 // pública em /transparencia/ é a FASE 5/12.7, ainda não existe - por ora só a gestão interna.
+// v9.6c: os Relatórios viraram um painel de gráficos (RelatoriosPainel.tsx); estas são as tabelas completas, uma por aba, no endereço
+// /financeiro/relatorios/tabela/<relatório>. O "Ver a tabela" de cada gráfico chega aqui com o mesmo período (`?de=AAAA-MM-DD&ate=AAAA-MM-DD`) e a
+// conta (`?conta=`), que viram o período e a conta de partida de cada tabela (dali em diante, a pessoa muda como antes).
 function formatarReais(valor: number): string {
   return new Intl.NumberFormat('pt-BR', {
     style: 'currency',
@@ -41,9 +44,19 @@ function hojeIso(): string {
   return new Date().toISOString().slice(0, 19)
 }
 
+// a data que veio no endereço (só AAAA-MM-DD; o resto é ignorado e vale o período de sempre)
+function dataDoEndereco(valor: string | null): string | null {
+  return valor && /^\d{4}-\d{2}-\d{2}$/.test(valor) ? valor : null
+}
+
 function useFiltroPeriodo() {
-  const [dataInicio, setDataInicio] = useState(primeiroDiaDoAno())
-  const [dataFim, setDataFim] = useState(hojeIso())
+  const [parametros] = useSearchParams()
+  const de = dataDoEndereco(parametros.get('de'))
+  const ate = dataDoEndereco(parametros.get('ate'))
+  const [dataInicio, setDataInicio] = useState(
+    de ? `${de}T00:00:00` : primeiroDiaDoAno(),
+  )
+  const [dataFim, setDataFim] = useState(ate ? `${ate}T23:59:59` : hojeIso())
   return { dataInicio, setDataInicio, dataFim, setDataFim }
 }
 
@@ -383,7 +396,11 @@ function SecaoExtratoContaFinanceira() {
     queryKey: ['contas-financeiras'],
     queryFn: listarContasFinanceiras,
   })
-  const [idContaFinanceira, setIdContaFinanceira] = useState<number>(0)
+  const [parametros] = useSearchParams()
+  const [idContaFinanceira, setIdContaFinanceira] = useState<number>(() => {
+    const conta = Number(parametros.get('conta'))
+    return Number.isInteger(conta) && conta > 0 ? conta : 0
+  })
   const { data: extrato, error: erroExtrato } = useQuery({
     queryKey: ['relatorio-extrato-conta-financeira', idContaFinanceira],
     queryFn: () => obterExtratoContaFinanceira(idContaFinanceira),
@@ -642,26 +659,43 @@ function SecaoPadroesSuspeitos() {
   )
 }
 
+const RELATORIOS_EM_TABELA = [
+  'balancete',
+  'receitas-despesas',
+  'inadimplencia',
+  'extrato',
+  'por-projeto',
+  'padroes-suspeitos',
+  'prestacao-de-contas',
+]
+
 export function RelatoriosPage() {
-  const [parametros, setParametros] = useSearchParams()
-  const aba = parametros.get('relatorio') ?? 'balancete'
+  const [parametros] = useSearchParams()
+  const { relatorio } = useParams()
+  const navegar = useNavigate()
+  // v9.6c: o relatório vem do endereço (/financeiro/relatorios/tabela/inadimplencia); o `?relatorio=` de antes ainda vale
+  const pedido = relatorio ?? parametros.get('relatorio') ?? 'balancete'
+  const aba = RELATORIOS_EM_TABELA.includes(pedido) ? pedido : 'balancete'
   function mudarDeAba(chave: string) {
-    setParametros(
-      (p) => {
-        p.set('relatorio', chave)
-        return p
+    const resto = new URLSearchParams(parametros)
+    resto.delete('relatorio')
+    const query = resto.toString()
+    navegar(
+      `/financeiro/relatorios/tabela/${chave}${query ? `?${query}` : ''}`,
+      {
+        replace: true,
       },
-      { replace: true },
     )
   }
   return (
     <>
       <PageHeader
-        titulo="Relatórios"
-        descricao="Balancete, receitas x despesas, inadimplência, extrato por conta financeira, por projeto e prestação de contas do exercício."
+        titulo="Relatórios em tabela"
+        descricao="Balancete, receitas x despesas, inadimplência, extrato por conta financeira, por projeto, padrões suspeitos e prestação de contas do exercício."
         trilha={[
           { rotulo: 'Financeiro', href: '/financeiro' },
-          { rotulo: 'Relatórios' },
+          { rotulo: 'Relatórios', href: '/financeiro/relatorios' },
+          { rotulo: 'Em tabela' },
         ]}
       />
       {/* v9.3o (a tela tinha 16 alturas de notebook): um relatório por aba, com a aba no endereço (`?relatorio=inadimplencia`). As abas ficam todas

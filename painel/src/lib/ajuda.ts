@@ -228,7 +228,19 @@ export const AJUDA: Record<string, AjudaDaTela> = {
   },
   '/financeiro/relatorios': {
     paraQue:
-      'Os relatórios do Financeiro, um por aba: balancete, receitas e despesas, inadimplência, extrato por conta, por projeto, padrões suspeitos e prestação de contas.',
+      'O retrato do dinheiro da associação em gráficos: quanto entrou, quanto saiu, o que sobrou, as mensalidades em atraso, para onde foi o dinheiro e o saldo de cada projeto.',
+    passos: [
+      'Escolha o "Período", a "Conta financeira" e a "Destinação" no alto; os números e os gráficos mudam na hora.',
+      '"Ver a tabela", em cada gráfico, abre o relatório completo com o mesmo período; "Ver as tabelas" abre todos.',
+      '"Personalizar" escolhe o que aparece e em que ordem; "Guardar" deixa assim para você, neste navegador.',
+      'No notebook, "Apresentar" mostra um assunto por tela, como slides, para a reunião: as setas do teclado trocam o assunto e o Esc sai.',
+    ],
+    atencao:
+      'O atraso mostra só quantos associados e quanto, por tempo de atraso: nenhum nome aparece nos gráficos nem na apresentação.',
+  },
+  '/financeiro/relatorios/tabela/:relatorio': {
+    paraQue:
+      'Os relatórios completos do Financeiro, um por aba: balancete, receitas e despesas, inadimplência, extrato por conta, por projeto, padrões suspeitos e prestação de contas.',
     passos: [
       'Clique na aba do relatório que quer ver.',
       'Em "Balancete", "Receitas x despesas" e "Por projeto", ajuste o período em "De" e "Até".',
@@ -422,5 +434,15 @@ export const AJUDA: Record<string, AjudaDaTela> = {
 /** A ajuda da tela no endereço `caminho`: a da chave exata ou, para endereço com número, a da chave com `:id`. */
 export function ajudaDaTela(caminho: string): AjudaDaTela | undefined {
   const limpo = caminho.replace(/\/+$/, '') || '/'
-  return AJUDA[limpo] ?? AJUDA[limpo.replace(/\/\d+(?=\/|$)/g, '/:id')]
+  return (
+    AJUDA[limpo] ??
+    AJUDA[limpo.replace(/\/\d+(?=\/|$)/g, '/:id')] ??
+    // v9.6c: as tabelas dos Relatórios têm o nome do relatório no endereço (/financeiro/relatorios/tabela/balancete)
+    AJUDA[
+      limpo.replace(
+        /^\/financeiro\/relatorios\/tabela\/[\w-]+$/,
+        '/financeiro/relatorios/tabela/:relatorio',
+      )
+    ]
+  )
 }

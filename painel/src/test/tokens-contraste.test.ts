@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
+import { CORES, CORES_DAS_SERIES } from '@/lib/painel-de-graficos'
+
 // Guarda do contraste (WCAG AA, 4,5:1 para texto) da identidade visual — lê a FONTE ÚNICA
 // (`design/tokens.css`), a mesma que o site e o painel consomem, e calcula cada par texto/fundo
 // nos dois temas. Existe porque o axe do painel roda em jsdom, que NÃO calcula contraste: o
@@ -154,4 +156,58 @@ describe('contraste dos tokens de design (WCAG AA 4,5:1)', () => {
       })
     }
   }
+})
+
+// v9.6c: as cores das séries dos gráficos (os painéis dos Associados e dos Relatórios do Financeiro e o Modo apresentação) contra o cartão e o fundo
+// do painel, nos dois temas: 3:1 (WCAG 1.4.11, parte gráfica; o número vai sempre escrito ao lado ou na tabela). E a lista usada nas telas (CORES, que o
+// Tailwind precisa ver por extenso) tem de ser a mesma conferida aqui.
+function hexParaHsl(hex: string): Hsl {
+  const [r, g, b] = [1, 3, 5].map(
+    (i) => parseInt(hex.slice(i, i + 2), 16) / 255,
+  ) as [number, number, number]
+  const maior = Math.max(r, g, b)
+  const menor = Math.min(r, g, b)
+  const l = (maior + menor) / 2
+  if (maior === menor) return [0, 0, l * 100]
+  const d = maior - menor
+  const s = l > 0.5 ? d / (2 - maior - menor) : d / (maior + menor)
+  const h =
+    maior === r
+      ? ((g - b) / d + (g < b ? 6 : 0)) * 60
+      : maior === g
+        ? ((b - r) / d + 2) * 60
+        : ((r - g) / d + 4) * 60
+  return [h, s * 100, l * 100]
+}
+
+describe('as cores das séries dos gráficos (3:1 contra o cartão e o fundo do painel)', () => {
+  const casos = [
+    ['claro', 'painel', CORES_DAS_SERIES.claro],
+    ['escuro', 'painel escuro', CORES_DAS_SERIES.escuro],
+  ] as const
+  for (const [nome, tema, cores] of casos) {
+    for (const [serie, hex] of Object.entries(cores)) {
+      for (const fundo of ['card', 'background'] as const) {
+        it(`${nome}: ${serie} (${hex}) sobre ${fundo}`, () => {
+          const c = contraste(hexParaHsl(hex), temas[tema][fundo]!)
+          expect(
+            c,
+            `${serie} sobre ${fundo} no tema ${nome}: ${c.toFixed(2)}:1`,
+          ).toBeGreaterThanOrEqual(3)
+        })
+      }
+      it(`${nome}: ${serie} está na lista das telas`, () => {
+        const prefixo = nome === 'escuro' ? 'dark:' : ' '
+        expect(` ${CORES}`).toContain(`${prefixo}[--${serie}:${hex}]`)
+      })
+    }
+  }
+
+  it('o conversor de cor confere com valores conhecidos (teste do teste)', () => {
+    expect(contraste(hexParaHsl('#000000'), hexParaHsl('#ffffff'))).toBeCloseTo(
+      21,
+      0,
+    )
+    expect(hexParaHsl('#ff0000')).toEqual([0, 100, 50])
+  })
 })

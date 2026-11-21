@@ -45,6 +45,18 @@ const RelatoriosPage = lazy(() =>
     default: m.RelatoriosPage,
   })),
 )
+// v9.6c: os Relatórios do Financeiro viraram um painel de gráficos (as tabelas de antes ficam em /financeiro/relatorios/tabela/...) e ganharam o
+// Modo apresentação, fora do menu (tela inteira, para o notebook ou o telão)
+const RelatoriosPainelPage = lazy(() =>
+  carregarTela(() => import('@/pages/RelatoriosPainel')).then((m) => ({
+    default: m.RelatoriosPainelPage,
+  })),
+)
+const RelatoriosApresentacaoPage = lazy(() =>
+  carregarTela(() => import('@/pages/RelatoriosApresentacao')).then((m) => ({
+    default: m.RelatoriosApresentacaoPage,
+  })),
+)
 const DocumentosEmitidosPage = lazy(() =>
   carregarTela(() => import('@/pages/DocumentosEmitidos')).then((m) => ({
     default: m.DocumentosEmitidosPage,
@@ -605,6 +617,26 @@ function App() {
               </RequireAuth>
             }
           />
+          {/* v9.6c - o Modo apresentação dos Relatórios ocupa a tela inteira, sem o menu (é para a reunião); com login, segundo passo e a mesma
+          permissão dos Relatórios (quem opera ou quem só audita o Financeiro) */}
+          <Route
+            path="/financeiro/relatorios/apresentar"
+            element={
+              <RequireAuth>
+                <RequireSenhaDefinitiva>
+                  <RequireMfa>
+                    <RequireAnyPermission
+                      permissions={['financeiro', 'financeiro_auditar']}
+                    >
+                      <ErrorBoundary tituloModulo="Apresentação">
+                        <RelatoriosApresentacaoPage />
+                      </ErrorBoundary>
+                    </RequireAnyPermission>
+                  </RequireMfa>
+                </RequireSenhaDefinitiva>
+              </RequireAuth>
+            }
+          />
           <Route
             path="/trocar-senha"
             element={
@@ -1035,6 +1067,14 @@ function App() {
               />
               <Route
                 path="relatorios"
+                element={
+                  <ErrorBoundary tituloModulo="Relatórios">
+                    <RelatoriosPainelPage />
+                  </ErrorBoundary>
+                }
+              />
+              <Route
+                path="relatorios/tabela/:relatorio"
                 element={
                   <ErrorBoundary tituloModulo="Relatórios">
                     <RelatoriosPage />
