@@ -1,0 +1,189 @@
+import {
+  criarPersonalizacao,
+  type ArranjoDe,
+  type GraficoDe,
+} from '@/lib/graficos-personalizados'
+import { limitesDoMes, mesDeHoje, somarMeses } from '@/lib/meses'
+
+// v9.6c - os Relatórios do Financeiro como painel de gráficos (desenho escolhido pelo Presidente, "Painel de gráficos com filtros e 'Personalizar'"):
+// o catálogo dos gráficos, os períodos do filtro, a guarda do "Personalizar" (por pessoa, como nos Associados, numa chave própria) e o caminho de cada
+// gráfico até a sua tabela completa. Os valores vêm prontos do servidor (GET /api/financeiro/painel): aqui só se escreve em reais.
+
+export type IdDoGraficoDoFinanceiro =
+  'mes' | 'despesas' | 'atraso' | 'projetos' | 'saldo' | 'receitas'
+
+// na ordem do painel padrão: os quatro do desenho aprovado em cima; o saldo e "De onde veio" (que o Presidente mandou do Início para cá) ficam para
+// quem quiser ligar no "Personalizar"
+export const CATALOGO_DO_FINANCEIRO: GraficoDe<IdDoGraficoDoFinanceiro>[] = [
+  {
+    id: 'mes',
+    titulo: 'Entradas e saídas por mês',
+    explica: 'Quanto entrou e quanto saiu em cada mês do período',
+    largo: true,
+    padrao: true,
+  },
+  {
+    id: 'despesas',
+    titulo: 'Para onde foi o dinheiro',
+    explica: 'As despesas do período, das maiores para as menores',
+    largo: true,
+    padrao: true,
+  },
+  {
+    id: 'atraso',
+    titulo: 'Atraso por tempo',
+    explica:
+      'Quantos associados têm mensalidade em atraso, por tempo de atraso',
+    largo: true,
+    padrao: true,
+  },
+  {
+    id: 'projetos',
+    titulo: 'Projetos · saldo',
+    explica: 'O que sobrou (ou faltou) em cada projeto até o fim do período',
+    largo: true,
+    padrao: true,
+  },
+  {
+    id: 'saldo',
+    titulo: 'Saldo no fim de cada mês',
+    explica: 'O dinheiro nas contas no último dia de cada mês',
+    largo: true,
+    padrao: false,
+  },
+  {
+    id: 'receitas',
+    titulo: 'De onde veio o dinheiro',
+    explica: 'As receitas do período, das maiores para as menores',
+    largo: true,
+    padrao: false,
+  },
+]
+
+export const CAMPOS_DE_FILTRO_DO_FINANCEIRO = [
+  'periodo',
+  'conta',
+  'centro',
+] as const
+
+export type FiltrosDoFinanceiro = {
+  periodo?: string
+  conta?: string
+  centro?: string
+}
+
+export type ArranjoDoFinanceiro = ArranjoDe<
+  IdDoGraficoDoFinanceiro,
+  FiltrosDoFinanceiro
+>
+
+export const personalizacaoDoFinanceiro = criarPersonalizacao(
+  'asaf.graficos-financeiro',
+  CATALOGO_DO_FINANCEIRO,
+  CAMPOS_DE_FILTRO_DO_FINANCEIRO,
+)
+
+// ----------------------------------------------------------------------------------------------------------------------------------------------
+// o período do filtro: sempre meses inteiros (o servidor soma do primeiro dia do mês inicial ao último dia do mês final)
+// ----------------------------------------------------------------------------------------------------------------------------------------------
+export type PeriodoDoFinanceiro = {
+  valor: string
+  nome: string
+  curto: string
+}
+
+export const PERIODOS_DO_FINANCEIRO: PeriodoDoFinanceiro[] = [
+  { valor: 'este-mes', nome: 'Este mês', curto: 'este mês' },
+  { valor: '3', nome: 'Últimos 3 meses', curto: '3 meses' },
+  { valor: '6', nome: 'Últimos 6 meses', curto: '6 meses' },
+  { valor: '12', nome: 'Últimos 12 meses', curto: '12 meses' },
+  { valor: 'este-ano', nome: 'Este ano', curto: 'este ano' },
+  { valor: 'ano-passado', nome: 'Ano passado', curto: 'ano passado' },
+]
+
+export const PERIODO_PADRAO_DO_FINANCEIRO = '6'
+
+export function periodoDoFinanceiro(valor: string | null | undefined) {
+  return (
+    PERIODOS_DO_FINANCEIRO.find((p) => p.valor === valor) ??
+    PERIODOS_DO_FINANCEIRO.find(
+      (p) => p.valor === PERIODO_PADRAO_DO_FINANCEIRO,
+    )!
+  )
+}
+
+/** O mês inicial e o final (AAAA-MM) do período escolhido, contados a partir do mês de hoje. */
+export function mesesDoPeriodo(
+  valor: string,
+  hoje = mesDeHoje(),
+): { de: string; ate: string } {
+  const ano = hoje.slice(0, 4)
+  switch (valor) {
+    case 'este-mes':
+      return { de: hoje, ate: hoje }
+    case '3':
+      return { de: somarMeses(hoje, -2), ate: hoje }
+    case '12':
+      return { de: somarMeses(hoje, -11), ate: hoje }
+    case 'este-ano':
+      return { de: `${ano}-01`, ate: hoje }
+    case 'ano-passado':
+      return { de: `${Number(ano) - 1}-01`, ate: `${Number(ano) - 1}-12` }
+    default:
+      return { de: somarMeses(hoje, -5), ate: hoje }
+  }
+}
+
+// ----------------------------------------------------------------------------------------------------------------------------------------------
+// reais
+// ----------------------------------------------------------------------------------------------------------------------------------------------
+const REAIS = new Intl.NumberFormat('pt-BR', {
+  style: 'currency',
+  currency: 'BRL',
+})
+const REAIS_SEM_CENTAVOS = new Intl.NumberFormat('pt-BR', {
+  style: 'currency',
+  currency: 'BRL',
+  maximumFractionDigits: 0,
+})
+
+/** "R$ 1.234,56" */
+export const reais = (valor: number) => REAIS.format(valor)
+
+/** O eixo dos gráficos: "R$ 800", "R$ 1,2 mil", "R$ 3,4 mi" (o valor exato fica na dica e na tabela). */
+export function reaisNoEixo(valor: number): string {
+  const absoluto = Math.abs(valor)
+  if (absoluto >= 1_000_000)
+    return `R$ ${(valor / 1_000_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi`
+  if (absoluto >= 1_000)
+    return `R$ ${(valor / 1_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mil`
+  return REAIS_SEM_CENTAVOS.format(valor)
+}
+
+// ----------------------------------------------------------------------------------------------------------------------------------------------
+// "Ver a tabela": cada gráfico leva à tabela completa de onde os números saem, com o mesmo período
+// ----------------------------------------------------------------------------------------------------------------------------------------------
+export const TABELA_DO_GRAFICO: Record<IdDoGraficoDoFinanceiro, string> = {
+  mes: 'receitas-despesas',
+  despesas: 'receitas-despesas',
+  receitas: 'receitas-despesas',
+  atraso: 'inadimplencia',
+  projetos: 'por-projeto',
+  saldo: 'balancete',
+}
+
+/** O endereço da tabela de um relatório, com o período (do primeiro dia do mês inicial ao último dia do mês final) e a conta, quando há. */
+export function enderecoDaTabela(
+  relatorio: string,
+  periodo?: { de: string; ate: string },
+  idConta?: string,
+): string {
+  const params = new URLSearchParams()
+  if (periodo) {
+    params.set('de', limitesDoMes(periodo.de).inicio)
+    params.set('ate', limitesDoMes(periodo.ate).fim)
+  }
+  if (idConta) params.set('conta', idConta)
+  const query = params.toString()
+  return `/financeiro/relatorios/tabela/${relatorio}${query ? `?${query}` : ''}`
+}
