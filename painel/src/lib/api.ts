@@ -7275,3 +7275,61 @@ export function cadastrarVoluntarioDoAtendimento(
     method: 'POST',
   })
 }
+
+// ---------------------------------------------------------------------------
+// v9.6c - o painel de gráficos dos Relatórios do Financeiro e o Modo apresentação: só somas e contagens (nenhum nome), calculadas no servidor. Leem
+// quem opera (`financeiro`) e quem só audita (`financeiro_auditar`). Os meses `de` e `ate` (AAAA-MM; sem eles, os últimos 6 meses), a conta
+// financeira e o centro de custo filtram; o que está em atraso é sempre o de hoje.
+// ---------------------------------------------------------------------------
+export type FiltrosDoPainelFinanceiro = {
+  de?: string
+  ate?: string
+  idContaFinanceira?: number
+  idCentroCusto?: number
+}
+
+export type ValorNomeado = { nome: string; valor: number }
+
+export type PainelFinanceiro = {
+  hoje: string
+  periodo: { de: string; ate: string; meses: number }
+  filtros: {
+    id_conta_financeira: number | null
+    id_centro_custo: number | null
+  }
+  filtros_disponiveis: {
+    contas_financeiras: { id: number; nome: string }[]
+    centros_de_custo: { id: number; nome: string }[]
+  }
+  numeros: {
+    saldo: number
+    entrou: number
+    saiu: number
+    resultado: number
+    em_atraso: { valor: number; associados: number; titulos: number }
+  }
+  por_mes: {
+    mes: string
+    entradas: number
+    saidas: number
+    saldo_no_fim: number
+  }[]
+  despesas_por_categoria: ValorNomeado[]
+  receitas_por_origem: ValorNomeado[]
+  atraso_por_faixa: { faixa: string; associados: number; valor: number }[]
+  projetos: { nome: string; entradas: number; saidas: number; saldo: number }[]
+}
+
+export function obterPainelFinanceiro(
+  filtros: FiltrosDoPainelFinanceiro = {},
+): Promise<PainelFinanceiro> {
+  const params = new URLSearchParams()
+  if (filtros.de) params.set('de', filtros.de)
+  if (filtros.ate) params.set('ate', filtros.ate)
+  if (filtros.idContaFinanceira)
+    params.set('id_conta_financeira', String(filtros.idContaFinanceira))
+  if (filtros.idCentroCusto)
+    params.set('id_centro_custo', String(filtros.idCentroCusto))
+  const query = params.toString()
+  return apiFetch(`/api/financeiro/painel${query ? `?${query}` : ''}`)
+}

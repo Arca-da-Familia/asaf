@@ -23,6 +23,7 @@ NAO_SAO_LISTA = (
         "/api/instituicao/", "/api/configuracoes/", "/api/espacos/ocupacao-mapa-calor", "/api/fluxo-de-caixa/",
         "/api/relatorios/balancete", "/api/relatorios/inadimplencia", "/api/relatorios/por-projeto", "/api/relatorios/receitas-despesas",
         "/api/relatorios/receitas-despesas-por-centro-custo",
+        "/api/financeiro/painel",  # v9.6c: o painel de gráficos dos Relatórios e a apresentação (só somas e contagens)
         "/api/privacidade/encarregado", "/api/privacidade/inventario", "/api/privacidade/inventario-pdf", "/api/privacidade/inventario-planilha",
         "/api/privacidade/revisao-anual", "/api/privacidade/textos-de-privacidade", "/api/privacidade/solicitacoes-do-titular/relatorio",
         "/api/privacidade/titulares/relatorio",
