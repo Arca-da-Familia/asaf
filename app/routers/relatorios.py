@@ -147,3 +147,19 @@ def escrever_apresentacao(ano: int, dados: ApresentacaoDoRelatorio, request: Req
     )
     documentos_institucionais.gravar_texto_gerado(db, doc, corpo, novos)
     return {"id_documento": doc.id_documento, "situacao": doc.situacao, "versao": doc.versao}
+
+
+# ==========================================
+# v9.6c - O PAINEL DE GRÁFICOS DOS RELATÓRIOS E O MODO APRESENTAÇÃO
+# ==========================================
+@router.get("/api/financeiro/painel", summary="Os números e os gráficos dos Relatórios do Financeiro e do Modo apresentação: só somas e contagens, nenhum nome")
+def painel_financeiro_endpoint(
+    de: Optional[str] = None, ate: Optional[str] = None, id_conta_financeira: Optional[int] = None, id_centro_custo: Optional[int] = None,
+    db: Session = Depends(get_db), _usuario=Depends(_permissao_leitura_financeira),
+):
+    """Leitura de quem opera (`financeiro`) e de quem só audita (`financeiro_auditar`, o Conselho Fiscal), como os relatórios em tabela. Os meses
+    `de` e `ate` (AAAA-MM; sem eles, os últimos 6 meses), a conta financeira e o centro de custo filtram; o que está em atraso é sempre o de hoje.
+    O que cada número significa está em `app/services/painel_financeiro.py`."""
+    from app.services import painel_financeiro
+
+    return painel_financeiro.painel(db, de=de, ate=ate, id_conta_financeira=id_conta_financeira, id_centro_custo=id_centro_custo)
