@@ -1,20 +1,23 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { axe } from 'jest-axe'
 import { MemoryRouter, useLocation } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as api from '@/lib/api'
+import { nomeDoMes, somarMeses } from '@/lib/meses'
 import { TitulosPage } from '@/pages/Titulos'
+
+import { tituloDetalhado } from './fabricas-titulos'
 
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
-  listarTitulos: vi.fn(),
+  listarTitulosDoMes: vi.fn(),
   resumirTitulos: vi.fn(),
   listarPlanoContas: vi.fn(),
-  listarAssociadosParaSelecao: vi.fn(),
-  listarFornecedores: vi.fn(),
+  listarCentrosCusto: vi.fn(),
+  obterTitulo: vi.fn(),
 }))
 
 function mesAtual() {
@@ -38,7 +41,12 @@ function desenhar(tipoFixo?: 'A Receber' | 'A Pagar', endereco = '/') {
 
 function Endereco() {
   const local = useLocation()
-  return <p data-testid="endereco">{local.search}</p>
+  return (
+    <p data-testid="endereco">
+      {local.pathname}
+      {local.search}
+    </p>
+  )
 }
 
 function ontem() {
@@ -46,24 +54,27 @@ function ontem() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-const titulo = (id: number) => ({
-  id_titulo: id,
-  tipo_titulo: 'A Receber',
-  id_associado: 1,
-  descricao: `Mensalidade ${id}`,
-  conta_contabil: 'Mensalidades',
-  beneficiario: 'Joana',
-  valor_original: 60,
-  saldo_devedor: 60,
-  data_vencimento: '2026-10-10',
-  status: 'Pendente',
-  competencia: null,
-  competencia_fim: null,
-})
+const titulo = (id: number): api.TituloDaLista =>
+  ({
+    id_titulo: id,
+    tipo_titulo: 'A Receber',
+    id_associado: 1,
+    id_fornecedor: null,
+    descricao: `Mensalidade ${id}`,
+    conta_contabil: 'Mensalidades',
+    beneficiario: 'Joana',
+    valor_original: 60,
+    saldo_devedor: 60,
+    data_vencimento: '2061-10-10',
+    status: 'Pendente',
+    em_atraso: false,
+    competencia: null,
+    competencia_fim: null,
+  }) as unknown as api.TituloDaLista
 
 beforeEach(() => {
   vi.resetAllMocks()
-  vi.mocked(api.listarTitulos).mockResolvedValue([titulo(1), titulo(2)])
+  vi.mocked(api.listarTitulosDoMes).mockResolvedValue([titulo(1), titulo(2)])
   vi.mocked(api.resumirTitulos).mockResolvedValue({
     total: 60,
     soma_original: 3600,
@@ -89,37 +100,61 @@ beforeEach(() => {
       tipo: 'Ativo',
     },
   ] as Awaited<ReturnType<typeof api.listarPlanoContas>>)
-  vi.mocked(api.listarAssociadosParaSelecao).mockResolvedValue([])
-  vi.mocked(api.listarFornecedores).mockResolvedValue([])
+  vi.mocked(api.listarCentrosCusto).mockResolvedValue([])
 })
 
 describe('Títulos: filtros por mês, categoria, texto e paginação', () => {
   it('começa no mês atual, na primeira página, com o resumo do que filtrou; passa no axe', async () => {
     const { container } = desenhar()
-    expect(await screen.findByText(/— Mensalidade 1/)).toBeInTheDocument()
-    expect(api.listarTitulos).toHaveBeenLastCalledWith(
+    expect(
+      await screen.findByRole('link', { name: 'Mensalidade 1' }),
+    ).toHaveAttribute('href', '/financeiro/titulos/1')
+    expect(api.listarTitulosDoMes).toHaveBeenLastCalledWith(
       expect.objectContaining({ mes: mesAtual(), pagina: 1, por_pagina: 25 }),
     )
+    // o Intl separa o R$ do número com um espaço que não quebra
     expect(
-      await screen.findByText(/60 título\(s\) · Original/),
+      await screen.findByText(
+        /^60 títulos · Original R\$\s3\.600,00 · Saldo em aberto R\$\s3\.000,00$/,
+      ),
     ).toBeInTheDocument()
-    expect(screen.getByLabelText('Mês de vencimento')).toHaveValue(mesAtual())
+    expect(screen.getByRole('group', { name: 'Mês' })).toHaveTextContent(
+      nomeDoMes(mesAtual()),
+    )
     expect(await axe(container)).toHaveNoViolations()
+  })
+
+  it('as setas do mês trocam o mês da consulta e o guardam no endereço', async () => {
+    const u = userEvent.setup()
+    desenhar()
+    await screen.findByRole('link', { name: 'Mensalidade 1' })
+    await u.click(screen.getByRole('button', { name: 'Mês anterior' }))
+    const anterior = somarMeses(mesAtual(), -1)
+    await waitFor(() =>
+      expect(api.listarTitulosDoMes).toHaveBeenLastCalledWith(
+        expect.objectContaining({ mes: anterior, pagina: 1 }),
+      ),
+    )
+    expect(screen.getByTestId('endereco')).toHaveTextContent(`?mes=${anterior}`)
+    expect(screen.getByRole('group', { name: 'Mês' })).toHaveTextContent(
+      nomeDoMes(anterior),
+    )
   })
 
   it('"Todo o período" tira o mês do filtro e dá para voltar ao mês atual', async () => {
     const u = userEvent.setup()
     desenhar()
-    await screen.findByText(/— Mensalidade 1/)
+    await screen.findByRole('link', { name: 'Mensalidade 1' })
     await u.click(screen.getByRole('button', { name: 'Todo o período' }))
     await waitFor(() =>
       expect(
-        vi.mocked(api.listarTitulos).mock.lastCall?.[0]?.mes,
+        vi.mocked(api.listarTitulosDoMes).mock.lastCall?.[0]?.mes,
       ).toBeUndefined(),
     )
+    expect(screen.queryByRole('group', { name: 'Mês' })).not.toBeInTheDocument()
     await u.click(screen.getByRole('button', { name: 'Voltar ao mês atual' }))
     await waitFor(() =>
-      expect(vi.mocked(api.listarTitulos).mock.lastCall?.[0]?.mes).toBe(
+      expect(vi.mocked(api.listarTitulosDoMes).mock.lastCall?.[0]?.mes).toBe(
         mesAtual(),
       ),
     )
@@ -128,19 +163,16 @@ describe('Títulos: filtros por mês, categoria, texto e paginação', () => {
   it('situação e categoria mudam a consulta e voltam para a página 1', async () => {
     const u = userEvent.setup()
     desenhar()
-    await screen.findByText(/— Mensalidade 1/)
-    await u.selectOptions(
-      screen.getByDisplayValue('Todas as situações'),
-      'Pago',
-    )
+    await screen.findByRole('link', { name: 'Mensalidade 1' })
+    await u.selectOptions(screen.getByLabelText('Situação'), 'Pago')
     await waitFor(() =>
-      expect(api.listarTitulos).toHaveBeenLastCalledWith(
+      expect(api.listarTitulosDoMes).toHaveBeenLastCalledWith(
         expect.objectContaining({ status: 'Pago', pagina: 1 }),
       ),
     )
     await u.selectOptions(screen.getByLabelText('Categoria'), '2')
     await waitFor(() =>
-      expect(api.listarTitulos).toHaveBeenLastCalledWith(
+      expect(api.listarTitulosDoMes).toHaveBeenLastCalledWith(
         expect.objectContaining({ status: 'Pago', id_conta_contabil: 2 }),
       ),
     )
@@ -149,14 +181,14 @@ describe('Títulos: filtros por mês, categoria, texto e paginação', () => {
   it('a busca por texto vai ao servidor depois de uma pausa', async () => {
     const u = userEvent.setup()
     desenhar()
-    await screen.findByText(/— Mensalidade 1/)
+    await screen.findByRole('link', { name: 'Mensalidade 1' })
     await u.type(
       screen.getByLabelText('Buscar por descrição, nome ou fornecedor'),
       'luz',
     )
     await waitFor(
       () =>
-        expect(api.listarTitulos).toHaveBeenLastCalledWith(
+        expect(api.listarTitulosDoMes).toHaveBeenLastCalledWith(
           expect.objectContaining({ busca: 'luz' }),
         ),
       { timeout: 3000 },
@@ -172,7 +204,7 @@ describe('Títulos: filtros por mês, categoria, texto e paginação', () => {
     ).toBeDisabled()
     await u.click(screen.getByRole('button', { name: 'Próxima página' }))
     await screen.findByText('Página 2 de 3')
-    expect(api.listarTitulos).toHaveBeenLastCalledWith(
+    expect(api.listarTitulosDoMes).toHaveBeenLastCalledWith(
       expect.objectContaining({ pagina: 2 }),
     )
     await u.click(screen.getByRole('button', { name: 'Página anterior' }))
@@ -180,7 +212,7 @@ describe('Títulos: filtros por mês, categoria, texto e paginação', () => {
   })
 
   it('sem títulos para o filtro, diz isso e não mostra paginação', async () => {
-    vi.mocked(api.listarTitulos).mockResolvedValue([])
+    vi.mocked(api.listarTitulosDoMes).mockResolvedValue([])
     vi.mocked(api.resumirTitulos).mockResolvedValue({
       total: 0,
       soma_original: 0,
@@ -192,47 +224,128 @@ describe('Títulos: filtros por mês, categoria, texto e paginação', () => {
     ).toBeInTheDocument()
     expect(screen.queryByText(/Página 1 de/)).not.toBeInTheDocument()
   })
+
+  it('"Em atraso" vem do servidor (o dia de Belém) e o valor tem o sinal de quem entra', async () => {
+    vi.mocked(api.listarTitulosDoMes).mockResolvedValue([
+      { ...titulo(1), em_atraso: true },
+      { ...titulo(2), status: 'Pago', saldo_devedor: 0 },
+    ])
+    desenhar()
+    const linhas = await screen.findAllByRole('row')
+    expect(within(linhas[1]!).getByText('Em atraso')).toBeInTheDocument()
+    expect(linhas[1]).toHaveTextContent(/entra\s*R\$\s60,00/)
+    expect(within(linhas[2]!).getByText('Pago')).toBeInTheDocument()
+    // o pago não tem baixa a dar
+    expect(
+      within(linhas[2]!).queryByRole('button', { name: /Baixar/ }),
+    ).not.toBeInTheDocument()
+  })
 })
 
-describe('Entradas e Saídas: uma página para cada', () => {
+describe('Entradas, Saídas e Todos: na mesma tela, com as três rotas (v9.6d)', () => {
+  it('os três botões do alto levam às três rotas, marcam onde se está e levam o mês junto', async () => {
+    desenhar('A Pagar', `/?mes=2061-03`)
+    const nav = await screen.findByRole('navigation', {
+      name: 'Entradas, saídas ou todos',
+    })
+    const links = within(nav).getAllByRole('link')
+    expect(links.map((l) => l.textContent)).toEqual([
+      'Entradas',
+      'Saídas',
+      'Todos',
+    ])
+    expect(links.map((l) => l.getAttribute('href'))).toEqual([
+      '/financeiro/entradas?mes=2061-03',
+      '/financeiro/saidas?mes=2061-03',
+      '/financeiro/titulos?mes=2061-03',
+    ])
+    expect(within(nav).getByRole('link', { name: 'Saídas' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+    expect(
+      within(nav).getByRole('link', { name: 'Entradas' }),
+    ).not.toHaveAttribute('aria-current')
+  })
+
   it('Entradas só pede a receber, só oferece categorias de receita e não tem o filtro de tipo', async () => {
     desenhar('A Receber')
     expect(
       await screen.findByRole('heading', { name: 'Entradas', level: 1 }),
     ).toBeInTheDocument()
-    expect(api.listarTitulos).toHaveBeenLastCalledWith(
+    expect(api.listarTitulosDoMes).toHaveBeenLastCalledWith(
       expect.objectContaining({ tipo_titulo: 'A Receber' }),
     )
-    expect(screen.queryByDisplayValue('Todos os tipos')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Tipo')).not.toBeInTheDocument()
     const categoria = screen.getByLabelText('Categoria')
     await waitFor(() => expect(categoria).toHaveTextContent('Mensalidades'))
     expect(categoria).not.toHaveTextContent('Despesas gerais')
+    // nas entradas, o Pix ao lado da baixa
+    expect(
+      await screen.findByRole('button', { name: 'Pix de Mensalidade 1' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Novo título' })).toHaveAttribute(
+      'href',
+      '/financeiro/titulos/novo?tipo=entrada',
+    )
   })
 
-  it('Saídas só pede a pagar e só oferece categorias de despesa', async () => {
+  it('Saídas só pede a pagar, só oferece categorias de despesa e tem "Registrar saída (já paga)"', async () => {
     desenhar('A Pagar')
     expect(
       await screen.findByRole('heading', { name: 'Saídas', level: 1 }),
     ).toBeInTheDocument()
-    expect(api.listarTitulos).toHaveBeenLastCalledWith(
+    expect(api.listarTitulosDoMes).toHaveBeenLastCalledWith(
       expect.objectContaining({ tipo_titulo: 'A Pagar' }),
     )
     const categoria = screen.getByLabelText('Categoria')
     await waitFor(() => expect(categoria).toHaveTextContent('Despesas gerais'))
     expect(categoria).not.toHaveTextContent('Mensalidades')
+    expect(
+      screen.getByRole('link', { name: 'Registrar saída (já paga)' }),
+    ).toHaveAttribute('href', '/financeiro/registrar-saida')
+    expect(screen.getByRole('link', { name: 'Novo título' })).toHaveAttribute(
+      'href',
+      '/financeiro/titulos/novo?tipo=saida',
+    )
+  })
+
+  it('Todos tem o filtro de tipo e a coluna Tipo', async () => {
+    desenhar()
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Todos os títulos',
+        level: 1,
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Carregando os títulos…',
+    )
+    await screen.findByRole('link', { name: 'Mensalidade 1' })
+    expect(screen.getByLabelText('Tipo')).toBeInTheDocument()
+    expect(
+      screen.getByRole('columnheader', { name: 'Tipo' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Novo título' })).toHaveAttribute(
+      'href',
+      '/financeiro/titulos/novo',
+    )
   })
 })
 
-// v9.6b: a Visão geral do Financeiro abre esta tela com `?vencidos=1` ("Ver quem", "Dar baixa") e com `?novo=1` ("Novo título")
-describe('Títulos: o que vem da Visão geral (v9.6b)', () => {
+// v9.6b: a Visão geral do Financeiro abre esta tela com `?vencidos=1` ("Ver quem", "Dar baixa") e com `?novo=1` ("Novo título"); v9.6d: com
+// `?baixar=<título>` quando há uma conta só
+describe('Títulos: o que vem da Visão geral (v9.6b e v9.6d)', () => {
   it('`?vencidos=1` mostra só o que venceu e não foi pago, de qualquer mês, e dá para voltar ao mês atual', async () => {
     const { container } = desenhar('A Receber', '/?vencidos=1')
-    expect(await screen.findByText(/— Mensalidade 1/)).toBeInTheDocument()
+    expect(
+      await screen.findByRole('link', { name: 'Mensalidade 1' }),
+    ).toBeInTheDocument()
     const [dia, mes, ano] = ontem().split('-').reverse()
     expect(screen.getByRole('status')).toHaveTextContent(
       `Só o que já venceu e não foi pago, de qualquer mês (até ${dia}/${mes}/${ano}).`,
     )
-    const consulta = vi.mocked(api.listarTitulos).mock.lastCall?.[0]
+    const consulta = vi.mocked(api.listarTitulosDoMes).mock.lastCall?.[0]
     expect(consulta).toEqual(
       expect.objectContaining({
         status: 'Pendente',
@@ -255,9 +368,9 @@ describe('Títulos: o que vem da Visão geral (v9.6b)', () => {
     await userEvent.click(
       screen.getByRole('button', { name: 'Ver o mês atual' }),
     )
-    expect(screen.getByTestId('endereco')).toHaveTextContent(/^$/)
+    expect(screen.getByTestId('endereco')).toHaveTextContent(/^\/$/)
     await waitFor(() =>
-      expect(api.listarTitulos).toHaveBeenLastCalledWith(
+      expect(api.listarTitulosDoMes).toHaveBeenLastCalledWith(
         expect.objectContaining({ mes: mesAtual(), data_ate: undefined }),
       ),
     )
@@ -265,14 +378,36 @@ describe('Títulos: o que vem da Visão geral (v9.6b)', () => {
     expect(screen.getByLabelText('Situação')).toBeEnabled()
   })
 
-  it('`?novo=1` abre com o formulário do novo título; cancelar fecha e tira o `novo` do endereço', async () => {
-    desenhar(undefined, '/?novo=1')
-    expect(await screen.findByPlaceholderText('Descrição')).toBeInTheDocument()
-    expect(screen.getByTestId('endereco')).toHaveTextContent('?novo=1')
-    await userEvent.click(
-      screen.getAllByRole('button', { name: 'Cancelar' })[0]!,
+  it('`?novo=1` leva à página do novo título, já com o tipo da lista', async () => {
+    desenhar('A Pagar', '/?novo=1')
+    await waitFor(() =>
+      expect(screen.getByTestId('endereco')).toHaveTextContent(
+        '/financeiro/titulos/novo?tipo=saida',
+      ),
     )
-    expect(screen.queryByPlaceholderText('Descrição')).not.toBeInTheDocument()
-    expect(screen.getByTestId('endereco')).toHaveTextContent(/^$/)
+  })
+
+  it('`?vencidos=1&baixar=<título>` abre a janela da baixa daquele título, por cima da lista', async () => {
+    vi.mocked(api.obterTitulo).mockResolvedValue({
+      ...tituloDetalhado(),
+      id_titulo: 9,
+      tipo_titulo: 'A Pagar',
+      descricao: 'Conta de energia',
+    })
+    desenhar('A Pagar', '/?vencidos=1&baixar=9')
+    const janela = await screen.findByRole('alertdialog', {
+      name: 'Pagar: dar baixa',
+    })
+    expect(api.obterTitulo).toHaveBeenCalledWith(9)
+    expect(
+      await within(janela).findByText(/Conta de energia/),
+    ).toBeInTheDocument()
+    expect(
+      within(janela).getByRole('tab', { name: 'Dar baixa' }),
+    ).toHaveAttribute('aria-selected', 'true')
+    // saída não tem Pix
+    expect(
+      within(janela).queryByRole('tab', { name: 'Pix' }),
+    ).not.toBeInTheDocument()
   })
 })
