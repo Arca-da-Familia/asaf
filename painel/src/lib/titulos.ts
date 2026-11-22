@@ -40,11 +40,15 @@ export function valorParaCampo(valor: number): string {
   }).format(valor)
 }
 
-/** "05/11" de uma data só-dia (AAAA-MM-DD...). */
-export function diaEMes(valor: string | null | undefined): string {
+/** "05/11" de uma data só-dia (AAAA-MM-DD...); com `comAno`, "05/11/2026" (a lista de todo o período mistura anos). */
+export function diaEMes(
+  valor: string | null | undefined,
+  comAno = false,
+): string {
   if (!valor) return ''
-  const [, mes, dia] = valor.slice(0, 10).split('-')
-  return dia && mes ? `${dia}/${mes}` : ''
+  const [ano, mes, dia] = valor.slice(0, 10).split('-')
+  if (!dia || !mes) return ''
+  return comAno ? `${dia}/${mes}/${ano}` : `${dia}/${mes}`
 }
 
 /** Tela de celular (menos de 640 px, o mesmo corte do `sm`), acompanhando quando o aparelho gira. */

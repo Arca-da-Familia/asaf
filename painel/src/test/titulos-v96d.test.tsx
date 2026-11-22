@@ -666,6 +666,45 @@ describe('a janela da baixa (computador)', () => {
   })
 })
 
+describe('pagou a mais', () => {
+  it('num título de associado, a sobra vira crédito: a janela pede a conta de adiantamento', async () => {
+    const u = userEvent.setup()
+    desenhar('/financeiro/titulos/7')
+    await u.click(await screen.findByRole('button', { name: 'Dar baixa' }))
+    const janela = await screen.findByRole('alertdialog')
+    const valor = within(janela).getByLabelText('Valor pago (R$) *')
+    await u.clear(valor)
+    await u.type(valor, '70,00')
+    expect(
+      await within(janela).findByLabelText('Conta de adiantamento (Passivo) *'),
+    ).toBeInTheDocument()
+  })
+
+  it('num título sem associado (a conta do fornecedor), o valor não pode passar do saldo e nada vai ao servidor', async () => {
+    const u = userEvent.setup()
+    desenhar('/financeiro/titulos/8')
+    await u.click(await screen.findByRole('button', { name: 'Dar baixa' }))
+    const janela = await screen.findByRole('alertdialog')
+    const valor = within(janela).getByLabelText('Valor pago (R$) *')
+    await u.clear(valor)
+    await u.type(valor, '311,00')
+    expect(
+      within(janela).queryByLabelText('Conta de adiantamento (Passivo) *'),
+    ).not.toBeInTheDocument()
+    await u.click(
+      within(janela).getByRole('button', { name: 'Confirmar baixa' }),
+    )
+    expect(
+      (
+        await within(janela).findAllByText(
+          /^O valor passa do saldo \(R\$\s310,00\): só num título de associado a sobra vira crédito\.$/,
+        )
+      ).length,
+    ).toBeGreaterThan(0)
+    expect(api.darBaixaComChave).not.toHaveBeenCalled()
+  })
+})
+
 describe('a tela da baixa (celular)', () => {
   it('o título no alto, "Ver Pix", os campos e "Confirmar baixa" no fim; ao terminar volta à página do título com o aviso; passa no axe', async () => {
     ehCelular = true
@@ -989,11 +1028,11 @@ describe('o novo título', () => {
       categoria: '4.1.1 — Mensalidades',
     })
     await u.click(screen.getByRole('button', { name: 'Continuar' }))
-    expect(
-      await screen.findByRole('heading', {
-        name: 'Passo 2 de 3: Valor e de quem',
-      }),
-    ).toHaveFocus()
+    // o foco vai para o título do passo (no quadro seguinte ao desenho), para o leitor de tela anunciar onde está
+    const passo2 = await screen.findByRole('heading', {
+      name: 'Passo 2 de 3: Valor e de quem',
+    })
+    await waitFor(() => expect(passo2).toHaveFocus())
     await u.type(screen.getByLabelText('Valor (R$) *'), '15')
     fireEvent.change(screen.getByLabelText('Vencimento *'), {
       target: { value: '2061-12-10' },
