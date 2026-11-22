@@ -20,6 +20,12 @@ import {
   procurarContaFinanceira,
   saudacaoDoInicio,
   abrirNoMenuDoModulo,
+  abrirJanelaDaBaixa,
+  lancarTituloPelaTela,
+  preencherJanelaDaBaixa,
+  procurarTitulo,
+  TODOS_OS_TITULOS,
+  tituloNaLista,
 } from './apoio'
 
 // v5.4e — FASE 3 ao vivo, parte 1: BASE CONTÁBIL (exercício, plano de contas, centros de custo, contas financeiras, razão contábil) e
@@ -559,46 +565,33 @@ async function criarTitulo(
     vencimento: string
   },
 ): Promise<number> {
-  await page.getByRole('button', { name: 'Novo título', exact: true }).click()
-  const formulario = page.locator('form').filter({
-    has: page.getByRole('button', { name: 'Registrar título' }),
+  // v9.6d: o novo título tem página própria; depois de criar, volta para a lista (todo o período) já buscando o título
+  const id = await lancarTituloPelaTela(page, {
+    tipo: d.tipo,
+    categoria: d.conta,
+    descricao: d.descricao,
+    valor: digitado(d.centavos),
+    vencimento: d.vencimento,
   })
-  await expect(formulario).toBeVisible()
-  await formulario.locator('select').nth(0).selectOption(d.tipo)
-  await escolher(formulario.locator('select').nth(1), d.conta)
-  await formulario
-    .getByPlaceholder('Descrição', { exact: true })
-    .fill(d.descricao)
-  await formulario.getByPlaceholder('Valor original').fill(digitado(d.centavos))
-  await formulario.locator('input[type="date"]').fill(d.vencimento)
-  const { status, corpo } = await enviar<{ id_titulo: number }>(
-    page,
-    'POST',
-    '/titulos/',
-    () => formulario.getByRole('button', { name: 'Registrar título' }).click(),
-  )
-  expect(status, `lançar o título "${d.descricao}" foi recusado`).toBe(200)
-  await expect(formulario).toHaveCount(0)
-  await expect(cartoes(page).filter({ hasText: d.descricao })).toBeVisible()
-  return corpo.id_titulo
+  await procurarTitulo(page, d.descricao)
+  return id
 }
 
-/** Abre a baixa do título e preenche (contrapartida e centro de custo pelo texto; competência = hoje em Belém). Não envia. */
+/** Abre a janela da baixa do título (v9.6d: "Baixar" na linha da lista) e preenche (contrapartida e centro de custo pelo texto; competência = hoje em
+ * Belém). Não envia. */
 async function prepararBaixa(
-  cartao: Locator,
+  linha: Locator,
   d: { centavos: number; contrapartida: string; centro: string; hoje: string },
 ): Promise<Locator> {
-  if ((await cartao.locator('form').count()) === 0) {
-    await cartao.getByRole('button', { name: 'Baixar', exact: true }).click()
-  }
-  const formulario = cartao.locator('form')
-  await expect(formulario).toBeVisible()
-  await formulario.getByPlaceholder('Valor pago').fill(digitado(d.centavos))
-  await formulario.getByPlaceholder('Forma de pagamento').fill('Pix')
-  await escolher(formulario.locator('select').nth(0), d.contrapartida)
-  await escolher(formulario.locator('select').nth(1), d.centro)
-  await formulario.locator('input[type="date"]').fill(d.hoje)
-  return formulario
+  const janela = await abrirJanelaDaBaixa(linha)
+  await preencherJanelaDaBaixa(janela, {
+    valor: digitado(d.centavos),
+    forma: 'Pix',
+    conta: d.contrapartida,
+    centro: d.centro,
+    data: d.hoje,
+  })
+  return janela
 }
 
 // =====================================================================================================================================
@@ -1487,7 +1480,7 @@ test('baixa de título: campos vazios e conta sintética como contrapartida são
     page,
     '/financeiro/titulos?periodo=todos',
     ['/api/titulos/'],
-    'Títulos',
+    TODOS_OS_TITULOS,
   )
   ids.tituloA = await criarTitulo(page, {
     tipo: 'A Receber',
@@ -1496,11 +1489,11 @@ test('baixa de título: campos vazios e conta sintética como contrapartida são
     centavos: BAIXA_A,
     vencimento: diaEmBelem(10).iso,
   })
-  const titulo = () => cartoes(page).filter({ hasText: DESC_TA })
+  // v9.6d: a linha da tabela mostra a situação e o valor; enquanto nada foi pago, não há "falta"
+  const titulo = () => tituloNaLista(page, DESC_TA)
   await expect(titulo()).toContainText('Pendente')
-  await expect(titulo()).toContainText(
-    `Original ${brl(BAIXA_A)} · Saldo ${brl(BAIXA_A)}`,
-  )
+  await expect(titulo()).toContainText(brl(BAIXA_A))
+  await expect(titulo()).not.toContainText('falta')
   await ver(page, info, 'titulo a receber lancado: pendente')
 
   // recusa 1: baixa vazia
@@ -1510,14 +1503,14 @@ test('baixa de título: campos vazios e conta sintética como contrapartida são
     centro: trecho(COD_C1, NOME_C1),
     hoje: hoje.iso,
   })
-  await formulario.getByPlaceholder('Valor pago').fill('')
-  await formulario.getByPlaceholder('Forma de pagamento').fill('')
-  await formulario.locator('select').nth(0).selectOption('0')
+  await formulario.getByLabel('Valor pago (R$) *').fill('')
+  await formulario.getByLabel('Forma de pagamento *').selectOption('')
+  await formulario.getByLabel('Conta que recebeu *').selectOption('')
   await formulario.getByRole('button', { name: 'Confirmar baixa' }).click()
   for (const mensagem of [
-    'Informe um valor maior que zero.',
-    'Informe a forma de pagamento.',
-    'Selecione a conta de contrapartida.',
+    'Escreva o valor em reais, por exemplo 30,00.',
+    'Escolha a forma de pagamento.',
+    'Escolha a conta.',
   ]) {
     await expect(
       page.getByRole('alert').filter({ hasText: mensagem }),
@@ -1525,33 +1518,28 @@ test('baixa de título: campos vazios e conta sintética como contrapartida são
   }
   await ver(page, info, 'baixa vazia: recusada')
 
-  // recusa 2: o grupo sintético (Ativo, mas com filhas) como contrapartida
-  await formulario.getByPlaceholder('Valor pago').fill(digitado(BAIXA_A))
-  await formulario.getByPlaceholder('Forma de pagamento').fill('Pix')
-  await escolher(formulario.locator('select').nth(0), trecho(COD_PAI, DESC_PAI))
-  const sintetica = await enviar(page, 'POST', '/baixar-titulo/', () =>
-    formulario.getByRole('button', { name: 'Confirmar baixa' }).click(),
-  )
-  expect(sintetica.status).toBe(400)
+  // recusa 2 (v9.6d): o grupo sintético (Ativo, mas com filhas) nem é oferecido como contrapartida; a filha analítica é
+  const contrapartidas = formulario.getByLabel('Conta que recebeu *')
   await expect(
-    formulario.getByRole('alert').filter({
-      hasText:
-        /é sintética \(tem contas filhas\) e não pode receber lançamento direto/,
-    }),
-  ).toBeVisible()
-  await ver(page, info, 'baixa em conta sintetica: recusada')
+    contrapartidas.locator('option', { hasText: trecho(COD_CAIXA, DESC_CAIXA) }),
+  ).toHaveCount(1)
+  await expect(
+    contrapartidas.locator('option', { hasText: trecho(COD_PAI, DESC_PAI) }),
+  ).toHaveCount(0)
+  await ver(page, info, 'baixa: a conta sintetica nem aparece')
+  await formulario.getByRole('button', { name: 'Cancelar' }).click()
+  await expect(formulario).toHaveCount(0)
 
   // a recusa não mexeu no título: recarrega e confere
   await abrirTela(
     page,
     '/financeiro/titulos?periodo=todos',
     ['/api/titulos/'],
-    'Títulos',
+    TODOS_OS_TITULOS,
   )
   await expect(titulo()).toContainText('Pendente')
-  await expect(titulo()).toContainText(
-    `Original ${brl(BAIXA_A)} · Saldo ${brl(BAIXA_A)}`,
-  )
+  await expect(titulo()).toContainText(brl(BAIXA_A))
+  await expect(titulo()).not.toContainText('falta')
 
   // certo: contrapartida analítica (a Caixa A), centro de custo 1, competência hoje
   const certo = await prepararBaixa(titulo(), {
@@ -1572,8 +1560,10 @@ test('baixa de título: campos vazios e conta sintética como contrapartida são
   saldos.A += BAIXA_A
   await expect(certo).toHaveCount(0)
   await expect(titulo()).toContainText('Pago')
-  await expect(titulo()).toContainText(`Saldo ${brl(0)}`)
-  await expect(titulo().getByRole('button', { name: 'Baixar' })).toHaveCount(0)
+  await expect(titulo()).not.toContainText('falta')
+  await expect(
+    titulo().getByRole('button', { name: /^Baixar: / }),
+  ).toHaveCount(0)
   await ver(page, info, 'titulo baixado: pago, saldo zero')
   await sair(page)
 
@@ -2408,7 +2398,7 @@ test('orçamento: o realizado acompanha a baixa e o estorno (receita no centro 2
     page,
     '/financeiro/titulos?periodo=todos',
     ['/api/titulos/'],
-    'Títulos',
+    TODOS_OS_TITULOS,
   )
   ids.tituloB = await criarTitulo(page, {
     tipo: 'A Receber',
@@ -2417,7 +2407,7 @@ test('orçamento: o realizado acompanha a baixa e o estorno (receita no centro 2
     centavos: BAIXA_B,
     vencimento: diaEmBelem(10).iso,
   })
-  const titulo = () => cartoes(page).filter({ hasText: DESC_TB })
+  const titulo = () => tituloNaLista(page, DESC_TB)
   const formulario = await prepararBaixa(titulo(), {
     centavos: BAIXA_B,
     contrapartida: trecho(COD_CAIXA, DESC_CAIXA),
@@ -2485,13 +2475,14 @@ test('orçamento: o realizado acompanha a baixa e o estorno (receita no centro 2
     page,
     '/financeiro/titulos?periodo=todos',
     ['/api/titulos/'],
-    'Títulos',
+    TODOS_OS_TITULOS,
   )
   await expect(titulo()).toContainText('Pendente')
-  await expect(titulo()).toContainText(
-    `Original ${brl(BAIXA_B)} · Saldo ${brl(BAIXA_B)}`,
-  )
-  await expect(titulo().getByRole('button', { name: 'Baixar' })).toBeVisible()
+  await expect(titulo()).toContainText(brl(BAIXA_B))
+  await expect(titulo()).not.toContainText('falta')
+  await expect(
+    titulo().getByRole('button', { name: /^Baixar: / }),
+  ).toBeVisible()
   await ver(page, info, 'titulo B: o estorno da baixa o reabriu')
   await conferirSaldos(page, info, 'depois do estorno da segunda baixa')
   await sair(page)
@@ -2620,7 +2611,7 @@ test('fluxo de caixa projetado: saldo inicial = soma das contas financeiras; cad
     page,
     '/financeiro/titulos?periodo=todos',
     ['/api/titulos/'],
-    'Títulos',
+    TODOS_OS_TITULOS,
   )
   await criarTitulo(page, {
     tipo: 'A Pagar',
