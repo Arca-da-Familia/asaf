@@ -1,6 +1,7 @@
 """v1.8 (FASE 1) - qualidade permanente da base: recadastramento periódico, detector de
 duplicidade contínuo (fila de revisão, nunca mescla sozinho), mesclagem com confirmação nomeada
 e higienização de contato."""
+import itertools
 from datetime import date, timedelta
 
 from app.models.associados import Associado
@@ -398,7 +399,11 @@ def test_o_numero_que_fica_livre_vai_para_o_proximo_associado_novo(client, auth_
     usados = {n for (n,) in db.query(Associado.numero_matricula).all() if n is not None}
     assert _juntar(client, auth_headers, antigo, novo, id_fila, "Pedro Livre N. da Silva").status_code == 200
     db.expire_all()
-    esperado = min(n for n in range(1, max(usados) + 2) if n not in (usados - {livre}))
+    # o menor número livre a partir de 1 (o maior + 1 está sempre livre): percorre só até o primeiro buraco. O jeito antigo (min sobre
+    # range(1, maior + 2), refazendo o conjunto a cada passo) varria até 200 milhões de números quando o test_credencial deixava
+    # matrículas acima de 10^8 no banco de teste e travava a suíte (achado do agente da v9.6c, 22/11/2026)
+    ocupados = usados - {livre}
+    esperado = next(n for n in itertools.count(1) if n not in ocupados)
     assert proximo_numero_matricula(db) == esperado
     assert esperado <= livre, "o número liberado (ou um buraco anterior a ele) é reaproveitado, nunca o maior + 1 por cima de um livre"
     criado = _criar_associado(client, nome_completo="Pedro Chegando Agora")
