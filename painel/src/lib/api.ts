@@ -7275,3 +7275,202 @@ export function cadastrarVoluntarioDoAtendimento(
     method: 'POST',
   })
 }
+
+// ---------------------------------------------------------------------------
+// v9.6d - Títulos do Financeiro (escolhas do Presidente, rodada 7: `fin-titulos`, `fin-baixa`, `fin-novo-titulo`). A lista do mês com o "em atraso"
+// (no dia de Belém, contado pelo servidor), a página do título, a entrada que já aconteceu e o título novo. Todo envio que cria um título ou dá uma
+// baixa leva uma CHAVE DE ENVIO (gerada uma vez para cada formulário): o mesmo envio que chega duas vezes é recusado pelo servidor (409), além do
+// botão que a tela trava enquanto espera.
+// ---------------------------------------------------------------------------
+export type TituloDaLista = TituloFinanceiro & {
+  id_fornecedor: number | null
+  em_atraso: boolean
+}
+
+export function listarTitulosDoMes(
+  filtros?: FiltrosDeTitulos,
+): Promise<TituloDaLista[]> {
+  return apiFetch(`/api/titulos/${consultaDeTitulos(filtros)}`)
+}
+
+export type OrigemDoTitulo = {
+  tipo: string
+  rotulo: string
+  detalhe: string
+  competencia?: string | null
+  competencia_fim?: string | null
+  id_negociacao?: number
+  id_solicitacao?: number
+  id_reembolso?: number
+  id_evento?: number | null
+  id_titulo_de_origem?: number
+}
+
+export type BaixaDoTitulo = {
+  id_lancamento: number
+  numero_sequencial: number
+  tipo: 'baixa' | 'credito'
+  valor: number
+  forma_pagamento: string | null
+  data: string | null
+  lancado_em: string | null
+  conta: {
+    id_conta: number
+    codigo_contabil: string
+    descricao_conta: string
+  } | null
+  destinacao: string | null
+  comprovante: string | null
+  estornado: boolean
+  motivo_estorno: string | null
+}
+
+export type TituloDetalhado = {
+  id_titulo: number
+  tipo_titulo: 'A Receber' | 'A Pagar' | string
+  descricao: string
+  status: string
+  em_atraso: boolean
+  pode_dar_baixa: boolean
+  valor_original: number
+  saldo_devedor: number
+  data_vencimento: string | null
+  data_emissao: string | null
+  categoria: {
+    id_conta: number
+    codigo_contabil: string
+    descricao_conta: string
+    tipo: string
+  } | null
+  associado: { id_associado: number; nome: string } | null
+  fornecedor: { id_fornecedor: number; razao_social: string } | null
+  nota_fiscal: string | null
+  competencia: string | null
+  competencia_fim: string | null
+  origem: OrigemDoTitulo
+  baixas: BaixaDoTitulo[]
+  credito_disponivel: number
+  exige_comprovante: boolean
+  auditoria: {
+    situacao: string
+    aprovacoes: number
+    quorum: number
+    votos: {
+      conselheiro: string | null
+      decisao: string
+      observacao: string | null
+      data: string | null
+    }[]
+  }
+  perguntas: {
+    id_questionamento: number
+    pergunta: string
+    status: string
+    data: string | null
+    respostas: { texto: string; data: string | null }[]
+  }[]
+  lancado_por: string | null
+  lancado_em: string | null
+  dias_ate_o_lancamento: number | null
+  lancamento_tardio: boolean
+  hoje: string
+}
+
+export function obterTitulo(idTitulo: number): Promise<TituloDetalhado> {
+  return apiFetch(`/api/titulos/${idTitulo}`)
+}
+
+export type DadosDoTituloNovo = {
+  tipo_titulo: 'A Receber' | 'A Pagar'
+  id_conta_contabil: number
+  id_associado?: number
+  id_fornecedor?: number
+  descricao: string
+  valor_original: string
+  data_vencimento: string
+  chave_idempotencia: string
+}
+
+export function criarTituloNovo(
+  dados: DadosDoTituloNovo,
+): Promise<{ mensagem: string; id_titulo: number }> {
+  return apiFetch('/api/titulos/', {
+    method: 'POST',
+    body: JSON.stringify(dados),
+  })
+}
+
+export type DadosDaEntrada = {
+  id_conta_contabil: number
+  descricao: string
+  valor: string
+  data_vencimento: string
+  data_recebimento: string
+  forma_pagamento: string
+  id_conta_contabil_contrapartida: number
+  id_associado?: number
+  id_fornecedor?: number
+  id_centro_custo?: number
+  comprovante?: string
+  chave_idempotencia: string
+}
+
+export type EntradaRegistrada = {
+  mensagem: string
+  id_titulo: number
+  id_lancamento: number
+  numero_sequencial: number
+}
+
+export function registrarEntrada(
+  dados: DadosDaEntrada,
+): Promise<EntradaRegistrada> {
+  return apiFetch('/api/entradas/registrar', {
+    method: 'POST',
+    body: JSON.stringify(dados),
+  })
+}
+
+export function registrarSaidaComChave(
+  dados: Omit<DadosDaSaida, 'valor'> & {
+    valor: string
+    chave_idempotencia: string
+  },
+): Promise<SaidaRegistrada> {
+  return apiFetch('/api/saidas/registrar', {
+    method: 'POST',
+    body: JSON.stringify(dados),
+  })
+}
+
+export type DadosDaBaixa = {
+  id_titulo: number
+  valor_pago: string
+  forma_pagamento: string
+  id_conta_contabil_contrapartida: number
+  id_centro_custo?: number
+  data_competencia?: string
+  comprovante?: string
+  id_conta_contabil_adiantamento?: number
+  chave_idempotencia: string
+}
+
+export function darBaixaComChave(dados: DadosDaBaixa): Promise<{
+  mensagem: string
+  saldo_restante: number
+  id_lancamento: number
+  numero_sequencial: number
+  id_credito_gerado: number | null
+}> {
+  return apiFetch('/baixar-titulo/', {
+    method: 'POST',
+    body: JSON.stringify(dados),
+  })
+}
+
+/** O envio já tinha chegado (409 da chave repetida): devolve o número do título que o primeiro envio criou, para a tela seguir como se fosse agora. */
+export function tituloDoEnvioRepetido(erro: unknown): number | null {
+  if (!(erro instanceof ApiError) || erro.status !== 409) return null
+  const id = erro.dados?.id_titulo
+  return typeof id === 'number' ? id : null
+}
