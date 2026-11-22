@@ -496,6 +496,21 @@ const TitulosPage = lazy(() =>
     default: m.TitulosPage,
   })),
 )
+const TituloDetalhePage = lazy(() =>
+  carregarTela(() => import('@/pages/TituloDetalhe')).then((m) => ({
+    default: m.TituloDetalhePage,
+  })),
+)
+const TituloBaixaPage = lazy(() =>
+  carregarTela(() => import('@/pages/TituloBaixa')).then((m) => ({
+    default: m.TituloBaixaPage,
+  })),
+)
+const TituloNovoPage = lazy(() =>
+  carregarTela(() => import('@/pages/TituloNovo')).then((m) => ({
+    default: m.TituloNovoPage,
+  })),
+)
 
 export function RequireAuth({ children }: { children: ReactNode }) {
   const { isAuthenticated, isBootstrapping } = useAuth()
@@ -1054,6 +1069,31 @@ function App() {
                   element={
                     <ErrorBoundary tituloModulo="Títulos">
                       <TitulosPage />
+                    </ErrorBoundary>
+                  }
+                />
+                {/* v9.6d: "novo" antes de ":id", para a página do título novo não ser lida como um número */}
+                <Route
+                  path="titulos/novo"
+                  element={
+                    <ErrorBoundary tituloModulo="Novo título">
+                      <TituloNovoPage />
+                    </ErrorBoundary>
+                  }
+                />
+                <Route
+                  path="titulos/:id"
+                  element={
+                    <ErrorBoundary tituloModulo="Título">
+                      <TituloDetalhePage />
+                    </ErrorBoundary>
+                  }
+                />
+                <Route
+                  path="titulos/:id/baixa"
+                  element={
+                    <ErrorBoundary tituloModulo="Dar baixa">
+                      <TituloBaixaPage />
                     </ErrorBoundary>
                   }
                 />

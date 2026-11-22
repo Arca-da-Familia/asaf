@@ -1,574 +1,55 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { QRCodeSVG } from 'qrcode.react'
-import { useEffect, useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
-import { z } from 'zod'
+import { useQuery } from '@tanstack/react-query'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 
-import { ErroCampo, FormShell } from '@/components/forms/FormShell'
+import { SeletorDoMes } from '@/components/data/SeletorDoMes'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { JanelaDaBaixa } from '@/components/titulos/BaixaDoTitulo'
+import { DetalheDoTitulo } from '@/components/titulos/DetalheDoTitulo'
+import {
+  SituacaoDoTitulo,
+  TipoDoTitulo,
+  ValorDoTitulo,
+} from '@/components/titulos/pecas'
 import { Button } from '@/components/ui/button'
 import {
-  aplicarCredito,
-  baixarTitulo,
-  criarTitulo,
-  enviarComprovante,
-  listarAssociadosParaSelecao,
-  listarCentrosCusto,
-  listarCreditosAssociado,
-  listarFornecedores,
   listarPlanoContas,
-  listarTitulos,
-  obterPixTitulo,
+  listarTitulosDoMes,
+  obterTitulo,
   resumirTitulos,
   urlArquivo,
+  type TituloDaLista,
 } from '@/lib/api'
+import { porPaginaNaTela } from '@/lib/celular'
 import { formatarData } from '@/lib/datas'
-import { baixarTituloSchema, tituloCriarSchema } from '@/lib/schemas'
-
-// v2.5.9 (FASE 2.5 - Painel) - Títulos financeiros (a pagar/a receber) e baixa (backend v2.6/
-// v3.0, só faltava a tela). `valor_original`/`saldo_devedor` chegam em reais (Decimal
-// serializado como número JSON, nunca centavos - mesmo formato confirmado no Conselho Fiscal).
-// Estorno de lançamento fica pra v2.5.10 (Razão Contábil) - fora do escopo aqui.
-function formatarReais(valor: number): string {
-  return new Intl.NumberFormat('pt-BR', {
-    style: 'currency',
-    currency: 'BRL',
-  }).format(valor)
-}
-
-function FormularioNovoTitulo({
-  onCancelar,
-  tipoPadrao = 'A Pagar',
-}: {
-  onCancelar: () => void
-  tipoPadrao?: 'A Pagar' | 'A Receber'
-}) {
-  const queryClient = useQueryClient()
-  const { data: contas } = useQuery({
-    queryKey: ['plano-contas'],
-    queryFn: listarPlanoContas,
-  })
-  const { data: associados } = useQuery({
-    queryKey: ['associados-selecao'],
-    queryFn: listarAssociadosParaSelecao,
-  })
-  const { data: fornecedores } = useQuery({
-    queryKey: ['fornecedores'],
-    queryFn: listarFornecedores,
-  })
-
-  const criar = useMutation({
-    mutationFn: (v: z.infer<typeof tituloCriarSchema>) =>
-      criarTitulo({
-        tipo_titulo: v.tipo_titulo,
-        id_conta_contabil: v.id_conta_contabil,
-        // beneficiario_tipo é só do formulário - nunca os dois ids ao mesmo tempo pro backend.
-        id_associado:
-          v.beneficiario_tipo === 'associado'
-            ? v.id_associado || undefined
-            : undefined,
-        id_fornecedor:
-          v.beneficiario_tipo === 'fornecedor'
-            ? v.id_fornecedor || undefined
-            : undefined,
-        descricao: v.descricao,
-        valor_original: v.valor_original,
-        data_vencimento: v.data_vencimento,
-      }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['titulos'] })
-      onCancelar()
-    },
-  })
-
-  return (
-    <FormShell<z.infer<typeof tituloCriarSchema>>
-      schema={tituloCriarSchema}
-      defaultValues={{
-        tipo_titulo: tipoPadrao,
-        id_conta_contabil: 0,
-        beneficiario_tipo: 'nenhum',
-        descricao: '',
-        valor_original: 0,
-        data_vencimento: '',
-      }}
-      onSubmit={(v) => criar.mutateAsync(v)}
-      className="mb-4 grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2"
-    >
-      {(form) => {
-        const beneficiarioTipo = form.watch('beneficiario_tipo')
-        return (
-          <>
-            <div>
-              <select
-                {...form.register('tipo_titulo')}
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-              >
-                <option value="A Pagar">A Pagar</option>
-                <option value="A Receber">A Receber</option>
-              </select>
-              <ErroCampo
-                mensagem={form.formState.errors.tipo_titulo?.message}
-              />
-            </div>
-            <div>
-              <select
-                {...form.register('id_conta_contabil')}
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-              >
-                <option value="0">Selecione a conta contábil…</option>
-                {(contas ?? []).map((c) => (
-                  <option key={c.id_conta} value={c.id_conta}>
-                    {c.codigo_contabil} — {c.descricao_conta} ({c.tipo})
-                  </option>
-                ))}
-              </select>
-              <ErroCampo
-                mensagem={form.formState.errors.id_conta_contabil?.message}
-              />
-            </div>
-            <div>
-              <input
-                {...form.register('descricao')}
-                placeholder="Descrição"
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-              />
-              <ErroCampo mensagem={form.formState.errors.descricao?.message} />
-            </div>
-            <div>
-              <input
-                type="number"
-                step="0.01"
-                {...form.register('valor_original')}
-                placeholder="Valor original"
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-              />
-              <ErroCampo
-                mensagem={form.formState.errors.valor_original?.message}
-              />
-            </div>
-            <div>
-              <input
-                type="date"
-                {...form.register('data_vencimento')}
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-              />
-              <ErroCampo
-                mensagem={form.formState.errors.data_vencimento?.message}
-              />
-            </div>
-            <div>
-              <select
-                {...form.register('beneficiario_tipo')}
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-              >
-                <option value="nenhum">Sem beneficiário</option>
-                <option value="associado">Associado</option>
-                <option value="fornecedor">Fornecedor</option>
-              </select>
-            </div>
-            {beneficiarioTipo === 'associado' && (
-              <div className="sm:col-span-2">
-                <select
-                  {...form.register('id_associado')}
-                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-                >
-                  <option value="">Selecione o associado…</option>
-                  {(associados ?? []).map((a) => (
-                    <option key={a.id_associado} value={a.id_associado}>
-                      {a.nome_completo}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-            {beneficiarioTipo === 'fornecedor' && (
-              <div className="sm:col-span-2">
-                <select
-                  {...form.register('id_fornecedor')}
-                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-                >
-                  <option value="">Selecione o fornecedor…</option>
-                  {(fornecedores ?? []).map((f) => (
-                    <option key={f.id_fornecedor} value={f.id_fornecedor}>
-                      {f.razao_social}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-            <div className="flex gap-2 sm:col-span-2">
-              <Button type="submit" size="sm" disabled={criar.isPending}>
-                {criar.isPending ? 'Salvando…' : 'Registrar título'}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onCancelar}
-              >
-                Cancelar
-              </Button>
-            </div>
-          </>
-        )
-      }}
-    </FormShell>
-  )
-}
-
-function FormularioBaixa({
-  idTitulo,
-  saldoDevedor,
-  onCancelar,
-}: {
-  idTitulo: number
-  saldoDevedor: number
-  onCancelar: () => void
-}) {
-  const queryClient = useQueryClient()
-  const [enviandoComprovante, setEnviandoComprovante] = useState(false)
-  const [erroComprovante, setErroComprovante] = useState<string | null>(null)
-  const { data: contas } = useQuery({
-    queryKey: ['plano-contas'],
-    queryFn: listarPlanoContas,
-  })
-  const { data: centrosCusto } = useQuery({
-    queryKey: ['centros-custo'],
-    queryFn: listarCentrosCusto,
-  })
-  const contasAtivo = (contas ?? []).filter((c) => c.tipo === 'Ativo')
-  const contasPassivo = (contas ?? []).filter((c) => c.tipo === 'Passivo')
-
-  const baixar = useMutation({
-    mutationFn: (v: z.infer<typeof baixarTituloSchema>) =>
-      baixarTitulo({ id_titulo: idTitulo, ...v }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['titulos'] })
-      onCancelar()
-    },
-  })
-
-  return (
-    <FormShell<z.infer<typeof baixarTituloSchema>>
-      schema={baixarTituloSchema}
-      defaultValues={{
-        valor_pago: 0,
-        forma_pagamento: '',
-        id_conta_contabil_contrapartida: 0,
-        id_centro_custo: undefined,
-        data_competencia: '',
-        comprovante: '',
-        id_conta_contabil_adiantamento: undefined,
-      }}
-      onSubmit={(v) => baixar.mutateAsync(v)}
-      className="mt-2 grid gap-2 rounded-md border border-border bg-muted/20 p-3 sm:grid-cols-3"
-    >
-      {(form) => {
-        const valorPago = Number(form.watch('valor_pago')) || 0
-        const pagouAMais = valorPago > saldoDevedor
-        return (
-          <>
-            <div>
-              <input
-                type="number"
-                step="0.01"
-                {...form.register('valor_pago')}
-                placeholder="Valor pago"
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-              />
-              <ErroCampo mensagem={form.formState.errors.valor_pago?.message} />
-            </div>
-            <div>
-              <input
-                {...form.register('forma_pagamento')}
-                placeholder="Forma de pagamento"
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-              />
-              <ErroCampo
-                mensagem={form.formState.errors.forma_pagamento?.message}
-              />
-            </div>
-            <div>
-              <select
-                {...form.register('id_conta_contabil_contrapartida')}
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-              >
-                <option value="0">Conta de contrapartida (Caixa/Banco)…</option>
-                {contasAtivo.map((c) => (
-                  <option key={c.id_conta} value={c.id_conta}>
-                    {c.codigo_contabil} — {c.descricao_conta}
-                  </option>
-                ))}
-              </select>
-              <ErroCampo
-                mensagem={
-                  form.formState.errors.id_conta_contabil_contrapartida?.message
-                }
-              />
-            </div>
-            <div>
-              <select
-                {...form.register('id_centro_custo')}
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-              >
-                <option value="">Sem centro de custo</option>
-                {(centrosCusto ?? [])
-                  .filter((c) => c.ativo)
-                  .map((c) => (
-                    <option key={c.id_centro_custo} value={c.id_centro_custo}>
-                      {c.codigo} — {c.nome}
-                    </option>
-                  ))}
-              </select>
-            </div>
-            <div>
-              <input
-                type="date"
-                {...form.register('data_competencia')}
-                title="Data de competência (opcional - se vazia, usa a data de hoje)"
-                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-              />
-            </div>
-            <div>
-              <input
-                type="file"
-                accept=".pdf,.jpg,.jpeg,.png"
-                disabled={enviandoComprovante}
-                onChange={async (e) => {
-                  const arquivo = e.target.files?.[0]
-                  if (!arquivo) return
-                  setErroComprovante(null)
-                  setEnviandoComprovante(true)
-                  try {
-                    const { comprovante } = await enviarComprovante(arquivo)
-                    form.setValue('comprovante', comprovante)
-                  } catch (erro) {
-                    setErroComprovante((erro as Error).message)
-                  } finally {
-                    setEnviandoComprovante(false)
-                  }
-                }}
-                className="h-9 w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm"
-              />
-              {enviandoComprovante && (
-                <p className="text-xs text-muted-foreground">Enviando…</p>
-              )}
-              {form.watch('comprovante') && (
-                <p className="text-xs text-green-700 dark:text-green-400">
-                  Comprovante anexado.
-                </p>
-              )}
-              {erroComprovante && (
-                <p className="text-xs text-destructive">{erroComprovante}</p>
-              )}
-            </div>
-            {pagouAMais && (
-              <div className="sm:col-span-3">
-                <p className="mb-1 text-xs text-muted-foreground">
-                  Valor pago maior que o saldo devedor (
-                  {formatarReais(saldoDevedor)}) — o excedente vira crédito do
-                  associado. Informe onde contabilizá-lo (Passivo):
-                </p>
-                <select
-                  {...form.register('id_conta_contabil_adiantamento')}
-                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-                >
-                  <option value="">Conta de adiantamento de associados…</option>
-                  {contasPassivo.map((c) => (
-                    <option key={c.id_conta} value={c.id_conta}>
-                      {c.codigo_contabil} — {c.descricao_conta}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-            <div className="flex gap-2 sm:col-span-3">
-              <Button type="submit" size="sm" disabled={baixar.isPending}>
-                {baixar.isPending ? 'Baixando…' : 'Confirmar baixa'}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onCancelar}
-              >
-                Cancelar
-              </Button>
-            </div>
-          </>
-        )
-      }}
-    </FormShell>
-  )
-}
-
-// v3.2 - Pix estático (BR Code): mostra QR (renderizado no cliente com `qrcode.react`, mesma
-// biblioteca já usada pelo MFA) + o "copia e cola" retornado pelo backend, com botão de copiar.
-// Só faz sentido para título "A Receber" pendente - "A Pagar" é a ASAF pagando alguém, não
-// recebendo.
-function PainelPix({ idTitulo }: { idTitulo: number }) {
-  const { data, isLoading, isError, error } = useQuery({
-    queryKey: ['pix-titulo', idTitulo],
-    queryFn: () => obterPixTitulo(idTitulo),
-  })
-  const [copiado, setCopiado] = useState(false)
-
-  if (isLoading)
-    return <p className="mt-2 text-xs text-muted-foreground">Gerando Pix…</p>
-  if (isError)
-    return (
-      <p className="mt-2 text-xs text-destructive">
-        {(error as Error).message}
-      </p>
-    )
-  if (!data) return null
-
-  return (
-    <div className="mt-2 flex flex-wrap items-center gap-3 rounded-md border border-border bg-muted/20 p-3">
-      <QRCodeSVG value={data.payload} size={120} />
-      <div className="min-w-0 flex-1">
-        <p className="mb-1 break-all font-mono text-xs">{data.payload}</p>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={async () => {
-            await navigator.clipboard.writeText(data.payload)
-            setCopiado(true)
-            setTimeout(() => setCopiado(false), 2000)
-          }}
-        >
-          {copiado ? 'Copiado!' : 'Copiar código Pix'}
-        </Button>
-      </div>
-    </div>
-  )
-}
-
-// v3.2 - "pagamento a maior (crédito em conta do associado)": o excedente de uma baixa vira
-// `CreditoAssociado`, consumível depois em qualquer título futuro do MESMO associado. Painel
-// só oferece o botão quando o título tem beneficiário associado (`id_associado`) - crédito de
-// associado nunca se aplica a título de fornecedor.
-function PainelCredito({
-  idTitulo,
-  idAssociado,
-}: {
-  idTitulo: number
-  idAssociado: number
-}) {
-  const queryClient = useQueryClient()
-  const { data: creditos, isLoading } = useQuery({
-    queryKey: ['creditos-associado', idAssociado],
-    queryFn: () => listarCreditosAssociado(idAssociado),
-  })
-  const { data: contas } = useQuery({
-    queryKey: ['plano-contas'],
-    queryFn: listarPlanoContas,
-  })
-  const contasPassivo = (contas ?? []).filter((c) => c.tipo === 'Passivo')
-  const [idCredito, setIdCredito] = useState('')
-  const [idConta, setIdConta] = useState('')
-
-  const aplicar = useMutation({
-    mutationFn: () =>
-      aplicarCredito({
-        id_credito: Number(idCredito),
-        id_titulo: idTitulo,
-        id_conta_contabil_adiantamento: Number(idConta),
-      }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['titulos'] })
-      queryClient.invalidateQueries({
-        queryKey: ['creditos-associado', idAssociado],
-      })
-      setIdCredito('')
-      setIdConta('')
-    },
-  })
-
-  const creditosDisponiveis = (creditos ?? []).filter((c) => c.valor > 0)
-
-  if (isLoading)
-    return (
-      <p className="mt-2 text-xs text-muted-foreground">
-        Carregando créditos do associado…
-      </p>
-    )
-  if (creditosDisponiveis.length === 0)
-    return (
-      <p className="mt-2 text-xs text-muted-foreground">
-        Este associado não tem crédito disponível.
-      </p>
-    )
-
-  return (
-    <div className="mt-2 flex flex-wrap items-end gap-2 rounded-md border border-border bg-muted/20 p-3">
-      <div>
-        <label className="mb-1 block text-xs text-muted-foreground">
-          Crédito
-        </label>
-        <select
-          value={idCredito}
-          onChange={(e) => setIdCredito(e.target.value)}
-          className="h-9 rounded-md border border-input bg-background px-3 text-sm"
-        >
-          <option value="">Selecione…</option>
-          {creditosDisponiveis.map((c) => (
-            <option key={c.id_credito} value={c.id_credito}>
-              {formatarReais(c.valor)} ({c.origem}, título de origem #
-              {c.id_titulo_origem})
-            </option>
-          ))}
-        </select>
-      </div>
-      <div>
-        <label className="mb-1 block text-xs text-muted-foreground">
-          Conta de adiantamento (Passivo)
-        </label>
-        <select
-          value={idConta}
-          onChange={(e) => setIdConta(e.target.value)}
-          className="h-9 rounded-md border border-input bg-background px-3 text-sm"
-        >
-          <option value="">Selecione…</option>
-          {contasPassivo.map((c) => (
-            <option key={c.id_conta} value={c.id_conta}>
-              {c.codigo_contabil} — {c.descricao_conta}
-            </option>
-          ))}
-        </select>
-      </div>
-      <Button
-        type="button"
-        size="sm"
-        disabled={!idCredito || !idConta || aplicar.isPending}
-        onClick={() => aplicar.mutate()}
-      >
-        {aplicar.isPending ? 'Aplicando…' : 'Aplicar crédito'}
-      </Button>
-      {aplicar.isSuccess && aplicar.data && (
-        <p className="w-full text-xs text-green-700 dark:text-green-400">
-          Aplicado {formatarReais(aplicar.data.valor_aplicado)}. Saldo do
-          título: {formatarReais(aplicar.data.saldo_devedor_titulo)}. Crédito
-          restante: {formatarReais(aplicar.data.saldo_credito_restante)}.
-        </p>
-      )}
-      {aplicar.isError && (
-        <p className="w-full text-xs text-destructive">
-          {(aplicar.error as Error).message}
-        </p>
-      )}
-    </div>
-  )
-}
+import { formatarReais, plural } from '@/lib/lugares-da-visao-geral'
+import { useMenuDoModuloRecolhido } from '@/lib/menu-do-modulo'
+import { mesDeHoje, mesValido } from '@/lib/meses'
+import {
+  diaEMes,
+  ehEntrada,
+  podeDarBaixa,
+  rotaDoNovoTitulo,
+  useEhCelular,
+  useLarguraDe,
+  CHAVE_DO_TITULO,
+  type AbaDaBaixa,
+} from '@/lib/titulos'
+import { cn } from '@/lib/utils'
 
 const TITULOS_POR_PAGINA = 25
+// com o menu do módulo recolhido, a lista com o título aberto ao lado (pedido do Presidente na rodada 7); em tela larga também
+const LARGURA_DO_LADO = 880
+const LARGURA_LARGA = 1280
 
-function mesAtual(): string {
-  const hoje = new Date()
-  return `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}`
-}
+type Leiaute = 'tabela' | 'lado' | 'cartoes'
+type Tipo = 'A Receber' | 'A Pagar'
+
+const SEGMENTOS: { tipo?: Tipo; rotulo: string; rota: string }[] = [
+  { tipo: 'A Receber', rotulo: 'Entradas', rota: '/financeiro/entradas' },
+  { tipo: 'A Pagar', rotulo: 'Saídas', rota: '/financeiro/saidas' },
+  { rotulo: 'Todos', rota: '/financeiro/titulos' },
+]
 
 /** AAAA-MM-DD de ontem no aparelho de quem usa (Belém): o último dia que já pode estar em atraso. */
 function ontem(): string {
@@ -576,42 +57,86 @@ function ontem(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-// Títulos = as entradas (a receber) e as saídas (a pagar). A tela filtra por MÊS de vencimento (começa no mês atual), por situação, por
-// categoria (a conta contábil) e por texto, e é paginada. Os filtros ficam no endereço (`?mes=2026-10&status=Pendente&pagina=2`): dá para
-// guardar e mandar o link. Há uma página só das entradas e uma só das saídas (`tipoFixo`). v9.6b: a Visão geral abre esta tela com `?vencidos=1` ("Ver
-// quem", "Dar baixa": só o que venceu e não foi pago, de qualquer mês) e com `?novo=1` ("Novo título": o formulário já aberto).
-export function TitulosPage({
-  tipoFixo,
-}: {
-  tipoFixo?: 'A Receber' | 'A Pagar'
-}) {
+const botaoPequeno = 'min-h-11 px-3 sm:min-h-8'
+
+// Títulos = as entradas (a receber) e as saídas (a pagar). v9.6d (escolhas do Presidente, rodada 7, `fin-titulos`): Entradas, Saídas e Todos na mesma
+// tela (os três botões do alto; as três rotas continuam), o mês no alto com as setas e "Todo o período", e a situação, a categoria e a busca junto da
+// lista. Com o menu do módulo aberto, a tabela; com ele recolhido (ou tela larga), a lista com o título aberto ao lado; no celular, um cartão por
+// título com "Dar baixa" (e o Pix, nas entradas) ali mesmo. Clicar no título abre a página dele. "Baixar" abre a janela da baixa (no celular, a tela
+// própria). Os filtros ficam no endereço (`?mes=2026-10&status=Pendente&pagina=2`). A Visão geral abre esta tela com `?vencidos=1` (só o que venceu e
+// não foi pago, de qualquer mês), `?baixar=<título>` (a janela da baixa já aberta) e `?novo=1` (vai para a página do novo título).
+export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
   const [filtros, setFiltros] = useSearchParams()
-  const [mostrarForm, setMostrarForm] = useState(
-    () => filtros.get('novo') === '1',
-  )
-  // calculado uma vez ao abrir a tela (a regra de pureza do React não aceita ler o relógio a cada desenho)
+  const navegar = useNavigate()
+  const celular = useEhCelular()
+  const recolhido = useMenuDoModuloRecolhido()
+  const area = useRef<HTMLElement>(null)
+  const largura = useLarguraDe(area)
+  const leiaute: Leiaute = celular
+    ? 'cartoes'
+    : (recolhido && largura >= LARGURA_DO_LADO) || largura >= LARGURA_LARGA
+      ? 'lado'
+      : 'tabela'
+  // calculados uma vez ao abrir a tela (a regra de pureza do React não aceita ler o relógio a cada desenho)
   const [ateOntem] = useState(ontem)
-  const [baixando, setBaixando] = useState<number | null>(null)
-  const [mostrandoPix, setMostrandoPix] = useState<number | null>(null)
-  const [mostrandoCredito, setMostrandoCredito] = useState<number | null>(null)
+  const [porPagina] = useState(() => porPaginaNaTela(TITULOS_POR_PAGINA))
+  const [aviso, setAviso] = useState<string | null>(null)
+  const [escolhido, setEscolhido] = useState<number | null>(null)
+  const ultimoBotao = useRef<HTMLElement | null>(null)
 
   const soVencidos = filtros.get('vencidos') === '1'
   const todoPeriodo = soVencidos || filtros.get('periodo') === 'todos'
-  const mes = todoPeriodo ? '' : (filtros.get('mes') ?? mesAtual())
+  const mes = todoPeriodo ? '' : (mesValido(filtros.get('mes')) ?? mesDeHoje())
   const status = soVencidos ? 'Pendente' : (filtros.get('status') ?? '')
   const tipoTitulo = tipoFixo ?? filtros.get('tipo') ?? ''
   const categoria = filtros.get('categoria') ?? ''
   const busca = filtros.get('busca') ?? ''
   const pagina = Math.max(1, Number(filtros.get('pagina') ?? '1') || 1)
+  const baixando = Number(filtros.get('baixar')) || null
+  const abaDaBaixa = (filtros.get('aba') as AbaDaBaixa | null) ?? 'baixa'
 
-  function mudar(novos: Record<string, string | null>) {
+  function mudar(novos: Record<string, string | null>, manterPagina = false) {
     const proximo = new URLSearchParams(filtros)
     for (const [chave, valor] of Object.entries(novos)) {
       if (valor === null || valor === '') proximo.delete(chave)
       else proximo.set(chave, valor)
     }
-    if (!('pagina' in novos)) proximo.delete('pagina')
+    if (!('pagina' in novos) && !manterPagina) proximo.delete('pagina')
     setFiltros(proximo, { replace: true })
+  }
+
+  // "Novo título" da Visão geral (`?novo=1`): a página própria do título novo
+  const pediuNovo = filtros.get('novo') === '1'
+  useEffect(() => {
+    if (pediuNovo) navegar(rotaDoNovoTitulo(tipoFixo), { replace: true })
+  }, [pediuNovo, tipoFixo, navegar])
+
+  // no celular a baixa é uma tela própria, também quando vem da Visão geral (`?baixar=`)
+  useEffect(() => {
+    if (baixando && celular)
+      navegar(
+        `/financeiro/titulos/${baixando}/baixa${abaDaBaixa !== 'baixa' ? `?aba=${abaDaBaixa}` : ''}`,
+        { replace: true },
+      )
+  }, [baixando, celular, abaDaBaixa, navegar])
+
+  function abrirBaixa(t: { id_titulo: number }, aba: AbaDaBaixa = 'baixa') {
+    if (celular) {
+      navegar(
+        `/financeiro/titulos/${t.id_titulo}/baixa${aba !== 'baixa' ? `?aba=${aba}` : ''}`,
+      )
+      return
+    }
+    ultimoBotao.current = document.activeElement as HTMLElement | null
+    setAviso(null)
+    mudar(
+      { baixar: String(t.id_titulo), aba: aba === 'baixa' ? null : aba },
+      true,
+    )
+  }
+
+  function fecharBaixa() {
+    mudar({ baixar: null, aba: null }, true)
   }
 
   // a busca por texto espera a pessoa parar de digitar antes de ir ao servidor
@@ -632,34 +157,12 @@ export function TitulosPage({
     busca: busca || undefined,
   }
   const { data: titulos } = useQuery({
-    queryKey: [
-      'titulos',
-      status,
-      tipoTitulo,
-      mes,
-      categoria,
-      busca,
-      pagina,
-      soVencidos,
-    ],
+    queryKey: ['titulos', 'lista', consulta, pagina, porPagina],
     queryFn: () =>
-      listarTitulos({
-        ...consulta,
-        pagina,
-        por_pagina: TITULOS_POR_PAGINA,
-      }),
+      listarTitulosDoMes({ ...consulta, pagina, por_pagina: porPagina }),
   })
   const { data: resumo } = useQuery({
-    queryKey: [
-      'titulos',
-      'resumo',
-      status,
-      tipoTitulo,
-      mes,
-      categoria,
-      busca,
-      soVencidos,
-    ],
+    queryKey: ['titulos', 'resumo', consulta],
     queryFn: () => resumirTitulos(consulta),
   })
   const { data: contas } = useQuery({
@@ -675,34 +178,140 @@ export function TitulosPage({
   )
   const totalDePaginas = Math.max(
     1,
-    Math.ceil((resumo?.total ?? 0) / TITULOS_POR_PAGINA),
+    Math.ceil((resumo?.total ?? 0) / porPagina),
   )
+  const lista = titulos ?? []
+  const idAberto =
+    escolhido && lista.some((t) => t.id_titulo === escolhido)
+      ? escolhido
+      : (lista[0]?.id_titulo ?? null)
+  const { data: aberto } = useQuery({
+    queryKey: CHAVE_DO_TITULO(idAberto ?? 0),
+    queryFn: () => obterTitulo(idAberto!),
+    enabled: leiaute === 'lado' && idAberto !== null,
+  })
 
-  const titulo =
+  const nome =
     tipoFixo === 'A Receber'
       ? 'Entradas'
       : tipoFixo === 'A Pagar'
         ? 'Saídas'
-        : 'Títulos'
+        : 'Todos os títulos'
+  // ao trocar entre Entradas, Saídas e Todos, o mês escolhido vai junto
+  const doPeriodo = new URLSearchParams()
+  if (filtros.get('periodo') === 'todos') doPeriodo.set('periodo', 'todos')
+  else if (mesValido(filtros.get('mes')))
+    doPeriodo.set('mes', filtros.get('mes')!)
+  const sufixoDoPeriodo = doPeriodo.toString() ? `?${doPeriodo}` : ''
+
+  // enquanto a lista não chega, "Carregando" (e não "Nenhum título", que seria mentira)
+  const vazio =
+    titulos === undefined ? (
+      <p role="status" className="text-sm text-muted-foreground">
+        Carregando os títulos…
+      </p>
+    ) : (
+      <p className="text-sm text-muted-foreground">Nenhum título encontrado.</p>
+    )
 
   return (
     <>
       <PageHeader
-        titulo={titulo}
+        titulo={nome}
         descricao={
           tipoFixo === 'A Receber'
-            ? 'Entradas (títulos a receber): mensalidades, doações, taxas. Escolha o mês.'
+            ? 'Títulos a receber: mensalidades, doações, taxas. Escolha o mês.'
             : tipoFixo === 'A Pagar'
-              ? 'Saídas (títulos a pagar): despesas, compras, reembolsos. Escolha o mês.'
-              : 'Títulos a pagar e a receber, e baixa com conta de contrapartida.'
+              ? 'Títulos a pagar: despesas, compras, reembolsos. Escolha o mês.'
+              : 'A pagar e a receber, e a baixa com a conta de onde saiu ou entrou o dinheiro.'
         }
         trilha={[
           { rotulo: 'Financeiro', href: '/financeiro' },
-          { rotulo: titulo },
+          { rotulo: nome },
         ]}
+        acoes={
+          <>
+            {tipoFixo === 'A Pagar' && (
+              <Button asChild className="min-h-11 sm:min-h-9">
+                <Link to="/financeiro/registrar-saida">
+                  Registrar saída (já paga)
+                </Link>
+              </Button>
+            )}
+            <Button
+              asChild
+              variant={tipoFixo === 'A Pagar' ? 'outline' : 'default'}
+              className="min-h-11 sm:min-h-9"
+            >
+              <Link to={rotaDoNovoTitulo(tipoFixo)}>Novo título</Link>
+            </Button>
+          </>
+        }
       />
 
-      <section className="rounded-xl border border-border bg-card p-6">
+      {aviso && (
+        <p
+          role="status"
+          className="mb-4 rounded-lg bg-verde-tinta px-3 py-2 text-sm text-foreground"
+        >
+          {aviso}
+        </p>
+      )}
+
+      <section
+        ref={area}
+        className="rounded-xl border border-border bg-card p-4 sm:p-6"
+      >
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <nav
+            aria-label="Entradas, saídas ou todos"
+            className="flex rounded-xl border border-input bg-background p-1 max-sm:w-full"
+          >
+            {SEGMENTOS.map((s) => {
+              const ativo = s.tipo === tipoFixo
+              return (
+                <Link
+                  key={s.rota}
+                  to={`${s.rota}${sufixoDoPeriodo}`}
+                  aria-current={ativo ? 'page' : undefined}
+                  className={cn(
+                    'flex min-h-11 flex-1 items-center justify-center rounded-lg px-4 text-sm font-bold sm:min-h-9',
+                    ativo
+                      ? 'bg-primary text-primary-foreground'
+                      : 'text-foreground hover:bg-accent hover:text-accent-foreground',
+                  )}
+                >
+                  {s.rotulo}
+                </Link>
+              )
+            })}
+          </nav>
+          <span className="flex-1 max-sm:hidden" />
+          {todoPeriodo ? (
+            <p className="text-sm font-bold text-foreground">
+              {soVencidos ? 'Vencidos de qualquer mês' : 'Todo o período'}
+            </p>
+          ) : (
+            <SeletorDoMes
+              mes={mes}
+              aoMudar={(m) => mudar({ mes: m, periodo: null })}
+            />
+          )}
+          {!soVencidos && (
+            <Button
+              variant="outline"
+              className="min-h-11 sm:min-h-9 max-sm:w-full"
+              onClick={() =>
+                todoPeriodo
+                  ? mudar({ periodo: null, mes: null })
+                  : mudar({ periodo: 'todos', mes: null })
+              }
+            >
+              {todoPeriodo ? 'Voltar ao mês atual' : 'Todo o período'}
+            </Button>
+          )}
+        </div>
+
         {soVencidos && (
           <div
             role="status"
@@ -714,7 +323,6 @@ export function TitulosPage({
             </span>
             <Button
               variant="outline"
-              size="sm"
               className="min-h-11 sm:min-h-8"
               onClick={() => mudar({ vencidos: null })}
             >
@@ -722,237 +330,152 @@ export function TitulosPage({
             </Button>
           </div>
         )}
-        <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
-          <div className="flex flex-wrap items-end gap-2">
-            <div>
-              <label
-                htmlFor="filtro-mes"
-                className="mb-1 block text-xs text-muted-foreground"
-              >
-                Mês de vencimento
-              </label>
-              <input
-                id="filtro-mes"
-                type="month"
-                value={mes}
-                disabled={todoPeriodo}
-                onChange={(e) =>
-                  e.target.value &&
-                  mudar({ mes: e.target.value, periodo: null })
-                }
-                className="h-9 rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50"
-              />
-            </div>
-            {!soVencidos && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  todoPeriodo
-                    ? mudar({ periodo: null, mes: null })
-                    : mudar({ periodo: 'todos', mes: null })
-                }
-              >
-                {todoPeriodo ? 'Voltar ao mês atual' : 'Todo o período'}
-              </Button>
-            )}
+
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Situação"
+            value={status}
+            disabled={soVencidos}
+            onChange={(e) => mudar({ status: e.target.value })}
+            className="min-h-11 rounded-md border border-input bg-background px-3 text-base sm:min-h-9 sm:text-sm max-sm:w-full"
+          >
+            <option value="">Todas as situações</option>
+            <option value="Pendente">Pendente</option>
+            <option value="Pago">Pago</option>
+            <option value="Renegociado">Renegociado</option>
+            <option value="Cancelado">Cancelado</option>
+          </select>
+          {!tipoFixo && (
             <select
-              aria-label="Situação"
-              value={status}
-              disabled={soVencidos}
-              onChange={(e) => mudar({ status: e.target.value })}
-              className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+              aria-label="Tipo"
+              value={tipoTitulo}
+              onChange={(e) => mudar({ tipo: e.target.value })}
+              className="min-h-11 rounded-md border border-input bg-background px-3 text-base sm:min-h-9 sm:text-sm max-sm:w-full"
             >
-              <option value="">Todas as situações</option>
-              <option value="Pendente">Pendente</option>
-              <option value="Pago">Pago</option>
-              <option value="Renegociado">Renegociado</option>
-              <option value="Cancelado">Cancelado</option>
+              <option value="">Todos os tipos</option>
+              <option value="A Pagar">A pagar</option>
+              <option value="A Receber">A receber</option>
             </select>
-            {!tipoFixo && (
-              <select
-                aria-label="Tipo"
-                value={tipoTitulo}
-                onChange={(e) => mudar({ tipo: e.target.value })}
-                className="h-9 rounded-md border border-input bg-background px-3 text-sm"
-              >
-                <option value="">Todos os tipos</option>
-                <option value="A Pagar">A Pagar</option>
-                <option value="A Receber">A Receber</option>
-              </select>
-            )}
-            <select
-              aria-label="Categoria"
-              value={categoria}
-              onChange={(e) => mudar({ categoria: e.target.value })}
-              className="h-9 rounded-md border border-input bg-background px-3 text-sm"
-            >
-              <option value="">Todas as categorias</option>
-              {categorias.map((c) => (
-                <option key={c.id_conta} value={c.id_conta}>
-                  {c.descricao_conta}
-                </option>
-              ))}
-            </select>
-            <input
-              type="search"
-              aria-label="Buscar por descrição, nome ou fornecedor"
-              placeholder="Buscar por descrição, nome ou fornecedor"
-              value={textoBusca}
-              onChange={(e) => setTextoBusca(e.target.value)}
-              className="h-9 w-64 rounded-md border border-input bg-background px-3 text-sm"
-            />
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {tipoFixo === 'A Pagar' && (
-              <Button asChild size="sm">
-                <Link to="/financeiro/registrar-saida">
-                  Registrar saída (já paga)
-                </Link>
-              </Button>
-            )}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                if (mostrarForm && filtros.has('novo')) mudar({ novo: null })
-                setMostrarForm((v) => !v)
-              }}
-            >
-              {mostrarForm ? 'Cancelar' : 'Novo título'}
-            </Button>
-          </div>
+          )}
+          <select
+            aria-label="Categoria"
+            value={categoria}
+            onChange={(e) => mudar({ categoria: e.target.value })}
+            className="min-h-11 rounded-md border border-input bg-background px-3 text-base sm:min-h-9 sm:text-sm max-sm:w-full"
+          >
+            <option value="">Todas as categorias</option>
+            {categorias.map((c) => (
+              <option key={c.id_conta} value={c.id_conta}>
+                {c.descricao_conta}
+              </option>
+            ))}
+          </select>
+          <input
+            type="search"
+            aria-label="Buscar por descrição, nome ou fornecedor"
+            placeholder="Buscar por descrição, nome ou fornecedor"
+            value={textoBusca}
+            onChange={(e) => setTextoBusca(e.target.value)}
+            className="min-h-11 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base sm:min-h-9 sm:max-w-80 sm:text-sm max-sm:w-full"
+          />
         </div>
 
-        {mostrarForm && (
-          <FormularioNovoTitulo
-            onCancelar={() => {
-              if (filtros.has('novo')) mudar({ novo: null })
-              setMostrarForm(false)
-            }}
-            tipoPadrao={tipoFixo ?? 'A Pagar'}
-          />
-        )}
-
         {resumo && (
-          <p className="mb-3 text-sm text-muted-foreground" aria-live="polite">
-            {resumo.total} título(s) · Original{' '}
-            {formatarReais(resumo.soma_original)} · Saldo{' '}
+          <p className="mb-3 text-sm text-foreground" aria-live="polite">
+            {plural(resumo.total, 'título', 'títulos')} · Original{' '}
+            {formatarReais(resumo.soma_original)} · Saldo em aberto{' '}
             {formatarReais(resumo.soma_saldo)}
           </p>
         )}
 
-        <div className="v3-space-y-2">
-          {(titulos ?? []).map((t) => (
-            <div
-              key={t.id_titulo}
-              className="rounded-md border border-border p-3 text-sm"
+        {leiaute === 'cartoes' && (
+          <CartoesDosTitulos
+            titulos={lista}
+            vazio={vazio}
+            aoBaixar={(t, aba) => abrirBaixa(t, aba)}
+          />
+        )}
+        {leiaute === 'tabela' && (
+          <TabelaDosTitulos
+            titulos={lista}
+            todos={!tipoFixo}
+            vazio={vazio}
+            aoBaixar={(t, aba) => abrirBaixa(t, aba)}
+          />
+        )}
+        {leiaute === 'lado' && (
+          <div className="flex items-start gap-4">
+            <ul
+              aria-label="Títulos do mês"
+              className="relative flex max-h-[70vh] w-80 shrink-0 flex-col gap-1 overflow-y-auto"
             >
-              <div className="flex items-center justify-between">
-                <p className="font-medium">
-                  {t.tipo_titulo} — {t.descricao}
-                </p>
-                <span
-                  className={
-                    t.status === 'Pago'
-                      ? 'text-green-700 dark:text-green-400'
-                      : 'text-muted-foreground'
-                  }
-                >
-                  {t.status}
-                </span>
-              </div>
-              <p className="text-muted-foreground">
-                {t.conta_contabil} · {t.beneficiario} · Vencimento{' '}
-                {formatarData(t.data_vencimento)}
-              </p>
-              <p className="text-muted-foreground">
-                Original {formatarReais(t.valor_original)} · Saldo{' '}
-                {formatarReais(t.saldo_devedor)}
-              </p>
-              {t.nota_fiscal && (
-                <p className="text-xs">
-                  <a
-                    href={urlArquivo(t.nota_fiscal)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="underline"
-                  >
-                    Ver nota fiscal
-                  </a>
-                </p>
-              )}
-              {!['Pago', 'Renegociado', 'Cancelado'].includes(t.status) && (
-                <div className="mt-2">
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() =>
-                        setBaixando((v) =>
-                          v === t.id_titulo ? null : t.id_titulo,
-                        )
-                      }
+              {lista.length === 0 && <li>{vazio}</li>}
+              {lista.map((t) => {
+                const ativo = t.id_titulo === idAberto
+                return (
+                  <li key={t.id_titulo}>
+                    <button
+                      type="button"
+                      aria-pressed={ativo}
+                      onClick={() => setEscolhido(t.id_titulo)}
+                      className={cn(
+                        'flex w-full flex-col gap-1 rounded-lg border px-3 py-2 text-left',
+                        ativo
+                          ? 'border-primary bg-accent text-accent-foreground'
+                          : 'border-border hover:bg-accent hover:text-accent-foreground',
+                      )}
                     >
-                      {baixando === t.id_titulo ? 'Cancelar baixa' : 'Baixar'}
-                    </Button>
-                    {t.tipo_titulo === 'A Receber' && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          setMostrandoPix((v) =>
-                            v === t.id_titulo ? null : t.id_titulo,
-                          )
-                        }
-                      >
-                        {mostrandoPix === t.id_titulo
-                          ? 'Ocultar Pix'
-                          : 'Ver Pix'}
-                      </Button>
-                    )}
-                    {t.tipo_titulo === 'A Receber' && t.id_associado && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          setMostrandoCredito((v) =>
-                            v === t.id_titulo ? null : t.id_titulo,
-                          )
-                        }
-                      >
-                        {mostrandoCredito === t.id_titulo
-                          ? 'Ocultar crédito'
-                          : 'Aplicar crédito'}
-                      </Button>
-                    )}
-                  </div>
-                  {baixando === t.id_titulo && (
-                    <FormularioBaixa
-                      idTitulo={t.id_titulo}
-                      saldoDevedor={t.saldo_devedor}
-                      onCancelar={() => setBaixando(null)}
-                    />
-                  )}
-                  {mostrandoPix === t.id_titulo && (
-                    <PainelPix idTitulo={t.id_titulo} />
-                  )}
-                  {mostrandoCredito === t.id_titulo && t.id_associado && (
-                    <PainelCredito
-                      idTitulo={t.id_titulo}
-                      idAssociado={t.id_associado}
-                    />
-                  )}
-                </div>
-              )}
+                      <span className="flex items-start justify-between gap-2">
+                        <span className="min-w-0 font-medium">
+                          {t.descricao}
+                        </span>
+                        <ValorDoTitulo
+                          tipo={t.tipo_titulo}
+                          valor={t.valor_original}
+                          className="text-sm"
+                        />
+                      </span>
+                      <span className="flex items-center justify-between gap-2 text-xs">
+                        <span className="min-w-0 truncate">
+                          {diaEMes(t.data_vencimento)} · {t.beneficiario}
+                        </span>
+                        <SituacaoDoTitulo
+                          status={t.status}
+                          emAtraso={t.em_atraso}
+                        />
+                      </span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+            <div className="min-w-0 flex-1 rounded-lg border border-border p-4">
+              {aberto && aberto.id_titulo === idAberto ? (
+                <>
+                  <DetalheDoTitulo
+                    titulo={aberto}
+                    compacto
+                    aoDarBaixa={() => abrirBaixa(aberto)}
+                    aoVerPix={() => abrirBaixa(aberto, 'pix')}
+                    aoUsarCredito={() => abrirBaixa(aberto, 'credito')}
+                  />
+                  <p className="mt-4">
+                    <Link
+                      to={`/financeiro/titulos/${aberto.id_titulo}`}
+                      className="text-sm font-medium text-primary underline"
+                    >
+                      Abrir a página do título
+                    </Link>
+                  </p>
+                </>
+              ) : idAberto ? (
+                <p role="status" className="text-sm text-muted-foreground">
+                  Carregando o título…
+                </p>
+              ) : null}
             </div>
-          ))}
-          {(titulos ?? []).length === 0 && (
-            <p className="text-sm text-muted-foreground">
-              Nenhum título encontrado.
-            </p>
-          )}
-        </div>
+          </div>
+        )}
 
         {totalDePaginas > 1 && (
           <nav
@@ -961,7 +484,7 @@ export function TitulosPage({
           >
             <Button
               variant="outline"
-              size="sm"
+              className="min-h-11 sm:min-h-9"
               disabled={pagina <= 1}
               onClick={() => mudar({ pagina: String(pagina - 1) })}
             >
@@ -972,7 +495,7 @@ export function TitulosPage({
             </span>
             <Button
               variant="outline"
-              size="sm"
+              className="min-h-11 sm:min-h-9"
               disabled={pagina >= totalDePaginas}
               onClick={() => mudar({ pagina: String(pagina + 1) })}
             >
@@ -981,6 +504,193 @@ export function TitulosPage({
           </nav>
         )}
       </section>
+
+      {baixando && !celular && (
+        <JanelaDaBaixa
+          key={`${baixando}-${abaDaBaixa}`}
+          idTitulo={baixando}
+          abaInicial={abaDaBaixa}
+          aoFechar={fecharBaixa}
+          aoConcluir={(mensagem) => {
+            setAviso(mensagem)
+            fecharBaixa()
+          }}
+          devolverFoco={() => ultimoBotao.current}
+        />
+      )}
     </>
+  )
+}
+
+function AcoesDoTitulo({
+  t,
+  aoBaixar,
+  grande = false,
+}: {
+  t: TituloDaLista
+  aoBaixar: (t: TituloDaLista, aba?: AbaDaBaixa) => void
+  /** no cartão do celular: "Dar baixa" com o nome inteiro */
+  grande?: boolean
+}) {
+  if (!podeDarBaixa(t.status))
+    return t.nota_fiscal ? (
+      <a
+        href={urlArquivo(t.nota_fiscal)}
+        target="_blank"
+        rel="noreferrer"
+        className="inline-flex min-h-11 items-center text-sm font-bold text-primary underline sm:min-h-8"
+      >
+        Ver nota fiscal
+      </a>
+    ) : null
+  return (
+    <span className="flex flex-wrap items-center justify-end gap-2">
+      {ehEntrada(t.tipo_titulo) && (
+        <Button
+          type="button"
+          variant="outline"
+          className={botaoPequeno}
+          aria-label={`Pix de ${t.descricao}`}
+          onClick={() => aoBaixar(t, 'pix')}
+        >
+          Pix
+        </Button>
+      )}
+      <Button
+        type="button"
+        variant={grande ? 'default' : 'outline'}
+        className={botaoPequeno}
+        aria-label={`${grande ? 'Dar baixa' : 'Baixar'}: ${t.descricao}`}
+        onClick={() => aoBaixar(t)}
+      >
+        {grande ? 'Dar baixa' : 'Baixar'}
+      </Button>
+    </span>
+  )
+}
+
+function TabelaDosTitulos({
+  titulos,
+  todos,
+  vazio,
+  aoBaixar,
+}: {
+  titulos: TituloDaLista[]
+  todos: boolean
+  vazio: ReactNode
+  aoBaixar: (t: TituloDaLista, aba?: AbaDaBaixa) => void
+}) {
+  if (titulos.length === 0) return vazio
+  return (
+    <div className="relative overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-border text-left text-xs text-muted-foreground">
+            <th scope="col" className="py-2 pr-3 font-bold">
+              Vence
+            </th>
+            <th scope="col" className="py-2 pr-3 font-bold">
+              Descrição e quem
+            </th>
+            <th scope="col" className="py-2 pr-3 font-bold">
+              {todos ? 'Tipo' : 'Categoria'}
+            </th>
+            <th scope="col" className="py-2 pr-3 font-bold">
+              Situação
+            </th>
+            <th scope="col" className="py-2 pr-3 text-right font-bold">
+              Valor
+            </th>
+            <th scope="col" className="py-2 text-right font-bold">
+              <span className="sr-only">Ações</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {titulos.map((t) => (
+            <tr key={t.id_titulo} className="border-b border-border">
+              <td className="py-2 pr-3 font-bold tabular-nums">
+                {diaEMes(t.data_vencimento)}
+              </td>
+              <td className="py-2 pr-3">
+                <Link
+                  to={`/financeiro/titulos/${t.id_titulo}`}
+                  className="font-medium text-foreground underline-offset-2 hover:underline"
+                >
+                  {t.descricao}
+                </Link>
+                <span className="block text-xs text-muted-foreground">
+                  {t.beneficiario}
+                </span>
+              </td>
+              <td className="py-2 pr-3">
+                {todos ? (
+                  <TipoDoTitulo tipo={t.tipo_titulo} />
+                ) : (
+                  t.conta_contabil
+                )}
+              </td>
+              <td className="py-2 pr-3">
+                <SituacaoDoTitulo status={t.status} emAtraso={t.em_atraso} />
+              </td>
+              <td className="py-2 pr-3 text-right">
+                <ValorDoTitulo tipo={t.tipo_titulo} valor={t.valor_original} />
+                {podeDarBaixa(t.status) &&
+                  t.saldo_devedor !== t.valor_original && (
+                    <span className="block text-xs text-muted-foreground">
+                      falta {formatarReais(t.saldo_devedor)}
+                    </span>
+                  )}
+              </td>
+              <td className="py-2 text-right">
+                <AcoesDoTitulo t={t} aoBaixar={aoBaixar} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function CartoesDosTitulos({
+  titulos,
+  vazio,
+  aoBaixar,
+}: {
+  titulos: TituloDaLista[]
+  vazio: ReactNode
+  aoBaixar: (t: TituloDaLista, aba?: AbaDaBaixa) => void
+}) {
+  if (titulos.length === 0) return vazio
+  return (
+    <ul aria-label="Títulos do mês" className="flex flex-col gap-3">
+      {titulos.map((t) => (
+        <li
+          key={t.id_titulo}
+          className="flex flex-col gap-2 rounded-xl border border-border bg-card p-3"
+        >
+          <span className="flex items-start justify-between gap-2">
+            <span className="min-w-0">
+              <Link
+                to={`/financeiro/titulos/${t.id_titulo}`}
+                className="block text-base font-bold text-foreground"
+              >
+                {t.descricao}
+              </Link>
+              <span className="block text-sm text-muted-foreground">
+                {diaEMes(t.data_vencimento)} · {t.beneficiario}
+              </span>
+            </span>
+            <ValorDoTitulo tipo={t.tipo_titulo} valor={t.valor_original} />
+          </span>
+          <span className="flex flex-wrap items-center gap-2">
+            <SituacaoDoTitulo status={t.status} emAtraso={t.em_atraso} />
+            <span className="flex-1" />
+            <AcoesDoTitulo t={t} aoBaixar={aoBaixar} grande />
+          </span>
+        </li>
+      ))}
+    </ul>
   )
 }
