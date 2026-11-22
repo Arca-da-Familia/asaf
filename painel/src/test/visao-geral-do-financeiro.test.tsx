@@ -316,7 +316,7 @@ describe('Visão geral do Financeiro: os lugares que mudam sozinhos (v9.6b)', ()
     ).toHaveAttribute('href', '/financeiro/entradas?vencidos=1')
     expect(
       screen.getByRole('link', { name: /Conta de energia venceu/ }),
-    ).toHaveAttribute('href', '/financeiro/saidas?vencidos=1')
+    ).toHaveAttribute('href', '/financeiro/saidas?vencidos=1&baixar=9')
     expect(
       screen.getByRole('link', {
         name: /2 perguntas do Conselho sem resposta/,

@@ -138,37 +138,72 @@ export const AJUDA: Record<string, AjudaDaTela> = {
   },
   '/financeiro/titulos': {
     paraQue:
-      'Os títulos a pagar e a receber e a baixa de cada um (o registro de que foi pago ou recebido).',
+      'Todos os títulos, a pagar e a receber, mês a mês, e a baixa de cada um (o registro de que foi pago ou recebido).',
     passos: [
-      'Escolha o "Mês de vencimento" (começa no mês atual) ou "Todo o período", e filtre por situação, tipo, categoria ou busca.',
-      '"Novo título" lança uma conta a pagar ou a receber; termine em "Registrar título".',
-      'Num título em aberto, "Baixar" pede valor pago, forma de pagamento e conta de contrapartida (caixa ou banco); termine em "Confirmar baixa".',
-      'Em títulos a receber, "Ver Pix" mostra o código para pagar e "Aplicar crédito" usa um crédito do associado.',
+      'No alto, escolha "Entradas", "Saídas" ou "Todos" e o mês nas setas (começa no mês atual); "Todo o período" mostra todos os meses.',
+      'Filtre por situação, tipo, categoria ou busca. "Em atraso" marca o que venceu e não foi pago.',
+      'Clique na descrição para abrir a página do título: de onde ele veio, as baixas, a nota fiscal e a situação na Auditoria do Conselho Fiscal.',
+      'Num título em aberto, "Baixar" abre a janela da baixa; termine em "Confirmar baixa". "Novo título" abre a página de uma conta nova.',
     ],
     atencao:
-      'Se o valor pago passar do saldo, a sobra vira crédito do associado e a tela pede a conta onde registrá-la.',
+      'Com o menu verde fechado ou numa tela larga, a lista fica à esquerda e o título escolhido aparece ao lado. No celular, cada título é um cartão com "Dar baixa".',
   },
   '/financeiro/entradas': {
     paraQue:
       'As entradas (títulos a receber): mensalidades, doações e taxas, mês a mês.',
     passos: [
-      'Escolha o "Mês de vencimento" ou "Todo o período" e filtre por situação, categoria ou busca.',
-      '"Novo título" lança uma entrada nova.',
-      '"Ver Pix" mostra o código e o botão "Copiar código Pix", para mandar a quem vai pagar.',
-      'Quando o dinheiro entrar, clique em "Baixar" e termine em "Confirmar baixa".',
+      'Escolha o mês nas setas ou "Todo o período" e filtre por situação, categoria ou busca.',
+      '"Pix" mostra o código e o botão "Copiar código Pix", para mandar a quem vai pagar.',
+      'Quando o dinheiro entrar, clique em "Baixar" (no celular, "Dar baixa") e termine em "Confirmar baixa".',
+      '"Novo título" lança uma entrada nova; se o dinheiro já entrou, marque "Sim, já entrou" e o sistema lança e dá a baixa de uma vez.',
     ],
     atencao:
-      'Se o valor pago passar do saldo, a sobra vira crédito do associado e a tela pede a conta onde registrá-la.',
+      'Se o valor pago passar do saldo, a sobra vira crédito do associado e a janela pede a conta onde registrá-la. Quando o associado tem crédito, a janela mostra "Usar crédito".',
   },
   '/financeiro/saidas': {
     paraQue:
       'As saídas (títulos a pagar): despesas, compras e reembolsos, mês a mês.',
     passos: [
-      'Escolha o "Mês de vencimento" ou "Todo o período" e filtre por situação, categoria ou busca.',
+      'Escolha o mês nas setas ou "Todo o período" e filtre por situação, categoria ou busca.',
       'Para uma despesa que já foi paga, use "Registrar saída (já paga)".',
       '"Novo título" lança uma conta a pagar; quando pagar, use "Baixar" e "Confirmar baixa".',
-      '"Ver nota fiscal" abre a nota anexada ao título.',
+      '"Ver nota fiscal" abre a nota anexada ao título pago.',
     ],
+    atencao:
+      'A baixa de uma saída pede o comprovante do pagamento; sem ele, o sistema recusa.',
+  },
+  '/financeiro/titulos/:id': {
+    paraQue:
+      'Tudo sobre um título: valor, vencimento, quem paga ou recebe, a categoria e de onde ele veio.',
+    passos: [
+      'Em "Origem", veja de onde o título veio: a mensalidade e o mês, a parcela de uma negociação, uma compra, um reembolso, uma conta fixa ou um evento.',
+      'Em "Baixas", cada pagamento aparece com a forma, a data, a conta e o comprovante.',
+      'Se o título está em aberto, "Dar baixa" registra o pagamento; em entradas, "Ver Pix" mostra o código.',
+      'Embaixo, a situação na Auditoria do Conselho Fiscal e as perguntas do Conselho sobre este título.',
+    ],
+  },
+  '/financeiro/titulos/:id/baixa': {
+    paraQue:
+      'Registrar que um título foi pago ou recebido (a baixa), no celular.',
+    passos: [
+      'Confira o valor (começa com o que falta pagar) e escolha a forma de pagamento e a conta de onde saiu ou para onde foi o dinheiro.',
+      'Data vazia é hoje. Anexe o comprovante quando a tela pedir.',
+      'Termine em "Confirmar baixa": a tela volta para a página do título.',
+    ],
+    atencao:
+      'O botão trava enquanto o sistema registra: um segundo toque não lança a baixa duas vezes.',
+  },
+  '/financeiro/titulos/novo': {
+    paraQue:
+      'Lançar uma conta nova, a receber ou a pagar. Se o dinheiro já entrou ou saiu, tudo de uma vez.',
+    passos: [
+      'Escolha "A receber" ou "A pagar", escreva a "Descrição" e escolha a "Categoria".',
+      'Preencha "Valor (R$)", "Vencimento" e, se houver, de quem (um associado ou um fornecedor).',
+      'Em "Já foi recebido?" ou "Já foi pago?", "Não, vai vencer" deixa o título em aberto; "Sim" pede a data, a forma de pagamento e a conta, e o sistema lança e dá a baixa juntos.',
+      'No celular, a página vai passo a passo: "Continuar" passa para o próximo.',
+    ],
+    atencao:
+      'Uma saída já paga segue as regras do Registrar saída: nota fiscal e comprovante obrigatórios, e a que for lançada muitos dias depois do pagamento fica marcada como lançamento tardio.',
   },
   '/financeiro/registrar-saida': {
     paraQue:

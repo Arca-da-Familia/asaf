@@ -65,6 +65,11 @@ const PARES_DO_PAINEL: Array<[string, string, number]> = [
   ['brand-secondary', 'barra', 3],
   // v9.6b: o ícone de cada lugar da Visão geral e a faixa vermelha do que está em atraso
   ['destructive', 'card', 3],
+  // v9.6d: na lista de Títulos com o título ao lado e no novo título, o escolhido fica no fundo `accent` (o valor que entra em verde, a letra comum)
+  ['verde-texto', 'accent', 4.5],
+  ['foreground', 'accent', 4.5],
+  // v9.6d: os links da página do título e do painel ao lado da lista ("Ver nota fiscal", "Abrir a página do título") sobre o cartão
+  ['primary', 'card', 4.5],
 ]
 
 function rgb([h, s, l]: Hsl): [number, number, number] {
