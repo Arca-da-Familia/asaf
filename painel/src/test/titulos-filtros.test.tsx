@@ -121,6 +121,7 @@ describe('Títulos: filtros por mês, categoria, texto e paginação', () => {
     expect(screen.getByRole('group', { name: 'Mês' })).toHaveTextContent(
       nomeDoMes(mesAtual()),
     )
+    expect(screen.getAllByText('10/10')).toHaveLength(2)
     expect(await axe(container)).toHaveNoViolations()
   })
 
@@ -152,6 +153,8 @@ describe('Títulos: filtros por mês, categoria, texto e paginação', () => {
       ).toBeUndefined(),
     )
     expect(screen.queryByRole('group', { name: 'Mês' })).not.toBeInTheDocument()
+    // na lista de todo o período o vencimento leva o ano (no mês escolhido, só dia e mês)
+    expect(await screen.findAllByText('10/10/2061')).toHaveLength(2)
     await u.click(screen.getByRole('button', { name: 'Voltar ao mês atual' }))
     await waitFor(() =>
       expect(vi.mocked(api.listarTitulosDoMes).mock.lastCall?.[0]?.mes).toBe(

@@ -391,6 +391,7 @@ export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
         {leiaute === 'cartoes' && (
           <CartoesDosTitulos
             titulos={lista}
+            comAno={todoPeriodo}
             vazio={vazio}
             aoBaixar={(t, aba) => abrirBaixa(t, aba)}
           />
@@ -399,6 +400,7 @@ export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
           <TabelaDosTitulos
             titulos={lista}
             todos={!tipoFixo}
+            comAno={todoPeriodo}
             vazio={vazio}
             aoBaixar={(t, aba) => abrirBaixa(t, aba)}
           />
@@ -437,7 +439,7 @@ export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
                       </span>
                       <span className="flex items-center justify-between gap-2 text-xs">
                         <span className="min-w-0 truncate">
-                          {diaEMes(t.data_vencimento)} · {t.beneficiario}
+                          {diaEMes(t.data_vencimento, todoPeriodo)} · {t.beneficiario}
                         </span>
                         <SituacaoDoTitulo
                           status={t.status}
@@ -572,11 +574,14 @@ function AcoesDoTitulo({
 function TabelaDosTitulos({
   titulos,
   todos,
+  comAno,
   vazio,
   aoBaixar,
 }: {
   titulos: TituloDaLista[]
   todos: boolean
+  /** na lista de todo o período, o vencimento com o ano */
+  comAno: boolean
   vazio: ReactNode
   aoBaixar: (t: TituloDaLista, aba?: AbaDaBaixa) => void
 }) {
@@ -610,7 +615,7 @@ function TabelaDosTitulos({
           {titulos.map((t) => (
             <tr key={t.id_titulo} className="border-b border-border">
               <td className="py-2 pr-3 font-bold tabular-nums">
-                {diaEMes(t.data_vencimento)}
+                {diaEMes(t.data_vencimento, comAno)}
               </td>
               <td className="py-2 pr-3">
                 <Link
@@ -655,10 +660,12 @@ function TabelaDosTitulos({
 
 function CartoesDosTitulos({
   titulos,
+  comAno,
   vazio,
   aoBaixar,
 }: {
   titulos: TituloDaLista[]
+  comAno: boolean
   vazio: ReactNode
   aoBaixar: (t: TituloDaLista, aba?: AbaDaBaixa) => void
 }) {
@@ -679,7 +686,7 @@ function CartoesDosTitulos({
                 {t.descricao}
               </Link>
               <span className="block text-sm text-muted-foreground">
-                {diaEMes(t.data_vencimento)} · {t.beneficiario}
+                {diaEMes(t.data_vencimento, comAno)} · {t.beneficiario}
               </span>
             </span>
             <ValorDoTitulo tipo={t.tipo_titulo} valor={t.valor_original} />

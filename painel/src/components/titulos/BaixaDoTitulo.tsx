@@ -47,7 +47,11 @@ import { lerValorEmReais } from '@/lib/valores'
 // a baixa e o crédito em andamento: enquanto um deles espera o servidor, a janela não fecha (nem com Esc)
 const ENVIO_DO_TITULO = (id: number) => ['envio-do-titulo', id]
 
-function esquemaDaBaixa(exigeComprovante: boolean, saldo: number) {
+function esquemaDaBaixa(
+  exigeComprovante: boolean,
+  saldo: number,
+  deAssociado: boolean,
+) {
   return z
     .object({
       valor_pago: z
@@ -71,11 +75,15 @@ function esquemaDaBaixa(exigeComprovante: boolean, saldo: number) {
     })
     .superRefine((v, ctx) => {
       const valor = lerValorEmReais(v.valor_pago)
-      if (
-        valor !== null &&
-        Number(valor) > saldo &&
-        !Number(v.id_conta_contabil_adiantamento)
-      )
+      if (valor === null || Number(valor) <= saldo) return
+      // a sobra só vira crédito num título de associado (o crédito precisa de um dono); nos outros, o valor não pode passar do saldo
+      if (!deAssociado)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['valor_pago'],
+          message: `O valor passa do saldo (${formatarReais(saldo)}): só num título de associado a sobra vira crédito.`,
+        })
+      else if (!Number(v.id_conta_contabil_adiantamento))
         ctx.addIssue({
           code: 'custom',
           path: ['id_conta_contabil_adiantamento'],
@@ -141,9 +149,15 @@ export function FormularioDaBaixa({
   const contasDeAdiantamento = (contas ?? []).filter(
     (c) => c.tipo === 'Passivo' && !c.sintetica,
   )
+  const deAssociado = titulo.associado !== null
   const esquema = useMemo(
-    () => esquemaDaBaixa(titulo.exige_comprovante, titulo.saldo_devedor),
-    [titulo.exige_comprovante, titulo.saldo_devedor],
+    () =>
+      esquemaDaBaixa(
+        titulo.exige_comprovante,
+        titulo.saldo_devedor,
+        deAssociado,
+      ),
+    [titulo.exige_comprovante, titulo.saldo_devedor, deAssociado],
   )
   const baixar = useMutation({
     mutationKey: ENVIO_DO_TITULO(titulo.id_titulo),
@@ -315,7 +329,7 @@ export function FormularioDaBaixa({
                 form.setValue('comprovante', caminho, { shouldValidate: true })
               }
             />
-            {pagouAMais ? (
+            {pagouAMais && deAssociado ? (
               <Campo
                 id={`${id}-adiantamento`}
                 rotulo="Conta de adiantamento (Passivo) *"
@@ -336,7 +350,7 @@ export function FormularioDaBaixa({
                   ))}
                 </select>
               </Campo>
-            ) : (
+            ) : deAssociado ? (
               <p
                 className={cn(
                   'text-xs text-muted-foreground',
@@ -346,7 +360,7 @@ export function FormularioDaBaixa({
                 Se pagou a mais, o que passar do saldo vira crédito do
                 associado: a tela pede a conta de adiantamento (Passivo).
               </p>
-            )}
+            ) : null}
             <div
               className={cn(
                 'flex flex-wrap gap-2',
