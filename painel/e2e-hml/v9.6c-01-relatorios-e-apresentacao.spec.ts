@@ -1,0 +1,425 @@
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test, type Page, type Response } from '@playwright/test'
+
+import {
+  abrirNoMenuDoModulo,
+  API_HML,
+  autorizacaoDaSessao,
+  entrar,
+  exigirHomologacao,
+  menuDoModulo,
+  ver,
+  vigiar,
+} from './apoio'
+
+// v9.6c - OS RELATÓRIOS DO FINANCEIRO COMO PAINEL DE GRÁFICOS E O MODO APRESENTAÇÃO, no desenho escolhido pelo Presidente (rodada 7b: `fin-relatorios`
+// "Painel de gráficos com filtros e 'Personalizar'", no celular "Assuntos que abrem e fecham"; `fin-apresentar` "Um gráfico por vez, como slides").
+// Pelas telas da homologação:
+//  1. o Tesoureiro: o painel (os 4 números batendo com GET /api/financeiro/painel, os 4 gráficos do padrão), os filtros pedindo ao servidor só aquela
+//     parte, "Ver a tabela" levando ao relatório completo com o mesmo período, o "Personalizar" (só desta vez) e o Modo apresentação: um assunto por
+//     tela, setas do teclado, os pontos, o atraso só em números por tempo de atraso e o Esc saindo;
+//  2. o Conselho Fiscal (só audita): o mesmo painel, as tabelas e a apresentação; quem não tem o Financeiro (a Secretária) é recusado na tela e na rota;
+//  3. no celular: os assuntos abrem e fecham, nada rola de lado e a apresentação explica que é para o notebook.
+// Nada é gravado: o robô só lê e navega (a leitura dos relatórios não vai para a Auditoria; quem abre a Auditoria geral é só o Presidente).
+test.describe.configure({ mode: 'serial' })
+test.beforeAll(() => exigirHomologacao())
+
+const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
+const ROTA_DO_PAINEL = '/api/financeiro/painel'
+const GRAFICOS_DO_PADRAO = [
+  'Entradas e saídas por mês',
+  'Para onde foi o dinheiro',
+  'Atraso por tempo',
+  'Projetos · saldo',
+]
+
+type PainelFinanceiro = {
+  hoje: string
+  periodo: { de: string; ate: string; meses: number }
+  filtros_disponiveis: {
+    contas_financeiras: { id: number; nome: string }[]
+    centros_de_custo: { id: number; nome: string }[]
+  }
+  numeros: {
+    saldo: number
+    entrou: number
+    saiu: number
+    resultado: number
+    em_atraso: { valor: number; associados: number; titulos: number }
+  }
+  por_mes: { mes: string }[]
+  despesas_por_categoria: { nome: string; valor: number }[]
+  atraso_por_faixa: { faixa: string; associados: number; valor: number }[]
+}
+
+const REAIS = new Intl.NumberFormat('pt-BR', {
+  style: 'currency',
+  currency: 'BRL',
+})
+
+/** O valor em reais como a tela escreve, com qualquer espaço (o Intl põe o espaço inseparável depois do "R$"). */
+function emReais(valor: number): RegExp {
+  const texto = REAIS.format(valor)
+    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/\s/g, '\\s')
+  return new RegExp(texto)
+}
+
+/** Quantos meses do mês inicial ao final, contando os dois ("2026-06" a "2026-11" = 6). */
+function mesesDoPeriodo(de: string, ate: string): number {
+  const [a1, m1] = de.split('-').map(Number) as [number, number]
+  const [a2, m2] = ate.split('-').map(Number) as [number, number]
+  return (a2 - a1) * 12 + (m2 - m1) + 1
+}
+
+const doPainel = (page: Page, condicao?: (url: URL) => boolean) =>
+  page.waitForResponse((r) => {
+    const url = new URL(r.url())
+    return (
+      url.pathname === ROTA_DO_PAINEL &&
+      r.status() === 200 &&
+      (condicao ? condicao(url) : true)
+    )
+  })
+
+async function lerPainel(resposta: Response): Promise<PainelFinanceiro> {
+  return (await resposta.json()) as PainelFinanceiro
+}
+
+/** O servidor só devolve somas e contagens: nenhum nome, CPF, e-mail ou telefone de associado. */
+function semDadoPessoal(dados: PainelFinanceiro) {
+  const texto = JSON.stringify(dados)
+  for (const chave of [
+    'nome_completo',
+    'cpf',
+    'email',
+    'telefone',
+    'id_associado',
+  ])
+    expect(texto, `o painel não traz "${chave}"`).not.toContain(`"${chave}"`)
+  for (const faixa of dados.atraso_por_faixa)
+    expect(Object.keys(faixa).sort()).toEqual(['associados', 'faixa', 'valor'])
+}
+
+async function semRolagemLateral(page: Page, onde: string) {
+  const larguras = await page.evaluate(() => ({
+    pagina: document.documentElement.scrollWidth,
+    tela: window.innerWidth,
+  }))
+  expect(
+    larguras.pagina,
+    `${onde}: nada passa da largura da tela`,
+  ).toBeLessThanOrEqual(larguras.tela)
+}
+
+async function semViolacoesDoAxe(page: Page, onde: string) {
+  // as cores do menu mudam com uma transição curta (150 ms) ao trocar de tela: o contraste é medido depois dela
+  await page.waitForTimeout(400)
+  const { violations } = await new AxeBuilder({ page }).withTags(TAGS).analyze()
+  expect(
+    violations.map(
+      (v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`,
+    ),
+    `${onde}: sem violações do axe (WCAG 2.2 AA)`,
+  ).toEqual([])
+}
+
+const titulosDosGraficos = (page: Page) =>
+  page.locator('main section h2').allTextContents()
+
+async function conferirNumeros(page: Page, dados: PainelFinanceiro) {
+  const numeros = page.getByRole('region', { name: 'Números principais' })
+  await expect(numeros).toBeVisible()
+  const n = dados.numeros
+  await expect(numeros).toContainText(emReais(n.entrou))
+  await expect(numeros).toContainText(emReais(n.saiu))
+  await expect(numeros).toContainText(emReais(Math.abs(n.resultado)))
+  await expect(numeros).toContainText(n.resultado >= 0 ? 'Sobrou' : 'Faltou')
+  await expect(numeros).toContainText(emReais(n.em_atraso.valor))
+  await expect(numeros).toContainText(
+    n.em_atraso.associados === 0
+      ? 'nenhum associado'
+      : `${n.em_atraso.associados} associado`,
+  )
+  await expect(numeros).toContainText(emReais(n.saldo))
+}
+
+test('1. o Tesoureiro: o painel, os filtros, "Ver a tabela", o Personalizar e o Modo apresentação', async ({
+  page,
+}, info) => {
+  test.setTimeout(300_000)
+  const vigia = vigiar(page)
+  await entrar(page, 'tesoureiro')
+  await page.goto('/financeiro')
+  const primeira = doPainel(page)
+  await abrirNoMenuDoModulo(page, 'Relatórios', 'Relatórios')
+  const dados = await lerPainel(await primeira)
+  await expect(page).toHaveURL(/\/financeiro\/relatorios$/)
+  await expect(
+    page.getByRole('heading', { name: 'Relatórios', level: 1 }),
+  ).toBeVisible()
+  // o padrão: os últimos 6 meses
+  expect(mesesDoPeriodo(dados.periodo.de, dados.periodo.ate)).toBe(6)
+  semDadoPessoal(dados)
+  await conferirNumeros(page, dados)
+  expect(await titulosDosGraficos(page)).toEqual(GRAFICOS_DO_PADRAO)
+  // nada de gerar relatório aqui (o gerador é a v9.6n) nem de exportar arquivo; só imprimir o painel
+  await expect(
+    page.getByRole('button', {
+      name: /gerar|exportar|baixar|pdf|csv|planilha/i,
+    }),
+  ).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Imprimir' })).toBeVisible()
+  await semViolacoesDoAxe(page, 'painel dos Relatórios')
+  await ver(page, info, 'relatorios: o painel de graficos do Tesoureiro')
+
+  // os filtros pedem ao servidor só aquela parte
+  const doze = doPainel(
+    page,
+    (u) =>
+      mesesDoPeriodo(
+        u.searchParams.get('de') ?? '',
+        u.searchParams.get('ate') ?? '',
+      ) === 12,
+  )
+  await page.getByLabel('Período').selectOption({ label: 'Últimos 12 meses' })
+  await conferirNumeros(page, await lerPainel(await doze))
+  await expect(page).toHaveURL(/periodo=12/)
+  const conta = dados.filtros_disponiveis.contas_financeiras[0]
+  if (conta) {
+    const daConta = doPainel(
+      page,
+      (u) => u.searchParams.get('id_conta_financeira') === String(conta.id),
+    )
+    await page.getByLabel('Conta financeira').selectOption(String(conta.id))
+    const soDaConta = await lerPainel(await daConta)
+    await conferirNumeros(page, soDaConta)
+    await ver(page, info, 'relatorios: 12 meses de uma conta')
+  }
+  const centro = dados.filtros_disponiveis.centros_de_custo[0]
+  if (centro) {
+    const doCentro = doPainel(
+      page,
+      (u) => u.searchParams.get('id_centro_custo') === String(centro.id),
+    )
+    await page.getByLabel('Destinação').selectOption(String(centro.id))
+    await conferirNumeros(page, await lerPainel(await doCentro))
+  }
+  await page.getByRole('button', { name: 'Limpar filtros' }).first().click()
+  await expect(page).toHaveURL(/\/financeiro\/relatorios$/)
+  await conferirNumeros(page, dados)
+
+  // "Ver a tabela" leva ao relatório completo, com o mesmo período
+  await page
+    .getByRole('link', { name: 'Ver a tabela: Atraso por tempo' })
+    .click()
+  await expect(page).toHaveURL(
+    /\/financeiro\/relatorios\/tabela\/inadimplencia\?de=\d{4}-\d{2}-01&ate=\d{4}-\d{2}-\d{2}/,
+  )
+  await expect(
+    page.getByRole('heading', { name: 'Relatórios em tabela', level: 1 }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('tab', { name: 'Inadimplência', selected: true }),
+  ).toBeVisible()
+  await ver(page, info, 'relatorios: a tabela da inadimplencia')
+  await page.goBack()
+  await expect(
+    page.getByRole('region', { name: 'Números principais' }),
+  ).toBeVisible()
+
+  // Personalizar: liga o saldo só desta vez e volta ao padrão
+  await page.getByRole('button', { name: 'Personalizar' }).click()
+  const janela = page.getByRole('dialog', { name: 'Personalizar o painel' })
+  await expect(janela).toBeVisible()
+  await janela
+    .getByRole('checkbox', { name: /Saldo no fim de cada mês/ })
+    .check()
+  await ver(page, info, 'relatorios: a janela do Personalizar')
+  await janela.getByRole('button', { name: 'Usar só desta vez' }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Saldo no fim de cada mês', level: 2 }),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Voltar ao painel padrão' }).click()
+  expect(await titulosDosGraficos(page)).toEqual(GRAFICOS_DO_PADRAO)
+
+  // o Modo apresentação: um assunto por tela, sem o menu do painel
+  const doMes = doPainel(
+    page,
+    (u) => u.searchParams.get('de') === u.searchParams.get('ate'),
+  )
+  await page.getByRole('button', { name: 'Apresentar' }).click()
+  await expect(page).toHaveURL(/\/financeiro\/relatorios\/apresentar$/)
+  const mes = await lerPainel(await doMes)
+  semDadoPessoal(mes)
+  await expect(
+    page.getByRole('heading', { name: 'O mês em números', level: 1 }),
+  ).toBeVisible()
+  await expect(page.getByText('1 de 4', { exact: true })).toBeVisible()
+  await expect(page.getByText(/^Financeiro · /)).toBeVisible()
+  await expect(
+    page.getByText(/^Apresentado em \d{2}\/\d{2}\/\d{4}$/),
+  ).toBeVisible()
+  await expect(menuDoModulo(page)).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Abrir menu' })).toHaveCount(0)
+  await expect(page.getByRole('main')).toContainText(
+    emReais(mes.numeros.entrou),
+  )
+  await semViolacoesDoAxe(page, 'Modo apresentação')
+  await ver(page, info, 'apresentacao: o mes em numeros')
+  await page.keyboard.press('ArrowRight')
+  await expect(
+    page.getByRole('heading', {
+      name: 'Entradas e saídas nos últimos 6 meses',
+      level: 1,
+    }),
+  ).toBeVisible()
+  await ver(page, info, 'apresentacao: entradas e saidas em 6 meses')
+  await page.keyboard.press('ArrowRight')
+  await expect(
+    page.getByRole('heading', {
+      name: /^Para onde foi o dinheiro em /,
+      level: 1,
+    }),
+  ).toBeVisible()
+  await ver(page, info, 'apresentacao: para onde foi o dinheiro')
+  await page.keyboard.press('End')
+  await expect(
+    page.getByRole('heading', { name: 'Mensalidades em atraso', level: 1 }),
+  ).toBeVisible()
+  // o atraso só em números, por tempo de atraso
+  for (const f of mes.atraso_por_faixa) {
+    const cartao = page
+      .getByRole('listitem')
+      .filter({ hasText: f.faixa === '1 mês' ? 'Há 1 mês' : `Há ${f.faixa}` })
+    await expect(cartao).toContainText(
+      `${f.associados} ${f.associados === 1 ? 'associado' : 'associados'}`,
+    )
+    await expect(cartao).toContainText(emReais(f.valor))
+  }
+  await expect(page.getByText('4 de 4', { exact: true })).toBeVisible()
+  await ver(page, info, 'apresentacao: mensalidades em atraso')
+  // os pontos levam a cada assunto
+  await page.getByRole('button', { name: /^Assunto 2:/ }).click()
+  await expect(
+    page.getByRole('button', { name: /^Assunto 2:/ }),
+  ).toHaveAttribute('aria-current', 'step')
+  // Esc sai e volta aos Relatórios
+  await page.keyboard.press('Escape')
+  await expect(page).toHaveURL(/\/financeiro\/relatorios$/)
+  await expect(
+    page.getByRole('heading', { name: 'Relatórios', level: 1 }),
+  ).toBeVisible()
+  expect(vigia.problemas()).toEqual([])
+})
+
+test('2. o Conselho Fiscal lê o mesmo painel, as tabelas e a apresentação; quem não tem o Financeiro é recusado', async ({
+  page,
+}, info) => {
+  test.setTimeout(240_000)
+  const vigia = vigiar(page)
+  await entrar(page, 'conselheiro')
+  await page.goto('/financeiro')
+  await expect(page).toHaveURL(/\/financeiro\/conselho-fiscal$/)
+  const primeira = doPainel(page)
+  await abrirNoMenuDoModulo(page, 'Relatórios', 'Relatórios')
+  const dados = await lerPainel(await primeira)
+  await conferirNumeros(page, dados)
+  expect(await titulosDosGraficos(page)).toEqual(GRAFICOS_DO_PADRAO)
+  await ver(page, info, 'relatorios: o painel do Conselho Fiscal')
+  await page.getByRole('link', { name: 'Ver as tabelas' }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Relatórios em tabela', level: 1 }),
+  ).toBeVisible()
+  await page.getByRole('tab', { name: 'Prestação de contas' }).click()
+  await expect(
+    page.getByRole('button', { name: 'Gerar nova versão' }),
+  ).toHaveCount(0)
+  await page.goto('/financeiro/relatorios/apresentar')
+  await expect(
+    page.getByRole('heading', { name: 'O mês em números', level: 1 }),
+  ).toBeVisible()
+  await ver(page, info, 'apresentacao do Conselho Fiscal')
+
+  // a rota: quem audita lê
+  const cab = await autorizacaoDaSessao(page, '/financeiro/relatorios')
+  const r = await page.request.get(`${API_HML}${ROTA_DO_PAINEL}`, {
+    headers: { Authorization: cab },
+  })
+  expect(r.status()).toBe(200)
+  semDadoPessoal((await r.json()) as PainelFinanceiro)
+  expect(vigia.problemas()).toEqual([])
+})
+
+test('3. quem não tem o Financeiro (a Secretária) não abre os Relatórios nem a apresentação, e a rota o recusa', async ({
+  page,
+}) => {
+  const vigia = vigiar(page)
+  await entrar(page, 'secretario')
+  for (const destino of [
+    '/financeiro/relatorios',
+    '/financeiro/relatorios/tabela/balancete',
+    '/financeiro/relatorios/apresentar',
+  ]) {
+    await page.goto(destino)
+    await expect(
+      page.getByRole('heading', { name: 'Acesso negado' }),
+      destino,
+    ).toBeVisible()
+  }
+  const cab = await autorizacaoDaSessao(page, '/')
+  const r = await page.request.get(`${API_HML}${ROTA_DO_PAINEL}`, {
+    headers: { Authorization: cab },
+  })
+  expect(r.status()).toBe(403)
+  expect(await r.text()).toContain('financeiro_auditar')
+  expect(vigia.problemas()).toEqual([])
+})
+
+test.describe('no celular', () => {
+  test.use({
+    viewport: { width: 360, height: 740 },
+    isMobile: true,
+    hasTouch: true,
+    deviceScaleFactor: 2,
+  })
+
+  test('os assuntos abrem e fecham, nada rola de lado e a apresentação explica que é para o notebook', async ({
+    page,
+  }, info) => {
+    const vigia = vigiar(page)
+    await entrar(page, 'tesoureiro')
+    const primeira = doPainel(page)
+    await page.goto('/financeiro/relatorios')
+    const dados = await lerPainel(await primeira)
+    await conferirNumeros(page, dados)
+    const mes = page.getByRole('button', { name: 'Entradas e saídas por mês' })
+    const despesas = page.getByRole('button', {
+      name: 'Para onde foi o dinheiro',
+    })
+    await expect(mes).toHaveAttribute('aria-expanded', 'true')
+    await expect(despesas).toHaveAttribute('aria-expanded', 'false')
+    await despesas.click()
+    await expect(despesas).toHaveAttribute('aria-expanded', 'true')
+    await expect(
+      page.getByRole('link', {
+        name: 'Ver a tabela: Para onde foi o dinheiro',
+      }),
+    ).toBeVisible()
+    // no celular, a apresentação não é oferecida
+    await expect(page.getByRole('button', { name: 'Apresentar' })).toBeHidden()
+    await semRolagemLateral(page, 'Relatórios no celular')
+    await semViolacoesDoAxe(page, 'Relatórios no celular')
+    await ver(page, info, 'relatorios no celular: assuntos que abrem e fecham')
+    await page.goto('/financeiro/relatorios/apresentar')
+    await expect(
+      page.getByText(
+        /O modo apresentação é para a tela do notebook ou do telão/,
+      ),
+    ).toBeVisible()
+    await semRolagemLateral(page, 'apresentação no celular')
+    await page.getByRole('link', { name: 'Voltar aos Relatórios' }).click()
+    await expect(page).toHaveURL(/\/financeiro\/relatorios$/)
+    expect(vigia.problemas()).toEqual([])
+  })
+})

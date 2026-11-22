@@ -52,6 +52,8 @@ const TELAS = [
   '/financeiro/reembolso-despesa',
   '/financeiro/registrar-saida',
   '/financeiro/relatorios',
+  '/financeiro/relatorios/apresentar', // v9.6c: o Modo apresentação (fora do menu, tela inteira)
+  '/financeiro/relatorios/tabela/balancete', // v9.6c: os relatórios em tabela
   '/financeiro/saidas',
   '/financeiro/titulos',
   '/governanca',
