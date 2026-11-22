@@ -439,7 +439,8 @@ export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
                       </span>
                       <span className="flex items-center justify-between gap-2 text-xs">
                         <span className="min-w-0 truncate">
-                          {diaEMes(t.data_vencimento, todoPeriodo)} · {t.beneficiario}
+                          {diaEMes(t.data_vencimento, todoPeriodo)} ·{' '}
+                          {t.beneficiario}
                         </span>
                         <SituacaoDoTitulo
                           status={t.status}

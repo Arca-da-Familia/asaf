@@ -265,7 +265,9 @@ test.describe('A. Conselho Fiscal', () => {
     ).toBe(true)
     expect(despesas.length).toBeGreaterThan(0)
     await expect(contas.locator('option')).toHaveCount(despesas.length + 1)
-    expect((await contas.locator('option').allTextContents()).slice(1).sort()).toEqual(
+    expect(
+      (await contas.locator('option').allTextContents()).slice(1).sort(),
+    ).toEqual(
       despesas.map((c) => `${c.codigo_contabil} — ${c.descricao_conta}`).sort(),
     )
     await ver(page, info, 'titulo A Pagar: so contas de Despesa na categoria')
