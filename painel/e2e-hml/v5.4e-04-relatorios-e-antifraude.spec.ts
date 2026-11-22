@@ -702,7 +702,11 @@ async function lerLinhaDoTitulo(
       : texto
   const original = v[0] ?? Number.NaN
   const saldo =
-    status === 'Pago' ? 0 : /falta/.test(texto) ? (v[1] ?? Number.NaN) : original
+    status === 'Pago'
+      ? 0
+      : /falta/.test(texto)
+        ? (v[1] ?? Number.NaN)
+        : original
   return { original, saldo, status }
 }
 
@@ -1554,7 +1558,10 @@ test('3. as baixas A, B e C: campos vazios, valor a mais e falta de comprovante 
   // v9.6d: num título sem associado a sobra não vira crédito: a janela recusa antes de enviar (nada vai ao servidor)
   const enviadas: string[] = []
   const contarEnvio = (r: { method: () => string; url: () => string }) => {
-    if (r.method() === 'POST' && new URL(r.url()).pathname === '/baixar-titulo/')
+    if (
+      r.method() === 'POST' &&
+      new URL(r.url()).pathname === '/baixar-titulo/'
+    )
       enviadas.push(r.url())
   }
   page.on('request', contarEnvio)

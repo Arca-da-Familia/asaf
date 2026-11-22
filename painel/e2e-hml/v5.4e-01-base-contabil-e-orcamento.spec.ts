@@ -1521,7 +1521,9 @@ test('baixa de título: campos vazios e conta sintética como contrapartida são
   // recusa 2 (v9.6d): o grupo sintético (Ativo, mas com filhas) nem é oferecido como contrapartida; a filha analítica é
   const contrapartidas = formulario.getByLabel('Conta que recebeu *')
   await expect(
-    contrapartidas.locator('option', { hasText: trecho(COD_CAIXA, DESC_CAIXA) }),
+    contrapartidas.locator('option', {
+      hasText: trecho(COD_CAIXA, DESC_CAIXA),
+    }),
   ).toHaveCount(1)
   await expect(
     contrapartidas.locator('option', { hasText: trecho(COD_PAI, DESC_PAI) }),
@@ -1561,9 +1563,9 @@ test('baixa de título: campos vazios e conta sintética como contrapartida são
   await expect(certo).toHaveCount(0)
   await expect(titulo()).toContainText('Pago')
   await expect(titulo()).not.toContainText('falta')
-  await expect(
-    titulo().getByRole('button', { name: /^Baixar: / }),
-  ).toHaveCount(0)
+  await expect(titulo().getByRole('button', { name: /^Baixar: / })).toHaveCount(
+    0,
+  )
   await ver(page, info, 'titulo baixado: pago, saldo zero')
   await sair(page)
 

@@ -1056,9 +1056,7 @@ export async function preencherJanelaDaBaixa(
 ): Promise<void> {
   if (d.valor !== undefined)
     await janela.getByLabel('Valor pago (R$) *').fill(d.valor)
-  await janela
-    .getByLabel('Forma de pagamento *')
-    .selectOption(d.forma ?? 'Pix')
+  await janela.getByLabel('Forma de pagamento *').selectOption(d.forma ?? 'Pix')
   if (d.data) await janela.getByLabel('Data (vazia = hoje)').fill(d.data)
   await escolherPorTexto(
     janela.getByLabel(/^(Conta que recebeu|De onde saiu o dinheiro) \*$/),

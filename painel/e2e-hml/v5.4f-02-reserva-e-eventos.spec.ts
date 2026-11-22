@@ -1090,10 +1090,7 @@ test.describe('A. Reserva de espaço', () => {
       .first()
     await expect(cobrancaCancelada).toBeVisible()
     await expect(
-      tituloNaLista(
-        page,
-        `Taxa de cancelamento tardio - reserva de '${nome}'`,
-      ),
+      tituloNaLista(page, `Taxa de cancelamento tardio - reserva de '${nome}'`),
     ).toHaveCount(0)
     await expect
       .soft(
