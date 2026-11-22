@@ -134,7 +134,11 @@ export function montarLugares(
                 .join(' · ')
             : `${formatarReais(p.soma)} · a mais antiga venceu em ${venceu}`,
         acao: 'Dar baixa',
-        para: '/financeiro/saidas?vencidos=1',
+        // v9.6d: com uma conta só, "Dar baixa" já abre a janela da baixa dela (no celular, a página da baixa)
+        para:
+          p.total === 1
+            ? `/financeiro/saidas?vencidos=1&baixar=${p.mais_antiga.id_titulo}`
+            : '/financeiro/saidas?vencidos=1',
         tela: '/financeiro/saidas',
       })
     }
