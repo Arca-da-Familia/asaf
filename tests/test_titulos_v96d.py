@@ -307,6 +307,9 @@ def test_o_titulo_novo_entra_pendente_com_a_chave_na_auditoria(client, auth_head
         r = client.post("/api/titulos/", json=_titulo_novo(despesa, "A Pagar", **ajuste), headers=auth_headers)
         assert r.status_code == codigo, (nome, r.text)
         assert trecho in r.text, (nome, r.text)
+    # e o contrário: conta de despesa num título a receber
+    r = client.post("/api/titulos/", json=_titulo_novo(despesa, "A Receber"), headers=auth_headers)
+    assert r.status_code == 400 and "Receita" in r.json()["detail"], r.text
 
 
 def test_o_titulo_novo_recusa_a_conta_sintetica(client, auth_headers, exercicio_financeiro_aberto):
