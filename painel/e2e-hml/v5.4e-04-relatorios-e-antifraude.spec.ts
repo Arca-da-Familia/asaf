@@ -34,6 +34,8 @@ import {
 //  - /financeiro/relatorios tem 7 blocos: Balancete por período, Receitas x despesas (por conta e por centro de custo), Inadimplência, Extrato por
 //    Conta Financeira, Por projeto, Padrões suspeitos (Conselho Fiscal) e Prestação de contas do exercício. NÃO há botão de exportar, baixar nem
 //    imprimir em nenhum deles (a exportação para o contador é a FASE 17): o único "arquivo" que o financeiro abre é o comprovante (Razão Contábil).
+//    v9.6c: /financeiro/relatorios virou o painel de gráficos (com "Imprimir" o painel, como os Gráficos dos associados, no desenho aprovado pelo
+//    Presidente); os 7 blocos ficam em /financeiro/relatorios/tabela/<relatório>, um por aba, e continuam sem exportar, baixar nem imprimir.
 //  - Os alertas antifraude (relatório de exceção mensal) só existem dentro de Relatórios, bloco "Padrões suspeitos": o Início do Financeiro é uma
 //    página "em construção" e o sino de Notificações do topo não faz nada. Os 5 padrões: lançamento fora do expediente (FUSO_HORARIO,
 //    HORA_INICIO_EXPEDIENTE=7, HORA_FIM_EXPEDIENTE=20), solicitação de compra a menos de 10% do teto de uma alçada, primeira operação com
@@ -816,7 +818,8 @@ async function lerPadroes(
   const inicial = page.waitForResponse(
     (r) => new URL(r.url()).pathname === ROTA_PADROES,
   )
-  await page.goto('/financeiro/relatorios')
+  // v9.6c: os 7 relatórios em tabela ficam em /financeiro/relatorios/tabela/... (todos carregam ao abrir, como antes)
+  await page.goto('/financeiro/relatorios/tabela/padroes-suspeitos')
   const primeira = await inicial
   const sec = await secao(page, 'Padrões suspeitos (Conselho Fiscal)')
   await expect(sec).toBeVisible()
@@ -1104,7 +1107,7 @@ type PrestacaoListada = {
   versao: number
 }
 
-/** As 7 respostas que a página de Relatórios pede ao abrir (a da data padrão: 1º de janeiro até agora). */
+/** As 7 respostas que a página de Relatórios pede ao abrir (a da data padrão: 1º de janeiro até agora). v9.6c: a página das tabelas. */
 async function abrirRelatorios(page: Page): Promise<{
   inadimplencia: LinhaInadimplencia[]
   padroes: Padrao[]
@@ -1123,10 +1126,10 @@ async function abrirRelatorios(page: Page): Promise<{
     ok('/api/prestacoes-de-contas/'),
     ok('/api/contas-financeiras/'),
   ])
-  await page.goto('/financeiro/relatorios')
+  await page.goto('/financeiro/relatorios/tabela/balancete')
   const [, , inadimplencia, , padroes, prestacoes] = await esperadas
   await expect(
-    page.getByRole('heading', { name: 'Relatórios', level: 1 }),
+    page.getByRole('heading', { name: 'Relatórios em tabela', level: 1 }),
   ).toBeVisible()
   return {
     inadimplencia: (await inadimplencia.json()) as LinhaInadimplencia[],
@@ -2540,6 +2543,30 @@ test('12. o Início do Financeiro e a navegação até Relatórios; o que a pág
       name: 'O que precisa de você e os seus atalhos',
     }),
   ).toBeVisible()
+  // v9.6c: o menu abre o painel de gráficos; "Ver as tabelas" abre os 7 blocos de antes
+  const doPainel = page.waitForResponse(
+    (r) =>
+      new URL(r.url()).pathname === '/api/financeiro/painel' &&
+      r.status() === 200,
+  )
+  await abrirNoMenuDoModulo(page, 'Relatórios', 'Relatórios')
+  await doPainel
+  await expect(page).toHaveURL(/\/financeiro\/relatorios$/)
+  await expect(
+    page.getByRole('heading', { name: 'Relatórios', level: 1 }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('region', { name: 'Números principais' }),
+  ).toBeVisible()
+  // no painel, só "Imprimir" (o painel na tela, como nos Gráficos dos associados); nada de exportar ou baixar arquivo
+  expect(
+    await page
+      .getByRole('button', {
+        name: /exportar|baixar|pdf|csv|excel|planilha|download/i,
+      })
+      .count(),
+  ).toBe(0)
+  await ver(page, info, 'relatorios: o painel de graficos')
   const inicial = Promise.all([
     page.waitForResponse(
       (r) =>
@@ -2550,11 +2577,11 @@ test('12. o Início do Financeiro e a navegação até Relatórios; o que a pág
       (r) => new URL(r.url()).pathname === ROTA_PADROES && r.status() === 200,
     ),
   ])
-  await abrirNoMenuDoModulo(page, 'Relatórios', 'Relatórios')
+  await page.getByRole('link', { name: 'Ver as tabelas' }).click()
   await inicial
-  await expect(page).toHaveURL(/\/financeiro\/relatorios$/)
+  await expect(page).toHaveURL(/\/financeiro\/relatorios\/tabela\/balancete/)
   await expect(
-    page.getByRole('heading', { name: 'Relatórios', level: 1 }),
+    page.getByRole('heading', { name: 'Relatórios em tabela', level: 1 }),
   ).toBeVisible()
   for (const titulo of TITULOS_DOS_BLOCOS) {
     await expect(await secao(page, titulo), titulo).toBeVisible()
@@ -2572,7 +2599,7 @@ test('12. o Início do Financeiro e a navegação até Relatórios; o que a pág
   const quantosArquivos = (await exporta.count()) + (await links.count())
   expect(quantosArquivos).toBe(0)
   observar(
-    'Relatórios não oferece exportar, baixar nem imprimir nada (nenhum PDF/CSV/planilha: a exportação para o contador é a FASE 17); a prestação de contas só pode ser lida na tela',
+    'os Relatórios em tabela não oferecem exportar, baixar nem imprimir nada (nenhum PDF/CSV/planilha: a exportação para o contador é a FASE 17); a prestação de contas só pode ser lida na tela; o painel de gráficos só imprime o que está na tela (v9.6c)',
   )
   observar(
     'a leitura dos relatórios e dos padrões suspeitos não é registrada na Auditoria (a leitura do Conselho Fiscal, em Financeiro > Conselho Fiscal, é)',
@@ -2905,7 +2932,7 @@ test('13. Balancete, Receitas x despesas (por conta e por centro de custo), Por 
   await ver(page, info, 'contas financeiras: o mesmo saldo do extrato')
 
   // ---- período inválido: fim antes do início e data apagada. O servidor recusa; a tela tem de dizer.
-  await page.goto('/financeiro/relatorios')
+  await page.goto('/financeiro/relatorios/tabela/balancete')
   const bal2 = await secao(page, 'Balancete por período')
   await expect(bal2).toBeVisible()
   const datas = bal2.locator('input[type="date"]')
@@ -2982,8 +3009,8 @@ test('14. Prestação de contas do exercício: ano inválido é recusado; cada v
   expect(await abrirAuditoria(page, 'prestacoes_de_contas')).toBe(
     total0('prestacoes_de_contas'),
   )
-  // v9.3o: ao recarregar, a tela volta à 1ª aba; o endereço abre a da prestação de contas
-  await page.goto('/financeiro/relatorios?relatorio=prestacao-de-contas')
+  // v9.3o: ao recarregar, a tela volta à 1ª aba; o endereço abre a da prestação de contas (v9.6c: /financeiro/relatorios/tabela/...)
+  await page.goto('/financeiro/relatorios/tabela/prestacao-de-contas')
   await expect(sec).toBeVisible()
 
   // ---- gerar duas versões do exercício do ano corrente

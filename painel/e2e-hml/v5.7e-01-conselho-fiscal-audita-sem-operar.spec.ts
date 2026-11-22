@@ -154,6 +154,14 @@ test('no painel o conselheiro vê só o que audita; o que opera some do menu e �
   await expect(
     page.getByRole('heading', { name: 'Relatórios', level: 1 }),
   ).toBeVisible()
+  // v9.6c: o menu abre o painel de gráficos (o mesmo de quem opera); as tabelas de antes ficam em "Ver as tabelas"
+  await expect(
+    page.getByRole('region', { name: 'Números principais' }),
+  ).toBeVisible()
+  await page.getByRole('link', { name: 'Ver as tabelas' }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Relatórios em tabela', level: 1 }),
+  ).toBeVisible()
   // v9.3o: um relatório por aba
   await abrirRelatorio(page, 'Prestação de contas do exercício')
   await expect(
