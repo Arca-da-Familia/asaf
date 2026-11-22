@@ -1,0 +1,1019 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { axe } from 'jest-axe'
+import type { ReactNode } from 'react'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import * as api from '@/lib/api'
+import { MenuRecolhidoContext } from '@/lib/menu-do-modulo'
+import { TituloBaixaPage } from '@/pages/TituloBaixa'
+import { TituloDetalhePage } from '@/pages/TituloDetalhe'
+import { TituloNovoPage } from '@/pages/TituloNovo'
+import { TitulosPage } from '@/pages/Titulos'
+
+import { PLANO_DE_CONTAS, tituloDetalhado } from './fabricas-titulos'
+
+// v9.6d - as telas de Títulos do Financeiro (escolhas do Presidente na rodada 7): a lista com o título ao lado, os cartões do celular, a página do
+// título, a janela da baixa com as abas, a tela da baixa no celular e o novo título (com e sem "já foi pago"). Nenhum valor é calculado no painel:
+// os testes conferem que o que vai ao servidor é o que a pessoa escreveu ("60,00" vira "60.00") e que o clique duplo não manda duas vezes.
+
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  listarTitulosDoMes: vi.fn(),
+  resumirTitulos: vi.fn(),
+  listarPlanoContas: vi.fn(),
+  listarCentrosCusto: vi.fn(),
+  listarAssociadosParaSelecao: vi.fn(),
+  listarFornecedores: vi.fn(),
+  obterTitulo: vi.fn(),
+  obterPixTitulo: vi.fn(),
+  listarCreditosAssociado: vi.fn(),
+  aplicarCredito: vi.fn(),
+  darBaixaComChave: vi.fn(),
+  criarTituloNovo: vi.fn(),
+  registrarEntrada: vi.fn(),
+  registrarSaidaComChave: vi.fn(),
+  enviarComprovante: vi.fn(),
+}))
+
+const linhaDaLista = (
+  id: number,
+  extra: Partial<api.TituloDaLista> = {},
+): api.TituloDaLista =>
+  ({
+    id_titulo: id,
+    tipo_titulo: 'A Receber',
+    id_associado: 3,
+    id_fornecedor: null,
+    descricao: `Mensalidade ${id}`,
+    conta_contabil: 'Mensalidades',
+    beneficiario: 'Joana Teste',
+    valor_original: 60,
+    saldo_devedor: 60,
+    data_vencimento: '2061-03-10',
+    status: 'Pendente',
+    em_atraso: false,
+    competencia: null,
+    competencia_fim: null,
+    nota_fiscal: null,
+    ...extra,
+  }) as unknown as api.TituloDaLista
+
+// --- o tamanho da tela: o celular pelo matchMedia, a largura do bloco pelo ResizeObserver ---
+let ehCelular = false
+let largura = 0
+
+class ObservadorFalso {
+  private avisar: ResizeObserverCallback
+  constructor(avisar: ResizeObserverCallback) {
+    this.avisar = avisar
+  }
+  observe() {
+    this.avisar(
+      [{ contentRect: { width: largura } } as ResizeObserverEntry],
+      this as unknown as ResizeObserver,
+    )
+  }
+  unobserve() {}
+  disconnect() {}
+}
+
+function Endereco() {
+  const local = useLocation()
+  const aviso = (local.state as { aviso?: string } | null)?.aviso
+  return (
+    <>
+      <p data-testid="endereco">
+        {local.pathname}
+        {local.search}
+      </p>
+      {aviso && <p data-testid="aviso-do-endereco">{aviso}</p>}
+    </>
+  )
+}
+
+function desenhar(
+  endereco: string,
+  { recolhido = false, estado }: { recolhido?: boolean; estado?: unknown } = {},
+) {
+  const cliente = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  const casca = (filho: ReactNode) => (
+    <>
+      {filho}
+      <Endereco />
+    </>
+  )
+  return render(
+    <QueryClientProvider client={cliente}>
+      <MenuRecolhidoContext.Provider value={recolhido}>
+        <MemoryRouter
+          initialEntries={[
+            {
+              pathname: endereco.split('?')[0]!,
+              search: endereco.includes('?')
+                ? `?${endereco.split('?')[1]}`
+                : '',
+              state: estado,
+            },
+          ]}
+        >
+          <Routes>
+            <Route
+              path="/financeiro/titulos"
+              element={casca(<TitulosPage />)}
+            />
+            <Route
+              path="/financeiro/entradas"
+              element={casca(<TitulosPage tipoFixo="A Receber" />)}
+            />
+            <Route
+              path="/financeiro/saidas"
+              element={casca(<TitulosPage tipoFixo="A Pagar" />)}
+            />
+            <Route
+              path="/financeiro/titulos/novo"
+              element={casca(<TituloNovoPage />)}
+            />
+            <Route
+              path="/financeiro/titulos/:id"
+              element={casca(<TituloDetalhePage />)}
+            />
+            <Route
+              path="/financeiro/titulos/:id/baixa"
+              element={casca(<TituloBaixaPage />)}
+            />
+          </Routes>
+        </MemoryRouter>
+      </MenuRecolhidoContext.Provider>
+    </QueryClientProvider>,
+  )
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  ehCelular = false
+  largura = 0
+  vi.stubGlobal('ResizeObserver', ObservadorFalso)
+  vi.stubGlobal('matchMedia', (consulta: string) => ({
+    matches: ehCelular && consulta.includes('max-width'),
+    media: consulta,
+    onchange: null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
+  }))
+  vi.mocked(api.listarTitulosDoMes).mockResolvedValue([
+    linhaDaLista(7),
+    linhaDaLista(8, {
+      tipo_titulo: 'A Pagar',
+      descricao: 'Conta de energia',
+      beneficiario: 'Equatorial',
+      conta_contabil: 'Energia elétrica',
+      valor_original: 310,
+      saldo_devedor: 310,
+      em_atraso: true,
+    }),
+  ])
+  vi.mocked(api.resumirTitulos).mockResolvedValue({
+    total: 2,
+    soma_original: 370,
+    soma_saldo: 370,
+  })
+  vi.mocked(api.listarPlanoContas).mockResolvedValue(PLANO_DE_CONTAS)
+  vi.mocked(api.listarCentrosCusto).mockResolvedValue([])
+  vi.mocked(api.listarAssociadosParaSelecao).mockResolvedValue([
+    { id_associado: 3, nome_completo: 'Joana Teste', cpf_mascarado: null },
+  ])
+  vi.mocked(api.listarFornecedores).mockResolvedValue([
+    { id_fornecedor: 11, razao_social: 'Equatorial' },
+  ] as Awaited<ReturnType<typeof api.listarFornecedores>>)
+  vi.mocked(api.obterTitulo).mockImplementation(async (id) =>
+    id === 8
+      ? tituloDetalhado({
+          id_titulo: 8,
+          tipo_titulo: 'A Pagar',
+          descricao: 'Conta de energia',
+          associado: null,
+          fornecedor: { id_fornecedor: 11, razao_social: 'Equatorial' },
+          categoria: {
+            id_conta: 2,
+            codigo_contabil: '5.1.1',
+            descricao_conta: 'Energia elétrica',
+            tipo: 'Despesa',
+          },
+          valor_original: 310,
+          saldo_devedor: 310,
+          em_atraso: true,
+          exige_comprovante: true,
+          origem: {
+            tipo: 'conta_fixa',
+            rotulo: 'Conta fixa',
+            detalhe: 'Energia elétrica, todo dia 5',
+          },
+        })
+      : tituloDetalhado({ id_titulo: id }),
+  )
+  vi.mocked(api.obterPixTitulo).mockResolvedValue({
+    payload: '00020126580014BR.GOV.BCB.PIX0136teste',
+    valor: 60,
+  })
+  vi.mocked(api.enviarComprovante).mockImplementation(async (arquivo) => ({
+    comprovante: `/arquivos/${arquivo.name}`,
+  }))
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+/** O "hoje" do aparelho num dia de 2061 (o que já foi pago não pode ter data no futuro); só a data é falsa, os temporizadores continuam reais. */
+function noDia(quando: string) {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(quando) })
+}
+
+describe('a lista: tabela, lista com o título ao lado e cartões', () => {
+  it('com o menu verde aberto e o bloco estreito, a tabela', async () => {
+    largura = 1000
+    desenhar('/financeiro/titulos')
+    expect(await screen.findByRole('table')).toBeInTheDocument()
+    expect(api.obterTitulo).not.toHaveBeenCalled()
+  })
+
+  it('com o menu verde recolhido, a lista à esquerda e o primeiro título aberto ao lado; clicar noutro troca; passa no axe', async () => {
+    largura = 1000
+    const u = userEvent.setup()
+    const { container } = desenhar('/financeiro/titulos', { recolhido: true })
+    const lista = await screen.findByRole('list', { name: 'Títulos do mês' })
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Mensalidade de março',
+        level: 2,
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Competência 03/2061')).toBeInTheDocument()
+    expect(
+      within(lista).getByRole('button', { name: /Mensalidade 7/ }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    expect(await axe(container)).toHaveNoViolations()
+
+    await u.click(
+      within(lista).getByRole('button', { name: /Conta de energia/ }),
+    )
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Conta de energia',
+        level: 2,
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Energia elétrica, todo dia 5')).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'Abrir a página do título' }),
+    ).toHaveAttribute('href', '/financeiro/titulos/8')
+  })
+
+  it('em tela larga, a lista com o título ao lado mesmo com o menu aberto', async () => {
+    largura = 1300
+    desenhar('/financeiro/titulos')
+    expect(
+      await screen.findByRole('list', { name: 'Títulos do mês' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  })
+
+  it('no celular, um cartão por título com "Dar baixa" (e o Pix nas entradas); "Dar baixa" vai para a tela da baixa; passa no axe', async () => {
+    ehCelular = true
+    const u = userEvent.setup()
+    const { container } = desenhar('/financeiro/titulos')
+    const lista = await screen.findByRole('list', { name: 'Títulos do mês' })
+    const cartoes = within(lista).getAllByRole('listitem')
+    expect(cartoes).toHaveLength(2)
+    expect(
+      within(cartoes[0]!).getByRole('button', { name: 'Pix de Mensalidade 7' }),
+    ).toBeInTheDocument()
+    expect(
+      within(cartoes[1]!).queryByRole('button', { name: /^Pix/ }),
+    ).not.toBeInTheDocument()
+    expect(within(cartoes[1]!).getByText('Em atraso')).toBeInTheDocument()
+    // no celular a consulta pede 10 por página
+    expect(api.listarTitulosDoMes).toHaveBeenLastCalledWith(
+      expect.objectContaining({ por_pagina: 10 }),
+    )
+    expect(await axe(container)).toHaveNoViolations()
+    await u.click(
+      within(cartoes[1]!).getByRole('button', {
+        name: 'Dar baixa: Conta de energia',
+      }),
+    )
+    expect(screen.getByTestId('endereco')).toHaveTextContent(
+      '/financeiro/titulos/8/baixa',
+    )
+  })
+
+  it('no celular, o `?baixar=` da Visão geral também vai para a tela da baixa', async () => {
+    ehCelular = true
+    desenhar('/financeiro/saidas?vencidos=1&baixar=8')
+    await waitFor(() =>
+      expect(screen.getByTestId('endereco')).toHaveTextContent(
+        '/financeiro/titulos/8/baixa',
+      ),
+    )
+  })
+})
+
+describe('a página do título', () => {
+  it('mostra os dados, quem paga, a categoria, a origem, as baixas, a nota, a Auditoria e as perguntas; passa no axe', async () => {
+    vi.mocked(api.obterTitulo).mockResolvedValue(
+      tituloDetalhado({
+        status: 'Pago',
+        pode_dar_baixa: false,
+        saldo_devedor: 0,
+        nota_fiscal: '/arquivos/nota.pdf',
+        origem: {
+          tipo: 'parcela',
+          rotulo: 'Parcela de negociação',
+          detalhe: 'Parcela 2 de 3 · negociação nº 4 de 05/01/2061',
+          id_negociacao: 4,
+        },
+        baixas: [
+          {
+            id_lancamento: 51,
+            numero_sequencial: 120,
+            tipo: 'baixa',
+            valor: 60,
+            forma_pagamento: 'Pix',
+            data: '2061-03-12T00:00:00',
+            lancado_em: '2061-03-12T15:00:00',
+            conta: {
+              id_conta: 3,
+              codigo_contabil: '1.1.1',
+              descricao_conta: 'Banco do Brasil',
+            },
+            destinacao: null,
+            comprovante: '/arquivos/comprovante.pdf',
+            estornado: false,
+            motivo_estorno: null,
+          },
+        ],
+        auditoria: {
+          situacao: 'Suspenso',
+          aprovacoes: 1,
+          quorum: 2,
+          votos: [
+            {
+              conselheiro: 'Conselheira Teste',
+              decisao: 'Aprovado',
+              observacao: null,
+              data: '2061-03-20T10:00:00',
+            },
+          ],
+        },
+        perguntas: [
+          {
+            id_questionamento: 1,
+            pergunta: 'Por que pagou em Pix?',
+            status: 'Respondido',
+            data: '2061-03-21T10:00:00',
+            respostas: [{ texto: 'Foi o que a pessoa pediu.', data: null }],
+          },
+        ],
+      }),
+    )
+    const { container } = desenhar('/financeiro/titulos/7', {
+      estado: { aviso: 'Título criado.' },
+    })
+    expect(
+      await screen.findByRole('heading', { name: 'Mensalidade de março' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'Título nº 7', level: 1 }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Título criado.')
+    expect(screen.getByText('4.1.1 — Mensalidades')).toBeInTheDocument()
+    expect(screen.getByText('Joana Teste')).toBeInTheDocument()
+    expect(screen.getByText('Parcela de negociação')).toBeInTheDocument()
+    expect(
+      screen.getByText('Parcela 2 de 3 · negociação nº 4 de 05/01/2061'),
+    ).toBeInTheDocument()
+    const baixas = screen.getByRole('region', { name: 'Baixas' })
+    expect(baixas).toHaveTextContent('12/03/2061 · Pix')
+    expect(baixas).toHaveTextContent(/R\$\s60,00/)
+    expect(baixas).toHaveTextContent(
+      'Entrou em 1.1.1 — Banco do Brasil · lançamento nº 120',
+    )
+    expect(
+      within(baixas).getByRole('link', { name: 'Ver comprovante' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'Ver nota fiscal' }),
+    ).toBeInTheDocument()
+    const auditoria = screen.getByRole('region', {
+      name: 'Auditoria do Conselho Fiscal',
+    })
+    expect(auditoria).toHaveTextContent(
+      'Suspenso: há pergunta do Conselho sem resposta (1 de 2 aprovações)',
+    )
+    expect(auditoria).toHaveTextContent('Conselheira Teste: Aprovado')
+    const perguntas = screen.getByRole('region', {
+      name: 'Perguntas do Conselho Fiscal',
+    })
+    expect(perguntas).toHaveTextContent('Por que pagou em Pix?')
+    expect(perguntas).toHaveTextContent('Foi o que a pessoa pediu.')
+    // pago: não há baixa a dar
+    expect(
+      screen.queryByRole('button', { name: 'Dar baixa' }),
+    ).not.toBeInTheDocument()
+    expect(await axe(container)).toHaveNoViolations()
+  })
+
+  it('"Usar crédito" só aparece quando o associado tem crédito', async () => {
+    const { unmount } = desenhar('/financeiro/titulos/7')
+    expect(
+      await screen.findByRole('button', { name: 'Dar baixa' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ver Pix' })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Usar crédito/ }),
+    ).not.toBeInTheDocument()
+    unmount()
+
+    vi.mocked(api.obterTitulo).mockResolvedValue(
+      tituloDetalhado({ credito_disponivel: 25 }),
+    )
+    desenhar('/financeiro/titulos/7')
+    expect(
+      await screen.findByRole('button', {
+        name: /^Usar crédito \(R\$\s25,00\)$/,
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('o título que não existe diz isso', async () => {
+    vi.mocked(api.obterTitulo).mockRejectedValue(
+      new api.ApiError(404, 'Título não encontrado.'),
+    )
+    desenhar('/financeiro/titulos/999')
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Título não encontrado.',
+    )
+  })
+})
+
+describe('a janela da baixa (computador)', () => {
+  it('entrada sem crédito: abas Dar baixa e Pix, com papel de abas; Esc fecha e o foco volta ao botão; passa no axe', async () => {
+    const u = userEvent.setup()
+    desenhar('/financeiro/titulos/7')
+    const botao = await screen.findByRole('button', { name: 'Dar baixa' })
+    await u.click(botao)
+    const janela = await screen.findByRole('alertdialog', {
+      name: 'Receber: dar baixa',
+    })
+    const abas = within(janela).getByRole('tablist', {
+      name: 'Como receber ou pagar',
+    })
+    expect(
+      within(abas)
+        .getAllByRole('tab')
+        .map((a) => a.textContent),
+    ).toEqual(['Dar baixa', 'Pix'])
+    expect(within(janela).getByLabelText('Valor pago (R$) *')).toHaveValue(
+      '60,00',
+    )
+    expect(await axe(document.body)).toHaveNoViolations()
+    await u.click(within(abas).getByRole('tab', { name: 'Pix' }))
+    expect(
+      await within(janela).findByRole('button', { name: 'Copiar código Pix' }),
+    ).toBeInTheDocument()
+    await u.keyboard('{Escape}')
+    await waitFor(() =>
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument(),
+    )
+    expect(botao).toHaveFocus()
+  })
+
+  it('entrada com crédito: a aba "Usar crédito" com o valor', async () => {
+    const u = userEvent.setup()
+    vi.mocked(api.obterTitulo).mockResolvedValue(
+      tituloDetalhado({ credito_disponivel: 25 }),
+    )
+    vi.mocked(api.listarCreditosAssociado).mockResolvedValue([
+      { id_credito: 2, valor: 25, origem: 'Pagou a mais em fevereiro' },
+    ] as Awaited<ReturnType<typeof api.listarCreditosAssociado>>)
+    desenhar('/financeiro/titulos/7')
+    await u.click(await screen.findByRole('button', { name: /Usar crédito/ }))
+    const janela = await screen.findByRole('alertdialog')
+    const aba = within(janela).getByRole('tab', {
+      name: /^Usar crédito · R\$\s25,00$/,
+    })
+    expect(aba).toHaveAttribute('aria-selected', 'true')
+    expect(
+      await within(janela).findByRole('button', { name: 'Usar o crédito' }),
+    ).toBeDisabled()
+  })
+
+  it('saída: só a aba "Dar baixa" (sem Pix nem crédito)', async () => {
+    const u = userEvent.setup()
+    desenhar('/financeiro/titulos/8')
+    await u.click(await screen.findByRole('button', { name: 'Dar baixa' }))
+    const janelaDaSaida = await screen.findByRole('alertdialog', {
+      name: 'Pagar: dar baixa',
+    })
+    expect(
+      within(janelaDaSaida)
+        .getAllByRole('tab')
+        .map((a) => a.textContent),
+    ).toEqual(['Dar baixa'])
+    expect(
+      within(janelaDaSaida).getByLabelText('De onde saiu o dinheiro *'),
+    ).toBeInTheDocument()
+  })
+
+  it('"Confirmar baixa" manda o que foi escrito ("45,50" vira "45.50") com a chave de envio; o clique duplo manda uma vez só', async () => {
+    const u = userEvent.setup()
+    let responder: (
+      v: Awaited<ReturnType<typeof api.darBaixaComChave>>,
+    ) => void = () => {}
+    vi.mocked(api.darBaixaComChave).mockImplementation(
+      () => new Promise((resolve) => (responder = resolve)),
+    )
+    desenhar('/financeiro/titulos/7')
+    await u.click(await screen.findByRole('button', { name: 'Dar baixa' }))
+    const janela = await screen.findByRole('alertdialog')
+    const valor = within(janela).getByLabelText('Valor pago (R$) *')
+    await u.clear(valor)
+    await u.type(valor, '45,50')
+    await u.selectOptions(
+      within(janela).getByLabelText('Forma de pagamento *'),
+      'Pix',
+    )
+    await waitFor(() =>
+      expect(
+        within(janela).getByRole('option', { name: '1.1.1 — Banco do Brasil' }),
+      ).toBeInTheDocument(),
+    )
+    await u.selectOptions(
+      within(janela).getByLabelText('Conta que recebeu *'),
+      '3',
+    )
+    const confirmar = within(janela).getByRole('button', {
+      name: 'Confirmar baixa',
+    })
+    fireEvent.click(confirmar)
+    fireEvent.click(confirmar)
+    await waitFor(() => expect(api.darBaixaComChave).toHaveBeenCalledTimes(1))
+    expect(
+      within(janela).getByRole('button', { name: 'Registrando…' }),
+    ).toBeDisabled()
+    // enquanto espera, o Esc não fecha a janela
+    await u.keyboard('{Escape}')
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+    const enviado = vi.mocked(api.darBaixaComChave).mock.calls[0]![0]
+    expect(enviado).toMatchObject({
+      id_titulo: 7,
+      valor_pago: '45.50',
+      forma_pagamento: 'Pix',
+      id_conta_contabil_contrapartida: 3,
+    })
+    expect(enviado.chave_idempotencia).toMatch(/^[A-Za-z0-9-]{16,64}$/)
+    responder({
+      mensagem: 'ok',
+      saldo_restante: 14.5,
+      id_lancamento: 1,
+      numero_sequencial: 121,
+      id_credito_gerado: null,
+    })
+    await waitFor(() =>
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument(),
+    )
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /Baixa registrada \(lançamento nº 121\)\. Saldo do título: R\$\s14,50\./,
+    )
+    expect(api.darBaixaComChave).toHaveBeenCalledTimes(1)
+  })
+
+  it('se o mesmo envio chegar duas vezes (409 do servidor), a tela diz que já estava registrada', async () => {
+    const u = userEvent.setup()
+    vi.mocked(api.darBaixaComChave).mockRejectedValue(
+      new api.ApiError(409, 'Este envio já foi registrado.', [], undefined, {
+        mensagem: 'Este envio já foi registrado.',
+        id_titulo: 7,
+      }),
+    )
+    desenhar('/financeiro/titulos/7')
+    await u.click(await screen.findByRole('button', { name: 'Dar baixa' }))
+    const janela = await screen.findByRole('alertdialog')
+    await u.selectOptions(
+      within(janela).getByLabelText('Forma de pagamento *'),
+      'Pix',
+    )
+    await waitFor(() =>
+      expect(
+        within(janela).getByRole('option', { name: '1.1.1 — Banco do Brasil' }),
+      ).toBeInTheDocument(),
+    )
+    await u.selectOptions(
+      within(janela).getByLabelText('Conta que recebeu *'),
+      '3',
+    )
+    await u.click(
+      within(janela).getByRole('button', { name: 'Confirmar baixa' }),
+    )
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Esta baixa já tinha sido registrada',
+    )
+  })
+
+  it('a saída cuja categoria exige o comprovante não sai sem ele', async () => {
+    const u = userEvent.setup()
+    desenhar('/financeiro/titulos/8')
+    await u.click(await screen.findByRole('button', { name: 'Dar baixa' }))
+    const janela = await screen.findByRole('alertdialog')
+    await u.selectOptions(
+      within(janela).getByLabelText('Forma de pagamento *'),
+      'Pix',
+    )
+    await waitFor(() =>
+      expect(
+        within(janela).getByRole('option', { name: '1.1.1 — Banco do Brasil' }),
+      ).toBeInTheDocument(),
+    )
+    await u.selectOptions(
+      within(janela).getByLabelText('De onde saiu o dinheiro *'),
+      '3',
+    )
+    await u.click(
+      within(janela).getByRole('button', { name: 'Confirmar baixa' }),
+    )
+    expect(
+      await within(janela).findAllByText(
+        'Anexe o comprovante: a categoria deste título exige.',
+      ),
+    ).not.toHaveLength(0)
+    expect(api.darBaixaComChave).not.toHaveBeenCalled()
+  })
+})
+
+describe('a tela da baixa (celular)', () => {
+  it('o título no alto, "Ver Pix", os campos e "Confirmar baixa" no fim; ao terminar volta à página do título com o aviso; passa no axe', async () => {
+    ehCelular = true
+    const u = userEvent.setup()
+    vi.mocked(api.darBaixaComChave).mockResolvedValue({
+      mensagem: 'ok',
+      saldo_restante: 0,
+      id_lancamento: 1,
+      numero_sequencial: 130,
+      id_credito_gerado: null,
+    })
+    const { container } = desenhar('/financeiro/titulos/7/baixa')
+    expect(
+      await screen.findByRole('heading', { name: 'Dar baixa', level: 1 }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText('Mensalidade de março · Joana Teste'),
+    ).toBeInTheDocument()
+    const verPix = screen.getByRole('button', { name: 'Ver Pix' })
+    expect(verPix).toHaveAttribute('aria-expanded', 'false')
+    expect(
+      screen.queryByRole('button', { name: 'Usar crédito' }),
+    ).not.toBeInTheDocument()
+    // o botão de confirmar é o último campo do formulário (no fim, longe da borda de baixo)
+    const botoes = screen.getAllByRole('button')
+    const confirmar = screen.getByRole('button', { name: 'Confirmar baixa' })
+    expect(botoes.indexOf(confirmar)).toBeGreaterThan(botoes.indexOf(verPix))
+    expect(await axe(container)).toHaveNoViolations()
+
+    await u.click(verPix)
+    expect(screen.getByTestId('endereco')).toHaveTextContent('?aba=pix')
+    expect(
+      await screen.findByRole('button', { name: 'Copiar código Pix' }),
+    ).toBeInTheDocument()
+
+    await u.selectOptions(screen.getByLabelText('Forma de pagamento *'), 'Pix')
+    await waitFor(() =>
+      expect(
+        screen.getByRole('option', { name: '1.1.1 — Banco do Brasil' }),
+      ).toBeInTheDocument(),
+    )
+    await u.selectOptions(screen.getByLabelText('Conta que recebeu *'), '3')
+    await u.click(confirmar)
+    await waitFor(() =>
+      expect(screen.getByTestId('endereco')).toHaveTextContent(
+        /^\/financeiro\/titulos\/7$/,
+      ),
+    )
+    expect(
+      await screen.findByText(/lançamento nº 130/, {
+        selector: '[role="status"]',
+      }),
+    ).toBeInTheDocument()
+  })
+})
+
+async function preencherOQueE(
+  u: ReturnType<typeof userEvent.setup>,
+  {
+    tipo,
+    descricao,
+    categoria,
+  }: { tipo: 'A receber' | 'A pagar'; descricao: string; categoria: string },
+) {
+  await u.click(screen.getByRole('radio', { name: new RegExp(`^${tipo}`) }))
+  await u.type(screen.getByLabelText('Descrição *'), descricao)
+  await waitFor(() =>
+    expect(screen.getByRole('option', { name: categoria })).toBeInTheDocument(),
+  )
+  await u.selectOptions(
+    screen.getByLabelText('Categoria (conta contábil) *'),
+    screen.getByRole('option', { name: categoria }),
+  )
+}
+
+describe('o novo título', () => {
+  it('no computador, tudo numa tela; sem "já foi pago", cria o título em aberto com a chave e vai para a página dele; passa no axe', async () => {
+    const u = userEvent.setup()
+    vi.mocked(api.criarTituloNovo).mockResolvedValue({
+      mensagem: 'Título registrado.',
+      id_titulo: 40,
+    })
+    const { container } = desenhar('/financeiro/titulos/novo?tipo=entrada')
+    expect(
+      await screen.findByRole('heading', { name: 'Novo título', level: 1 }),
+    ).toBeInTheDocument()
+    // as duas colunas aparecem juntas, sem passos
+    expect(screen.queryByText(/Passo 1 de 3/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Valor (R$) *')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /^A receber/ })).toBeChecked()
+    // a categoria sintética (só de agrupar) não aparece
+    await waitFor(() =>
+      expect(
+        screen.getByRole('option', { name: '4.1.1 — Mensalidades' }),
+      ).toBeInTheDocument(),
+    )
+    expect(
+      screen.queryByRole('option', { name: /Receitas sociais/ }),
+    ).not.toBeInTheDocument()
+    expect(await axe(container)).toHaveNoViolations()
+
+    await preencherOQueE(u, {
+      tipo: 'A receber',
+      descricao: 'Inscrições do bazar',
+      categoria: '4.1.1 — Mensalidades',
+    })
+    await u.type(screen.getByLabelText('Valor (R$) *'), '1.234,50')
+    fireEvent.change(screen.getByLabelText('Vencimento *'), {
+      target: { value: '2061-12-10' },
+    })
+    await u.click(screen.getByRole('radio', { name: 'Associado' }))
+    await u.selectOptions(screen.getByLabelText('Associado *'), '3')
+    await u.click(screen.getByRole('button', { name: 'Criar título' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('endereco')).toHaveTextContent(
+        /^\/financeiro\/titulos\/40$/,
+      ),
+    )
+    const enviado = vi.mocked(api.criarTituloNovo).mock.calls[0]![0]
+    expect(enviado).toEqual({
+      tipo_titulo: 'A Receber',
+      id_conta_contabil: 1,
+      id_associado: 3,
+      id_fornecedor: undefined,
+      descricao: 'Inscrições do bazar',
+      valor_original: '1234.50',
+      data_vencimento: '2061-12-10',
+      chave_idempotencia: expect.stringMatching(/^[A-Za-z0-9-]{16,64}$/),
+    })
+    expect(api.registrarEntrada).not.toHaveBeenCalled()
+  })
+
+  it('entrada "Sim, já entrou": cria e dá a baixa de uma vez (uma chamada só, mesmo com clique duplo)', async () => {
+    noDia('2061-03-15T12:00:00')
+    const u = userEvent.setup()
+    let responder: (v: api.EntradaRegistrada) => void = () => {}
+    vi.mocked(api.registrarEntrada).mockImplementation(
+      () => new Promise((resolve) => (responder = resolve)),
+    )
+    desenhar('/financeiro/titulos/novo?tipo=entrada')
+    await screen.findByRole('heading', { name: 'Novo título', level: 1 })
+    await preencherOQueE(u, {
+      tipo: 'A receber',
+      descricao: 'Doação do bazar',
+      categoria: '4.1.1 — Mensalidades',
+    })
+    await u.type(screen.getByLabelText('Valor (R$) *'), '80')
+    fireEvent.change(screen.getByLabelText('Vencimento *'), {
+      target: { value: '2061-03-10' },
+    })
+    await u.click(screen.getByRole('radio', { name: 'Sim, já entrou' }))
+    fireEvent.change(screen.getByLabelText('Data em que entrou *'), {
+      target: { value: '2061-03-10' },
+    })
+    await u.selectOptions(screen.getByLabelText('Forma de pagamento *'), 'Pix')
+    await u.selectOptions(screen.getByLabelText('Conta que recebeu *'), '3')
+    const botao = screen.getByRole('button', { name: 'Registrar entrada' })
+    fireEvent.click(botao)
+    fireEvent.click(botao)
+    await waitFor(() => expect(api.registrarEntrada).toHaveBeenCalledTimes(1))
+    expect(api.criarTituloNovo).not.toHaveBeenCalled()
+    expect(vi.mocked(api.registrarEntrada).mock.calls[0]![0]).toMatchObject({
+      id_conta_contabil: 1,
+      descricao: 'Doação do bazar',
+      valor: '80.00',
+      data_vencimento: '2061-03-10',
+      data_recebimento: '2061-03-10',
+      forma_pagamento: 'Pix',
+      id_conta_contabil_contrapartida: 3,
+    })
+    responder({
+      mensagem: 'Entrada registrada.',
+      id_titulo: 41,
+      id_lancamento: 5,
+      numero_sequencial: 140,
+    })
+    await waitFor(() =>
+      expect(screen.getByTestId('endereco')).toHaveTextContent(
+        /^\/financeiro\/titulos\/41$/,
+      ),
+    )
+    expect(api.registrarEntrada).toHaveBeenCalledTimes(1)
+  })
+
+  it('saída "Sim, já paguei": segue o Registrar saída (nota fiscal, comprovante e quem recebeu obrigatórios) e avisa o lançamento tardio', async () => {
+    noDia('2061-03-17T12:00:00')
+    const u = userEvent.setup()
+    vi.mocked(api.registrarSaidaComChave).mockResolvedValue({
+      mensagem: 'Saída registrada.',
+      id_titulo: 42,
+      id_lancamento: 6,
+      numero_sequencial: 141,
+      dias_ate_o_lancamento: 12,
+      lancamento_tardio: true,
+    })
+    desenhar('/financeiro/titulos/novo?tipo=saida')
+    await screen.findByRole('heading', { name: 'Novo título', level: 1 })
+    expect(screen.getByRole('radio', { name: /^A pagar/ })).toBeChecked()
+    await preencherOQueE(u, {
+      tipo: 'A pagar',
+      descricao: 'Conta de energia de março',
+      categoria: '5.1.1 — Energia elétrica',
+    })
+    await u.type(screen.getByLabelText('Valor (R$) *'), '310,00')
+    fireEvent.change(screen.getByLabelText('Vencimento *'), {
+      target: { value: '2061-03-05' },
+    })
+    await u.click(screen.getByRole('radio', { name: 'Sim, já paguei' }))
+    expect(screen.getByLabelText('Data da despesa *')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Data do pagamento *'), {
+      target: { value: '2061-03-05' },
+    })
+    await u.selectOptions(screen.getByLabelText('Forma de pagamento *'), 'Pix')
+    await u.selectOptions(
+      screen.getByLabelText('De onde saiu o dinheiro *'),
+      '3',
+    )
+    await u.click(screen.getByRole('button', { name: 'Registrar saída' }))
+    // recusado na tela: sem quem recebeu, sem nota fiscal, sem comprovante
+    expect(
+      await screen.findAllByText(
+        'Numa saída já paga, diga quem recebeu: um fornecedor ou um associado.',
+      ),
+    ).not.toHaveLength(0)
+    expect(screen.getAllByText('Anexe a nota fiscal.')).not.toHaveLength(0)
+    expect(
+      screen.getAllByText('Anexe o comprovante do pagamento.'),
+    ).not.toHaveLength(0)
+    expect(api.registrarSaidaComChave).not.toHaveBeenCalled()
+
+    await u.click(screen.getByRole('radio', { name: 'Fornecedor' }))
+    await u.selectOptions(screen.getByLabelText('Fornecedor *'), '11')
+    await u.upload(
+      screen.getByLabelText('Nota fiscal *'),
+      new File(['nf'], 'nota.pdf', { type: 'application/pdf' }),
+    )
+    await u.upload(
+      screen.getByLabelText('Comprovante do pagamento *'),
+      new File(['pix'], 'pix.pdf', { type: 'application/pdf' }),
+    )
+    await screen.findByText('Comprovante do pagamento: anexado.')
+    await u.click(screen.getByRole('button', { name: 'Registrar saída' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('endereco')).toHaveTextContent(
+        /^\/financeiro\/titulos\/42$/,
+      ),
+    )
+    expect(
+      vi.mocked(api.registrarSaidaComChave).mock.calls[0]![0],
+    ).toMatchObject({
+      id_conta_contabil: 2,
+      descricao: 'Conta de energia de março',
+      valor: '310.00',
+      data_despesa: '2061-03-05',
+      data_pagamento: '2061-03-05',
+      forma_pagamento: 'Pix',
+      id_conta_contabil_contrapartida: 3,
+      id_fornecedor: 11,
+      nota_fiscal: '/arquivos/nota.pdf',
+      comprovante: '/arquivos/pix.pdf',
+    })
+    expect(
+      await screen.findByText(/lançamento tardio/, {
+        selector: '[role="status"]',
+      }),
+    ).toHaveTextContent('lançada 12 dias depois do pagamento')
+  })
+
+  it('se o servidor diz que o envio já chegou (409), vai para o título que o primeiro envio criou', async () => {
+    const u = userEvent.setup()
+    vi.mocked(api.criarTituloNovo).mockRejectedValue(
+      new api.ApiError(409, 'Este envio já foi registrado.', [], undefined, {
+        mensagem: 'Este envio já foi registrado.',
+        id_titulo: 33,
+      }),
+    )
+    desenhar('/financeiro/titulos/novo?tipo=entrada')
+    await screen.findByRole('heading', { name: 'Novo título', level: 1 })
+    await preencherOQueE(u, {
+      tipo: 'A receber',
+      descricao: 'Inscrições',
+      categoria: '4.1.1 — Mensalidades',
+    })
+    await u.type(screen.getByLabelText('Valor (R$) *'), '10')
+    fireEvent.change(screen.getByLabelText('Vencimento *'), {
+      target: { value: '2061-12-10' },
+    })
+    await u.click(screen.getByRole('button', { name: 'Criar título' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('endereco')).toHaveTextContent(
+        /^\/financeiro\/titulos\/33$/,
+      ),
+    )
+    expect(
+      await screen.findByText(/já tinha sido registrado/, {
+        selector: '[role="status"]',
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('no celular, passo a passo: "Continuar" só passa com o passo certo e o 3º pergunta se já foi pago; passa no axe', async () => {
+    ehCelular = true
+    const u = userEvent.setup()
+    const { container } = desenhar('/financeiro/titulos/novo?tipo=entrada')
+    expect(
+      await screen.findByRole('heading', { name: 'Passo 1 de 3: O que é' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByLabelText('Valor (R$) *')).not.toBeInTheDocument()
+    expect(await axe(container)).toHaveNoViolations()
+    await u.click(screen.getByRole('button', { name: 'Continuar' }))
+    expect(
+      await screen.findAllByText('Descreva o título (pelo menos 3 letras).'),
+    ).not.toHaveLength(0)
+    expect(
+      screen.getByRole('heading', { name: 'Passo 1 de 3: O que é' }),
+    ).toBeInTheDocument()
+
+    await preencherOQueE(u, {
+      tipo: 'A receber',
+      descricao: 'Rifa',
+      categoria: '4.1.1 — Mensalidades',
+    })
+    await u.click(screen.getByRole('button', { name: 'Continuar' }))
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Passo 2 de 3: Valor e de quem',
+      }),
+    ).toHaveFocus()
+    await u.type(screen.getByLabelText('Valor (R$) *'), '15')
+    fireEvent.change(screen.getByLabelText('Vencimento *'), {
+      target: { value: '2061-12-10' },
+    })
+    await u.click(screen.getByRole('button', { name: 'Continuar' }))
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Passo 3 de 3: Já foi recebido?',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('radiogroup', { name: 'Já foi recebido?' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Criar título' }),
+    ).toBeInTheDocument()
+    await u.click(screen.getByRole('button', { name: 'Voltar' }))
+    expect(
+      screen.getByRole('heading', { name: 'Passo 2 de 3: Valor e de quem' }),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Valor (R$) *')).toHaveValue('15')
+  })
+})
