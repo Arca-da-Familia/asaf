@@ -114,6 +114,11 @@ const CAMPOS_DO_PASSO: Record<number, (keyof ValoresDoNovo)[]> = {
 }
 const NOMES_DOS_PASSOS = ['O que é', 'Valor e de quem'] // o 3º é "Já foi recebido?" ou "Já foi pago?"
 
+const LISTA_DE_ORIGEM: Record<string, { rotulo: string; href: string }> = {
+  entrada: { rotulo: 'Entradas', href: '/financeiro/entradas' },
+  saida: { rotulo: 'Saídas', href: '/financeiro/saidas' },
+}
+
 const rotuloDoGrupo = 'mb-1 block text-sm font-medium'
 const opcao =
   'flex min-h-11 flex-1 cursor-pointer items-center justify-center rounded-lg px-3 text-sm font-bold has-[:checked]:bg-primary has-[:checked]:text-primary-foreground has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring sm:min-h-9'
@@ -152,12 +157,13 @@ export function TituloNovoPage() {
     queryFn: listarCentrosCusto,
   })
 
-  const lista =
-    filtros.get('tipo') === 'saida'
-      ? { rotulo: 'Saídas', href: '/financeiro/saidas' }
-      : filtros.get('tipo') === 'entrada'
-        ? { rotulo: 'Entradas', href: '/financeiro/entradas' }
-        : { rotulo: 'Todos os títulos', href: '/financeiro/titulos' }
+  // a lista de onde veio (?tipo=entrada ou ?tipo=saida), para a trilha e o "Cancelar". Pela tabela LISTA_DE_ORIGEM, sem a palavra entrada
+  // entre aspas: a trava de tests/test_rotas_com_tela.py aceita o último trecho de uma rota entre aspas como "tem tela", e a palavra assim
+  // escrita passaria pela rota das presenças (/api/presencas/...), que ainda não tem tela.
+  const lista = LISTA_DE_ORIGEM[filtros.get('tipo') ?? ''] ?? {
+    rotulo: 'Todos os títulos',
+    href: '/financeiro/titulos',
+  }
 
   async function enviar(v: ValoresDoNovo) {
     // o segundo clique, enquanto o primeiro ainda espera, não sai daqui (e o servidor confere de novo pela chave)
