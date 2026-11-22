@@ -15,7 +15,6 @@ import {
   API_HML,
   cpfValido,
   entrar,
-  escolherPorTexto,
   exigirHomologacao,
   fotoDeTeste,
   type Papel,
@@ -24,6 +23,12 @@ import {
   ver,
   vigiar,
   preencherOTermoDeImagem,
+  abrirJanelaDaBaixa,
+  confirmarBaixa,
+  lancarTituloPelaTela,
+  preencherJanelaDaBaixa,
+  procurarTitulo,
+  tituloNaLista,
 } from './apoio'
 
 // v5.4g - FASE 5 ao vivo, item "Parcerias e emendas": o módulo inteiro, pelas telas do hml-painel, e o que a API PÚBLICA (a fonte do site de transparência)
@@ -448,23 +453,9 @@ async function verTrecho(
 }
 
 // ------------------------------------------------------------------------------------------------ o livro-caixa, pelas telas do Financeiro
-const comOpcao = (escopo: Locator, opcao: string): Locator =>
-  escopo
-    .locator('select')
-    .filter({ has: escopo.page().locator('option', { hasText: opcao }) })
-
-async function escolher(seletor: Locator, trecho: string): Promise<void> {
-  await expect(
-    seletor.locator('option', { hasText: trecho }).first(),
-    `a opção "${trecho}" tem de existir no campo`,
-  ).toBeAttached()
-  await escolherPorTexto(seletor, trecho)
-}
-
+// v9.6d: a linha do título na tabela da tela nova de Títulos
 const cartaoDoTitulo = (page: Page, descricao: string): Locator =>
-  page.locator('div.rounded-md.border').filter({
-    has: page.locator('p.font-medium', { hasText: descricao }),
-  })
+  tituloNaLista(page, descricao)
 
 /**
  * Lança um título pela tela (Títulos > Novo título) e dá a baixa (Baixar), escolhendo o centro de custo da parceria: é assim que o dinheiro entra no livro-caixa
@@ -480,67 +471,35 @@ async function lancarEBaixar(
   },
 ): Promise<Movimento> {
   const hoje = dia(0)
-  await page.goto(
-    `/financeiro/titulos?periodo=todos&busca=${encodeURIComponent(d.descricao)}`,
-  )
-  await expect(
-    page.getByRole('heading', { name: 'Títulos', level: 1 }),
-  ).toBeVisible()
-  await page.getByRole('button', { name: 'Novo título', exact: true }).click()
-  const form = page.locator('form').filter({
-    has: page.getByRole('button', { name: 'Registrar título' }),
+  // v9.6d: o novo título tem página própria e a baixa abre numa janela, com os campos pelo rótulo
+  const id_titulo = await lancarTituloPelaTela(page, {
+    tipo: d.tipo,
+    categoria: d.conta,
+    descricao: d.descricao,
+    valor: numeroDeCampo(d.centavos),
+    vencimento: hoje,
   })
-  await expect(form).toBeVisible()
-  // o primeiro campo do formulário é o tipo (A Pagar / A Receber); procurá-lo pela opção "A Receber" poderia casar com o nome de uma conta
-  await form.locator('select').first().selectOption(d.tipo)
-  await escolher(comOpcao(form, 'Selecione a conta contábil…'), d.conta)
-  await form.getByPlaceholder('Descrição', { exact: true }).fill(d.descricao)
-  await form.getByPlaceholder('Valor original').fill(numeroDeCampo(d.centavos))
-  await form.locator('input[type="date"]').fill(hoje)
-  const [titulo] = await Promise.all([
-    page.waitForResponse(
-      (r) =>
-        r.request().method() === 'POST' &&
-        new URL(r.url()).pathname === '/titulos/',
-    ),
-    form.getByRole('button', { name: 'Registrar título' }).click(),
-  ])
-  expect(
-    titulo.ok(),
-    `lançar o título "${d.descricao}": ${await titulo.text()}`,
-  ).toBe(true)
-  const { id_titulo } = (await titulo.json()) as { id_titulo: number }
-  await expect(form).toHaveCount(0)
-  const cartao = cartaoDoTitulo(page, d.descricao)
-  await expect(cartao).toBeVisible()
-
-  await cartao.getByRole('button', { name: 'Baixar', exact: true }).click()
-  const baixa = cartao.locator('form')
-  await expect(baixa.getByPlaceholder('Valor pago')).toBeVisible()
-  await baixa.getByPlaceholder('Valor pago').fill(numeroDeCampo(d.centavos))
-  await baixa.getByPlaceholder('Forma de pagamento').fill('Pix')
-  await escolher(
-    comOpcao(baixa, 'Conta de contrapartida (Caixa/Banco)…'),
-    'Caixa e banco (teste)',
-  )
-  await escolher(comOpcao(baixa, 'Sem centro de custo'), `${estado.centroA} — `)
-  await baixa.locator('input[type="date"]').fill(hoje)
-  if (d.tipo === 'A Pagar') {
-    await baixa.locator('input[type="file"]').setInputFiles({
-      name: 'comprovante-de-teste.pdf',
-      mimeType: 'application/pdf',
-      buffer: Buffer.from(`%PDF-1.4\n% comprovante de teste do robô ${S}\n`),
-    })
-    await expect(baixa.getByText('Comprovante anexado.')).toBeVisible()
-  }
-  const [resposta] = await Promise.all([
-    page.waitForResponse(
-      (r) =>
-        r.request().method() === 'POST' &&
-        new URL(r.url()).pathname === '/baixar-titulo/',
-    ),
-    baixa.getByRole('button', { name: 'Confirmar baixa' }).click(),
-  ])
+  const cartao = await procurarTitulo(page, d.descricao)
+  await expect(cartao).toHaveCount(1)
+  const baixa = await abrirJanelaDaBaixa(cartao)
+  await preencherJanelaDaBaixa(baixa, {
+    valor: numeroDeCampo(d.centavos),
+    forma: 'Pix',
+    conta: 'Caixa e banco (teste)',
+    centro: `${estado.centroA} — `,
+    data: hoje,
+    comprovante:
+      d.tipo === 'A Pagar'
+        ? {
+            name: 'comprovante-de-teste.pdf',
+            mimeType: 'application/pdf',
+            buffer: Buffer.from(
+              `%PDF-1.4\n% comprovante de teste do robô ${S}\n`,
+            ),
+          }
+        : undefined,
+  })
+  const resposta = await confirmarBaixa(baixa)
   expect(
     resposta.ok(),
     `baixar "${d.descricao}": ${await resposta.text()}`,

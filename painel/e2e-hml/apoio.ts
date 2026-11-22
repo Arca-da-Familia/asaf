@@ -903,3 +903,195 @@ export async function arrumarPlanosAtivos(
   }
   return desativar.length
 }
+
+// ------------------------------------------------------------------------------------------------------------------------------------------------
+// v9.6d - a tela nova de Títulos (escolhas do Presidente, rodada 7): Entradas, Saídas e Todos na mesma tela (os três botões do alto e o mês com as
+// setas), o título numa página própria (/financeiro/titulos/<n>), o novo título numa página própria (/financeiro/titulos/novo?tipo=entrada|saida) e a
+// baixa numa janela (no computador; no celular, uma tela própria), com os campos pelo rótulo. Antes, o formulário do novo título e o da baixa abriam
+// dentro da lista, com os campos achados pelo texto de dentro deles ("Valor original", "Valor pago", "Forma de pagamento").
+// ------------------------------------------------------------------------------------------------------------------------------------------------
+
+/** v9.6d: o título da tela com todos os títulos (antes, "Títulos"). Entradas e Saídas continuam com esses nomes. */
+export const TODOS_OS_TITULOS = 'Todos os títulos'
+
+/** v9.6d: a linha do título na lista (a tabela, no computador) ou o cartão dele (no celular), pelo texto: a descrição é única da rodada. */
+export function tituloNaLista(page: Page, texto: string): Locator {
+  return page
+    .locator('table tbody tr, ul[aria-label="Títulos do mês"] > li')
+    .filter({ hasText: texto })
+}
+
+/** v9.6d: abre a lista de todo o período já buscando o texto (a lista começa no mês atual e é paginada) e devolve a linha do título. */
+export async function procurarTitulo(
+  page: Page,
+  texto: string,
+  rota = '/financeiro/titulos',
+): Promise<Locator> {
+  await page.goto(`${rota}?periodo=todos&busca=${encodeURIComponent(texto)}`)
+  const linha = tituloNaLista(page, texto)
+  await expect(linha.first()).toBeVisible()
+  return linha
+}
+
+export type TituloNovoPelaTela = {
+  tipo: 'A Receber' | 'A Pagar'
+  /** um pedaço do texto da categoria (as opções são "código — nome": "5.1.1" ou "Energia" servem) */
+  categoria: string
+  descricao: string
+  /** como a pessoa escreve: "123,45" (o ponto decimal também vale: "123.45") */
+  valor: string
+  /** AAAA-MM-DD */
+  vencimento: string
+  associado?: string
+  fornecedor?: string
+}
+
+/** v9.6d: o formulário da página do novo título. */
+export function formularioDoNovoTitulo(page: Page): Locator {
+  return page.locator('form').filter({ has: page.locator('#novo-descricao') })
+}
+
+/** v9.6d: abre a página do novo título (já no tipo certo) e preenche; não envia. Devolve o formulário. */
+export async function preencherNovoTitulo(
+  page: Page,
+  d: TituloNovoPelaTela,
+): Promise<Locator> {
+  await page.goto(
+    `/financeiro/titulos/novo?tipo=${d.tipo === 'A Receber' ? 'entrada' : 'saida'}`,
+  )
+  await expect(
+    page.getByRole('heading', { name: 'Novo título', level: 1 }),
+  ).toBeVisible()
+  const form = formularioDoNovoTitulo(page)
+  await form.locator('#novo-descricao').fill(d.descricao)
+  await escolherPorTexto(form.locator('#novo-categoria'), d.categoria)
+  await form.locator('#novo-valor').fill(d.valor)
+  await form.locator('#novo-vencimento').fill(d.vencimento)
+  if (d.associado) {
+    await form
+      .getByRole('radiogroup', { name: /^(De|Para) quem$/ })
+      .getByText('Associado', { exact: true })
+      .click()
+    await escolherPorTexto(form.locator('#novo-associado'), d.associado)
+  } else if (d.fornecedor) {
+    await form
+      .getByRole('radiogroup', { name: /^(De|Para) quem$/ })
+      .getByText('Fornecedor', { exact: true })
+      .click()
+    await escolherPorTexto(form.locator('#novo-fornecedor'), d.fornecedor)
+  }
+  return form
+}
+
+/** v9.6d: lança o título em aberto pela página própria ("Criar título", POST /api/titulos/) e devolve o número dele; a tela vai para a página do título. */
+export async function lancarTituloPelaTela(
+  page: Page,
+  d: TituloNovoPelaTela,
+): Promise<number> {
+  const form = await preencherNovoTitulo(page, d)
+  const [resposta] = await Promise.all([
+    page.waitForResponse(
+      (r) =>
+        r.request().method() === 'POST' &&
+        new URL(r.url()).pathname === '/api/titulos/',
+    ),
+    form.getByRole('button', { name: 'Criar título' }).click(),
+  ])
+  expect(
+    resposta.status(),
+    `lançar o título "${d.descricao}": ${await resposta.text()}`,
+  ).toBe(200)
+  const { id_titulo } = (await resposta.json()) as { id_titulo: number }
+  await expect(page).toHaveURL(new RegExp(`/financeiro/titulos/${id_titulo}$`))
+  return id_titulo
+}
+
+/** v9.6d: a janela da baixa ("Receber: dar baixa" numa entrada, "Pagar: dar baixa" numa saída). */
+export function janelaDaBaixa(page: Page): Locator {
+  return page.getByRole('alertdialog', {
+    name: /^(Receber|Pagar): dar baixa$/,
+  })
+}
+
+/** v9.6d: abre a janela da baixa pelo botão "Baixar" da linha do título na lista (computador). */
+export async function abrirJanelaDaBaixa(linha: Locator): Promise<Locator> {
+  await linha.getByRole('button', { name: /^Baixar: / }).click()
+  const janela = janelaDaBaixa(linha.page())
+  await expect(janela.getByLabel('Valor pago (R$) *')).toBeVisible()
+  return janela
+}
+
+/** v9.6d: abre a janela da baixa pela página do título (o botão "Dar baixa"). */
+export async function abrirBaixaPeloTitulo(
+  page: Page,
+  idTitulo: number,
+): Promise<Locator> {
+  await page.goto(`/financeiro/titulos/${idTitulo}`)
+  await page.getByRole('button', { name: 'Dar baixa', exact: true }).click()
+  const janela = janelaDaBaixa(page)
+  await expect(janela.getByLabel('Valor pago (R$) *')).toBeVisible()
+  return janela
+}
+
+export type BaixaPelaTela = {
+  /** como a pessoa escreve ("123,45"); sem ele, fica o saldo que a janela já traz */
+  valor?: string
+  /** uma das opções da lista: Pix (o padrão), Transferência bancária, Boleto, Dinheiro, Cartão de débito, Cartão de crédito */
+  forma?: string
+  /** um pedaço do texto da conta de banco ou caixa ("código — nome") */
+  conta: string
+  /** um pedaço do texto da destinação (centro de custo) */
+  centro?: string
+  /** AAAA-MM-DD; vazia = hoje */
+  data?: string
+  comprovante?: { name: string; mimeType: string; buffer: Buffer }
+  /** a conta de adiantamento (Passivo), quando o valor passa do saldo */
+  adiantamento?: string
+}
+
+/** v9.6d: preenche a janela da baixa (ou a tela da baixa do celular) pelos rótulos. Não envia. */
+export async function preencherJanelaDaBaixa(
+  janela: Locator,
+  d: BaixaPelaTela,
+): Promise<void> {
+  if (d.valor !== undefined)
+    await janela.getByLabel('Valor pago (R$) *').fill(d.valor)
+  await janela
+    .getByLabel('Forma de pagamento *')
+    .selectOption(d.forma ?? 'Pix')
+  if (d.data) await janela.getByLabel('Data (vazia = hoje)').fill(d.data)
+  await escolherPorTexto(
+    janela.getByLabel(/^(Conta que recebeu|De onde saiu o dinheiro) \*$/),
+    d.conta,
+  )
+  if (d.centro)
+    await escolherPorTexto(
+      janela.getByLabel('Destinação (centro de custo)'),
+      d.centro,
+    )
+  if (d.comprovante) {
+    await janela.getByLabel(/^Comprovante/).setInputFiles(d.comprovante)
+    await expect(janela.getByText('Comprovante: anexado.')).toBeVisible()
+  }
+  if (d.adiantamento)
+    await escolherPorTexto(
+      janela.getByLabel('Conta de adiantamento (Passivo) *'),
+      d.adiantamento,
+    )
+}
+
+/** v9.6d: "Confirmar baixa" e a resposta do servidor (POST /baixar-titulo/, o mesmo de antes). */
+export async function confirmarBaixa(
+  janela: Locator,
+): Promise<Awaited<ReturnType<Page['waitForResponse']>>> {
+  const page = janela.page()
+  const [resposta] = await Promise.all([
+    page.waitForResponse(
+      (r) =>
+        r.request().method() === 'POST' &&
+        new URL(r.url()).pathname === '/baixar-titulo/',
+    ),
+    janela.getByRole('button', { name: 'Confirmar baixa' }).click(),
+  ])
+  return resposta
+}

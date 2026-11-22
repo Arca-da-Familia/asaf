@@ -26,6 +26,12 @@ import {
   saudacaoDoInicio,
   abrirNoMenuDoModulo,
   telaNoMenuDoModulo,
+  abrirJanelaDaBaixa,
+  lancarTituloPelaTela,
+  preencherJanelaDaBaixa,
+  procurarTitulo,
+  TODOS_OS_TITULOS,
+  tituloNaLista,
 } from './apoio'
 
 // v5.4e — FASE 3 ao vivo, parte 4: RELATÓRIOS E PRESTAÇÃO DE CONTAS, CONTROLES ANTIFRAUDE E VALORES CENTAVO A CENTAVO, pela tela do hml-painel.
@@ -657,80 +663,95 @@ async function criarFornecedor(
 
 async function lancarTitulo(page: Page, chave: ChaveTitulo): Promise<number> {
   const t = TITULOS[chave]
-  const form = page.locator('form').filter({
-    has: page.getByRole('button', { name: 'Registrar título' }),
+  // v9.6d: o novo título tem página própria (o tipo vem do endereço; a categoria só oferece as contas do tipo certo)
+  const id = await lancarTituloPelaTela(page, {
+    tipo: t.tipo,
+    categoria: `${CONTAS[t.conta].codigo} — `,
+    descricao: t.descricao,
+    valor: decimal(t.valor),
+    vencimento: diaEmBelem(20),
+    fornecedor: t.fornecedor ? FORNECEDORES[t.fornecedor].razao : undefined,
   })
-  if ((await form.count()) === 0) {
-    await page.getByRole('button', { name: 'Novo título' }).click()
-    await expect(form).toBeVisible()
-  }
-  if (t.tipo === 'A Receber') {
-    await form.locator('select').nth(0).selectOption('A Receber')
-  }
-  const contas = form.locator('select').nth(1)
-  await expect(
-    contas.locator('option', { hasText: CONTAS[t.conta].codigo }),
-  ).toBeAttached()
-  await escolherPorTexto(contas, CONTAS[t.conta].codigo)
-  await form.getByPlaceholder('Descrição', { exact: true }).fill(t.descricao)
-  await form.getByPlaceholder('Valor original').fill(decimal(t.valor))
-  await form.locator('input[type="date"]').fill(diaEmBelem(20))
-  if (t.fornecedor) {
-    const razao = FORNECEDORES[t.fornecedor].razao
-    await form.locator('select').nth(2).selectOption('fornecedor')
-    const fornecedores = form.locator('select').nth(3)
-    await expect(
-      fornecedores.locator('option', { hasText: razao }),
-    ).toBeAttached()
-    await escolherPorTexto(fornecedores, razao)
-  }
-  const [resposta] = await Promise.all([
-    respostaDe(page, 'POST', '/titulos/'),
-    form.getByRole('button', { name: 'Registrar título' }).click(),
-  ])
-  expect(resposta.status(), await resposta.text()).toBe(200)
-  const { id_titulo } = (await resposta.json()) as { id_titulo: number }
-  await expect(form).toHaveCount(0)
-  await expect(page.getByText(t.descricao).first()).toBeVisible()
-  return id_titulo
+  await expect(page.getByRole('heading', { name: t.descricao })).toBeVisible()
+  return id
 }
 
-/** Abre o formulário "Baixar" do título (o cartão traz a descrição, que é única da rodada). */
+/** v9.6d: a lista de Títulos de todo o período, buscando o que é desta rodada do robô (os cinco títulos aparecem juntos, sem depender da página). */
+async function abrirTitulosDoRobo(page: Page): Promise<void> {
+  await procurarTitulo(page, `do robô ${S}`)
+  await expect(
+    page.getByRole('heading', { name: TODOS_OS_TITULOS, level: 1 }),
+  ).toBeVisible()
+}
+
+/** v9.6d: a linha do título na tabela (a descrição é única da rodada). */
+const linhaDoTitulo = (page: Page, chave: ChaveTitulo): Locator =>
+  tituloNaLista(page, TITULOS[chave].descricao)
+
+/** v9.6d: o que a linha da tabela diz do título: o valor original, o saldo ("falta R$ ..." quando pago em parte; zero quando pago; o valor inteiro
+ * quando nada foi pago) e a situação. */
+async function lerLinhaDoTitulo(
+  linha: Locator,
+): Promise<{ original: number; saldo: number; status: string }> {
+  const texto = await linha.innerText()
+  const v = valoresEmCentavos(texto)
+  const status = /\bPago\b/.test(texto)
+    ? 'Pago'
+    : /Pendente|Em atraso/.test(texto)
+      ? 'Pendente'
+      : texto
+  const original = v[0] ?? Number.NaN
+  const saldo =
+    status === 'Pago' ? 0 : /falta/.test(texto) ? (v[1] ?? Number.NaN) : original
+  return { original, saldo, status }
+}
+
+async function conferirLinhaDoTitulo(
+  page: Page,
+  chave: ChaveTitulo,
+  esperado: { status: string; saldo: number },
+): Promise<void> {
+  const linha = linhaDoTitulo(page, chave)
+  await expect(linha).toHaveCount(1)
+  await expect
+    .poll(() => lerLinhaDoTitulo(linha), {
+      message: `a linha do título ${chave} na tabela`,
+    })
+    .toEqual({
+      original: TITULOS[chave].valor,
+      saldo: esperado.saldo,
+      status: esperado.status,
+    })
+}
+
+/** Abre a janela da baixa do título (v9.6d: "Baixar" na linha da tabela; a lista é aberta já buscando o título). */
 async function abrirBaixa(
   page: Page,
   chave: ChaveTitulo,
 ): Promise<{ card: Locator; form: Locator }> {
-  const card = cartao(page, TITULOS[chave].descricao)
+  const card = await procurarTitulo(page, TITULOS[chave].descricao)
   await expect(card).toHaveCount(1)
-  await card.getByRole('button', { name: 'Baixar', exact: true }).click()
-  const form = card.locator('form')
-  await expect(form).toBeVisible()
+  const form = await abrirJanelaDaBaixa(card)
   return { card, form }
 }
 
 /** Preenche valor, forma, contrapartida e centro de custo (a competência e o comprovante são opcionais e ficam por conta de quem chama). */
 async function preencherBaixa(form: Locator, centavos: number): Promise<void> {
-  await form.getByPlaceholder('Valor pago').fill(decimal(centavos))
-  await form.getByPlaceholder('Forma de pagamento').fill('Pix')
-  const contrapartida = form.locator('select').nth(0)
-  await expect(
-    contrapartida.locator('option', { hasText: CONTAS.ATV.codigo }),
-  ).toBeAttached()
-  await escolherPorTexto(contrapartida, CONTAS.ATV.codigo)
-  const centros = form.locator('select').nth(1)
-  await expect(
-    centros.locator('option', { hasText: CENTRO.codigo }),
-  ).toBeAttached()
-  await escolherPorTexto(centros, CENTRO.codigo)
+  await preencherJanelaDaBaixa(form, {
+    valor: decimal(centavos),
+    forma: 'Pix',
+    conta: `${CONTAS.ATV.codigo} — `,
+    centro: `${CENTRO.codigo} — `,
+  })
 }
 
 async function anexarComprovante(form: Locator): Promise<void> {
-  await form.locator('input[type="file"]').setInputFiles({
+  await form.getByLabel(/^Comprovante/).setInputFiles({
     name: 'comprovante-do-robo.pdf',
     mimeType: 'application/pdf',
     buffer: Buffer.from(COMPROVANTE),
   })
-  await expect(form.getByText('Comprovante anexado.')).toBeVisible()
+  await expect(form.getByText('Comprovante: anexado.')).toBeVisible()
 }
 const COMPROVANTE = `%PDF-1.4\n% comprovante de teste do robô ${S}\n`
 
@@ -779,7 +800,7 @@ async function baixarComSucesso(
 ): Promise<{ saldo_restante: number }> {
   const { form } = await abrirBaixa(page, chave)
   await preencherBaixa(form, PAGO[chave])
-  await form.locator('input[type="date"]').fill(competencia)
+  await form.getByLabel('Data (vazia = hoje)').fill(competencia)
   if (comComprovante) await anexarComprovante(form)
   const antes1 = horaEmSaoPaulo()
   const resposta = await submeterBaixa(page, form)
@@ -1437,23 +1458,22 @@ test('2. a tesouraria cadastra dois fornecedores e lança os cinco títulos; cam
   await ver(page, info, 'CNPJ repetido: recusado')
   await form.getByRole('button', { name: 'Cancelar' }).click()
 
-  // ---- os cinco títulos
-  await page.goto('/financeiro/titulos?periodo=todos')
+  // ---- os cinco títulos (v9.6d: o novo título tem página própria)
+  await page.goto('/financeiro/titulos/novo?tipo=saida')
   await expect(
-    page.getByRole('heading', { name: 'Títulos', level: 1 }),
+    page.getByRole('heading', { name: 'Novo título', level: 1 }),
   ).toBeVisible()
-  await page.getByRole('button', { name: 'Novo título' }).click()
-  await expect(page.getByPlaceholder('Valor original')).toBeVisible()
+  await expect(page.getByLabel('Valor (R$) *')).toBeVisible()
   await inventariarSemTravar(page, info, 'titulos-novo')
   for (const chave of CHAVES_TITULO) {
     estado.idTitulo[chave] = await lancarTitulo(page, chave)
   }
+  await abrirTitulosDoRobo(page)
   for (const chave of CHAVES_TITULO) {
-    const c = cartao(page, TITULOS[chave].descricao)
-    await expect(c).toContainText('Pendente')
-    await expect(c).toContainText(
-      `Original ${brl(TITULOS[chave].valor)} · Saldo ${brl(TITULOS[chave].valor)}`,
-    )
+    await conferirLinhaDoTitulo(page, chave, {
+      status: 'Pendente',
+      saldo: TITULOS[chave].valor,
+    })
   }
   await ver(page, info, 'os cinco titulos lancados, todos pendentes')
   expect(vigia.problemas()).toEqual([])
@@ -1475,26 +1495,25 @@ test('3. as baixas A, B e C: campos vazios, valor a mais e falta de comprovante 
   await expect(saldoCaixa).toBeVisible()
   estado.caixaAntes = emCentavos(await saldoCaixa.innerText())
 
-  await page.goto('/financeiro/titulos?periodo=todos')
-  await expect(
-    page.getByRole('heading', { name: 'Títulos', level: 1 }),
-  ).toBeVisible()
+  await abrirTitulosDoRobo(page)
 
-  // ---- A (a receber, R$ 5.000,00): tudo vazio é recusado na tela
+  // ---- A (a receber, R$ 5.000,00): tudo vazio é recusado na tela (v9.6d: a janela já vem com o saldo no valor; o robô o apaga)
   const a = await abrirBaixa(page, 'A')
+  await a.form.getByLabel('Valor pago (R$) *').fill('')
   await a.form.getByRole('button', { name: 'Confirmar baixa' }).click()
   for (const mensagem of [
-    'Informe um valor maior que zero.',
-    'Informe a forma de pagamento.',
-    'Selecione a conta de contrapartida.',
+    'Escreva o valor em reais, por exemplo 30,00.',
+    'Escolha a forma de pagamento.',
+    'Escolha a conta.',
   ]) {
     await expect(
       page.getByRole('alert').filter({ hasText: mensagem }),
     ).toHaveCount(1)
   }
   await ver(page, info, 'baixa vazia: recusada na tela')
-  // sem data de competência (o campo é opcional: "se vazia, usa a data de hoje")
+  // sem data de competência (o campo é opcional: "vazia = hoje"; v9.6d: a janela já vem com hoje, o robô a apaga)
   await preencherBaixa(a.form, PAGO.A)
+  await a.form.getByLabel('Data (vazia = hoje)').fill('')
   const horaA1 = horaEmSaoPaulo()
   const vazia = await submeterBaixa(page, a.form)
   const horaA2 = horaEmSaoPaulo()
@@ -1512,7 +1531,7 @@ test('3. as baixas A, B e C: campos vazios, valor a mais e falta de comprovante 
       `a baixa sem data de competência (campo "opcional") foi RECUSADA com HTTP ${vazia.status()}: o formulário manda data_competencia vazia e o servidor não a aceita; a tela mostra "${aviso}"`,
     )
     await ver(page, info, 'baixa sem competencia: recusada (achado)')
-    await a.form.locator('input[type="date"]').fill(diaEmBelem(0))
+    await a.form.getByLabel('Data (vazia = hoje)').fill(diaEmBelem(0))
     const horaA3 = horaEmSaoPaulo()
     const refeita = await submeterBaixa(page, a.form)
     const horaA4 = horaEmSaoPaulo()
@@ -1520,62 +1539,56 @@ test('3. as baixas A, B e C: campos vazios, valor a mais e falta de comprovante 
     await registrarBaixa('A', refeita, diaEmBelem(0), [horaA3, horaA4], false)
     await expect(a.form).toHaveCount(0)
   }
-  const cartaoA = cartao(page, TITULOS.A.descricao)
-  await expect(cartaoA).toContainText('Pago')
-  await expect(cartaoA).toContainText(
-    `Original ${brl(TITULOS.A.valor)} · Saldo ${brl(0)}`,
-  )
+  await conferirLinhaDoTitulo(page, 'A', { status: 'Pago', saldo: 0 })
   await ver(page, info, 'titulo A pago')
 
   // ---- B (a receber, R$ 1.234,56) com competência de 10/03/2025: cai no período de março de 2025
   await baixarComSucesso(page, 'B', COMPETENCIA_ANTIGA, false)
-  const cartaoB = cartao(page, TITULOS.B.descricao)
-  await expect(cartaoB).toContainText('Pago')
-  await expect(cartaoB).toContainText(
-    `Original ${brl(TITULOS.B.valor)} · Saldo ${brl(0)}`,
-  )
+  await conferirLinhaDoTitulo(page, 'B', { status: 'Pago', saldo: 0 })
   await ver(page, info, 'titulo B pago com competencia antiga')
 
   // ---- C (a pagar, R$ 1.000,00, fornecedor 1): valor a mais e falta de comprovante são recusados
   const c = await abrirBaixa(page, 'C')
   await preencherBaixa(c.form, TITULOS.C.valor + 1)
-  await c.form.locator('input[type="date"]').fill(diaEmBelem(0))
-  const [aMais] = await Promise.all([
-    respostaDe(page, 'POST', '/baixar-titulo/'),
-    c.form.getByRole('button', { name: 'Confirmar baixa' }).click(),
-  ])
-  expect(aMais.status()).toBe(400)
-  const textoAMais = (await c.form.getByRole('alert').first().innerText())
-    .replace(/\s+/g, ' ')
-    .trim()
-  expect(textoAMais).toContain(
-    `Valor pago maior que o saldo devedor (${reaisSrv(TITULOS.C.valor)})`,
+  await c.form.getByLabel('Data (vazia = hoje)').fill(diaEmBelem(0))
+  // v9.6d: num título sem associado a sobra não vira crédito: a janela recusa antes de enviar (nada vai ao servidor)
+  const enviadas: string[] = []
+  const contarEnvio = (r: { method: () => string; url: () => string }) => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname === '/baixar-titulo/')
+      enviadas.push(r.url())
+  }
+  page.on('request', contarEnvio)
+  await c.form.getByRole('button', { name: 'Confirmar baixa' }).click()
+  const textoAMais = c.form
+    .getByRole('alert')
+    .filter({ hasText: 'O valor passa do saldo' })
+    .first()
+  await expect(textoAMais).toContainText(
+    `O valor passa do saldo (${reaisSrv(TITULOS.C.valor)}): só num título de associado a sobra vira crédito.`,
   )
-  if (/id_conta_contabil_adiantamento/.test(textoAMais)) {
+  if (/id_conta_contabil_adiantamento/.test(await textoAMais.innerText())) {
     achar(
-      `a recusa de valor a mais mostra nome de campo interno ao usuário: "${textoAMais}"`,
+      `a recusa de valor a mais mostra nome de campo interno ao usuário: "${await textoAMais.innerText()}"`,
     )
   }
   await ver(page, info, 'baixa com valor a mais: recusada')
-  await c.form.getByPlaceholder('Valor pago').fill(decimal(PAGO.C))
-  const [semComprovante] = await Promise.all([
-    respostaDe(page, 'POST', '/baixar-titulo/'),
-    c.form.getByRole('button', { name: 'Confirmar baixa' }).click(),
-  ])
-  expect(semComprovante.status()).toBe(400)
-  const textoSemComprovante = (
-    await c.form.getByRole('alert').first().innerText()
+  // sem o comprovante que a categoria de Despesa exige: a janela recusa antes de enviar
+  await c.form.getByLabel('Valor pago (R$) *').fill(decimal(PAGO.C))
+  await c.form.getByRole('button', { name: 'Confirmar baixa' }).click()
+  const textoSemComprovante = c.form
+    .getByRole('alert')
+    .filter({ hasText: 'Anexe o comprovante' })
+    .first()
+  await expect(textoSemComprovante).toContainText(
+    'Anexe o comprovante: a categoria deste título exige.',
   )
-    .replace(/\s+/g, ' ')
-    .trim()
-  expect(textoSemComprovante).toContain(
-    "Comprovante obrigatório para lançamento em conta do tipo 'Despesa'",
-  )
-  if (/POST \/api\//.test(textoSemComprovante)) {
+  if (/POST \/api\//.test(await textoSemComprovante.innerText())) {
     achar(
-      `a recusa de falta de comprovante manda o usuário "Enviar por POST /api/comprovantes/" (instrução técnica na tela): "${textoSemComprovante}"`,
+      `a recusa de falta de comprovante mostra instrução técnica na tela: "${await textoSemComprovante.innerText()}"`,
     )
   }
+  page.off('request', contarEnvio)
+  expect(enviadas, 'nenhuma das duas recusas chegou ao servidor').toEqual([])
   await ver(page, info, 'baixa de despesa sem comprovante: recusada')
   await anexarComprovante(c.form)
   const horaC1 = horaEmSaoPaulo()
@@ -1591,11 +1604,7 @@ test('3. as baixas A, B e C: campos vazios, valor a mais e falta de comprovante 
   )
   expect(corpoC.saldo_restante).toBeCloseTo(0, 2)
   await expect(c.form).toHaveCount(0)
-  const cartaoC = cartao(page, TITULOS.C.descricao)
-  await expect(cartaoC).toContainText('Pago')
-  await expect(cartaoC).toContainText(
-    `Original ${brl(TITULOS.C.valor)} · Saldo ${brl(0)}`,
-  )
+  await conferirLinhaDoTitulo(page, 'C', { status: 'Pago', saldo: 0 })
   await ver(page, info, 'titulo C pago com comprovante')
 
   // ---- o razão registra: lançamento, partidas, competência e comprovante
@@ -1816,28 +1825,21 @@ test('6. as baixas D (parcial, fornecedor de troca rejeitada) e E (fornecedor de
   await expect(
     page.getByRole('link', { name: 'Financeiro' }).first(),
   ).toBeVisible()
-  await page.goto('/financeiro/titulos?periodo=todos')
-  await expect(
-    page.getByRole('heading', { name: 'Títulos', level: 1 }),
-  ).toBeVisible()
+  await abrirTitulosDoRobo(page)
 
   // ---- D: R$ 999,99 e o robô paga só R$ 400,00: sobra saldo de R$ 599,99
   const corpoD = await baixarComSucesso(page, 'D', diaEmBelem(0), true)
   expect(corpoD.saldo_restante).toBeCloseTo((TITULOS.D.valor - PAGO.D) / 100, 2)
-  const cartaoD = cartao(page, TITULOS.D.descricao)
-  await expect(cartaoD).toContainText('Pendente')
-  await expect(cartaoD).toContainText(
-    `Original ${brl(TITULOS.D.valor)} · Saldo ${brl(TITULOS.D.valor - PAGO.D)}`,
-  )
+  // v9.6d: pago em parte, a linha diz quanto falta
+  await conferirLinhaDoTitulo(page, 'D', {
+    status: 'Pendente',
+    saldo: TITULOS.D.valor - PAGO.D,
+  })
   await ver(page, info, 'titulo D pago em parte: saldo 599,99')
 
   // ---- E: R$ 2.500,25 pago por inteiro, depois de a troca de dados bancários do fornecedor 1 ser aprovada
   await baixarComSucesso(page, 'E', diaEmBelem(0), true)
-  const cartaoE = cartao(page, TITULOS.E.descricao)
-  await expect(cartaoE).toContainText('Pago')
-  await expect(cartaoE).toContainText(
-    `Original ${brl(TITULOS.E.valor)} · Saldo ${brl(0)}`,
-  )
+  await conferirLinhaDoTitulo(page, 'E', { status: 'Pago', saldo: 0 })
   await ver(page, info, 'titulo E pago depois da troca aprovada')
 
   // ---- as três solicitações de compra (perto do teto, um centavo fora da faixa, um centavo acima do teto)
@@ -2040,10 +2042,7 @@ test('7. o Tesoureiro faz três estornos (motivo curto é recusado, estornar dua
   await ver(page, info, 'razao: os tres estornos')
 
   // ---- os títulos estornados voltam a pendentes, com o saldo original, centavo a centavo
-  await page.goto('/financeiro/titulos?periodo=todos')
-  await expect(
-    page.getByRole('heading', { name: 'Títulos', level: 1 }),
-  ).toBeVisible()
+  await abrirTitulosDoRobo(page)
   const situacoes: Record<ChaveTitulo, { status: string; saldo: number }> = {
     A: { status: 'Pago', saldo: 0 },
     B: { status: 'Pendente', saldo: TITULOS.B.valor },
@@ -2052,11 +2051,7 @@ test('7. o Tesoureiro faz três estornos (motivo curto é recusado, estornar dua
     E: { status: 'Pago', saldo: 0 },
   }
   for (const chave of CHAVES_TITULO) {
-    const c = cartao(page, TITULOS[chave].descricao)
-    await expect(c).toContainText(situacoes[chave].status)
-    await expect(c).toContainText(
-      `Original ${brl(TITULOS[chave].valor)} · Saldo ${brl(situacoes[chave].saldo)}`,
-    )
+    await conferirLinhaDoTitulo(page, chave, situacoes[chave])
   }
   await ver(
     page,
@@ -3147,24 +3142,15 @@ test('15. o Conselho Fiscal lê os mesmos números das telas de Títulos e de Ra
   await entrar(page, 'presidente')
 
   // o que a tela de Títulos diz de cada título do robô
-  await page.goto('/financeiro/titulos?periodo=todos')
-  await expect(
-    page.getByRole('heading', { name: 'Títulos', level: 1 }),
-  ).toBeVisible()
+  await abrirTitulosDoRobo(page)
   const pelaTelaDeTitulos: Record<
     string,
     { original: number; saldo: number; status: string }
   > = {}
   for (const chave of CHAVES_TITULO) {
-    const c = cartao(page, TITULOS[chave].descricao)
+    const c = linhaDoTitulo(page, chave)
     await expect(c).toHaveCount(1)
-    const texto = await c.innerText()
-    const v = valoresEmCentavos(texto)
-    pelaTelaDeTitulos[chave] = {
-      original: v[0] ?? Number.NaN,
-      saldo: v[1] ?? Number.NaN,
-      status: /Pendente/.test(texto) ? 'Pendente' : 'Pago',
-    }
+    pelaTelaDeTitulos[chave] = await lerLinhaDoTitulo(c)
   }
 
   // o que o Conselho Fiscal lê (títulos e razão), com as duas consultas auditadas

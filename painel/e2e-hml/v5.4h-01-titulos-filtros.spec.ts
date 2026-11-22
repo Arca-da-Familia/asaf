@@ -8,10 +8,13 @@ import {
   ver,
   vigiar,
   abrirNoMenuDoModulo,
+  TODOS_OS_TITULOS,
 } from './apoio'
 
 // v5.4h - Títulos (as entradas e as saídas): filtro por MÊS, entradas e saídas em páginas próprias, categoria, busca por texto e paginação.
 // Os títulos de teste vencem em 2088 (um ano que nenhum outro roteiro usa), então a contagem é exata mesmo com a homologação cheia.
+// v9.6d: a tela nova (Entradas, Saídas e Todos na mesma tela, com os três botões do alto e o mês nas setas "‹ Maio de 2088 ›"); o mês de 2088 vem pelo
+// endereço (`?mes=2088-05`, como o link que se manda), e as setas andam um mês. O resumo diz "31 títulos · Original ..." e a lista é uma tabela.
 test.describe.configure({ mode: 'serial' })
 test.setTimeout(600_000)
 
@@ -67,8 +70,45 @@ async function api(
 const buscarNaTela = (page: Page, texto: string) =>
   page.getByLabel('Buscar por descrição, nome ou fornecedor').fill(texto)
 
+// v9.6d: as linhas da tabela de títulos
 const cartoes = (page: Page, texto: RegExp) =>
-  page.locator('div.rounded-md.border').filter({ hasText: texto })
+  page.locator('table tbody tr').filter({ hasText: texto })
+
+const MESES = [
+  'Janeiro',
+  'Fevereiro',
+  'Março',
+  'Abril',
+  'Maio',
+  'Junho',
+  'Julho',
+  'Agosto',
+  'Setembro',
+  'Outubro',
+  'Novembro',
+  'Dezembro',
+]
+/** "Maio de 2088", como o seletor do mês escreve. */
+const nomeDoMes = (mes: string) =>
+  `${MESES[Number(mes.slice(5, 7)) - 1]} de ${mes.slice(0, 4)}`
+const seletorDoMes = (page: Page) => page.getByRole('group', { name: 'Mês' })
+
+/** v9.6d: o resumo da lista ("31 títulos · Original R$ ... · Saldo em aberto R$ ..."). */
+const resumo = (page: Page, quantos: number) =>
+  page.getByText(
+    new RegExp(
+      `^${quantos} ${quantos === 1 ? 'título' : 'títulos'} · Original`,
+    ),
+  )
+
+/** v9.6d: vai para o mês pelo endereço (o link que se manda), mantendo o resto dos filtros. */
+async function irParaOMes(page: Page, mes: string) {
+  const url = new URL(page.url())
+  url.searchParams.set('mes', mes)
+  url.searchParams.delete('periodo')
+  await page.goto(url.toString())
+  await expect(seletorDoMes(page)).toContainText(nomeDoMes(mes))
+}
 
 test('os títulos de teste são lançados (31 saídas em maio de 2088 e 3 entradas em junho de 2088)', async ({
   page,
@@ -79,15 +119,27 @@ test('os títulos de teste são lançados (31 saídas em maio de 2088 e 3 entrad
   await entrar(page, 'tesoureiro')
   await page.goto('/financeiro/titulos')
   await expect(
-    page.getByRole('heading', { name: 'Títulos', level: 1 }),
+    page.getByRole('heading', { name: TODOS_OS_TITULOS, level: 1 }),
   ).toBeVisible()
 
-  // por padrão a tela abre no mês atual (o mês do navegador de quem usa)
+  // por padrão a tela abre no mês atual (o mês do navegador de quem usa); os três botões do alto marcam "Todos"
   const mesDoNavegador = await page.evaluate(() => {
     const h = new Date()
     return `${h.getFullYear()}-${String(h.getMonth() + 1).padStart(2, '0')}`
   })
-  await expect(page.getByLabel('Mês de vencimento')).toHaveValue(mesDoNavegador)
+  await expect(seletorDoMes(page)).toContainText(nomeDoMes(mesDoNavegador))
+  const segmentos = page.getByRole('navigation', {
+    name: 'Entradas, saídas ou todos',
+  })
+  await expect(segmentos.getByRole('link')).toHaveText([
+    'Entradas',
+    'Saídas',
+    'Todos',
+  ])
+  await expect(segmentos.getByRole('link', { name: 'Todos' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
   await ver(page, info, 'titulos abre no mes atual')
 
   await expect.poll(() => token(), { timeout: 15_000 }).not.toBe('')
@@ -135,11 +187,9 @@ test('Saídas: o mês filtra, 31 títulos são 2 páginas de 25 e a segunda pág
   // a página das saídas não oferece o filtro de tipo
   await expect(page.getByLabel('Tipo', { exact: true })).toHaveCount(0)
 
-  await page.getByLabel('Mês de vencimento').fill(MES_SAIDAS)
+  await irParaOMes(page, MES_SAIDAS)
   await buscarNaTela(page, `Saída de teste ${S}`)
-  await expect(
-    page.getByText(`${QUANTIDADE_DE_SAIDAS} título(s) · Original`),
-  ).toBeVisible()
+  await expect(resumo(page, QUANTIDADE_DE_SAIDAS)).toBeVisible()
   await expect(cartoes(page, new RegExp(`Saída de teste ${S}`))).toHaveCount(
     POR_PAGINA,
   )
@@ -174,11 +224,9 @@ test('Entradas: só as a receber; mês sem lançamento diz que não há; busca p
     page.getByRole('heading', { name: 'Entradas', level: 1 }),
   ).toBeVisible()
 
-  await page.getByLabel('Mês de vencimento').fill(MES_ENTRADAS)
+  await irParaOMes(page, MES_ENTRADAS)
   await buscarNaTela(page, `Entrada de teste ${S}`)
-  await expect(
-    page.getByText(`${QUANTIDADE_DE_ENTRADAS} título(s) · Original`),
-  ).toBeVisible()
+  await expect(resumo(page, QUANTIDADE_DE_ENTRADAS)).toBeVisible()
   await expect(cartoes(page, new RegExp(`Entrada de teste ${S}`))).toHaveCount(
     QUANTIDADE_DE_ENTRADAS,
   )
@@ -186,16 +234,19 @@ test('Entradas: só as a receber; mês sem lançamento diz que não há; busca p
   await expect(cartoes(page, /Saída de teste/)).toHaveCount(0)
   await ver(page, info, 'entradas: junho de 2088')
 
-  await page.getByLabel('Mês de vencimento').fill(MES_SAIDAS)
-  await expect(page.getByText('0 título(s) · Original')).toBeVisible()
+  // a seta volta um mês (junho → maio de 2088), e a busca continua
+  await seletorDoMes(page).getByRole('button', { name: 'Mês anterior' }).click()
+  await expect(seletorDoMes(page)).toContainText(nomeDoMes(MES_SAIDAS))
+  await expect(resumo(page, 0)).toBeVisible()
   await expect(page.getByText('Nenhum título encontrado.')).toBeVisible()
   await ver(page, info, 'entradas: mes so com saidas nao tem entrada')
 
-  await page.getByLabel('Mês de vencimento').fill(MES_ENTRADAS)
+  await seletorDoMes(page).getByRole('button', { name: 'Próximo mês' }).click()
+  await expect(seletorDoMes(page)).toContainText(nomeDoMes(MES_ENTRADAS))
   await page
     .getByLabel('Buscar por descrição, nome ou fornecedor')
     .fill(descricaoEntrada(2))
-  await expect(page.getByText('1 título(s) · Original')).toBeVisible()
+  await expect(resumo(page, 1)).toBeVisible()
   await expect(cartoes(page, new RegExp(descricaoEntrada(2)))).toHaveCount(1)
   expect(vigia.problemas()).toEqual([])
 })
@@ -208,36 +259,34 @@ test('Todos os títulos: tipo, situação e categoria combinam; "Todo o período
   await page.goto(
     `/financeiro/titulos?mes=${MES_SAIDAS}&busca=${encodeURIComponent(`Saída de teste ${S}`)}`,
   )
-  await expect(
-    page.getByText(`${QUANTIDADE_DE_SAIDAS} título(s) · Original`),
-  ).toBeVisible()
+  await expect(resumo(page, QUANTIDADE_DE_SAIDAS)).toBeVisible()
 
   await page.getByLabel('Tipo', { exact: true }).selectOption('A Receber')
-  await expect(page.getByText('0 título(s) · Original')).toBeVisible()
+  await expect(resumo(page, 0)).toBeVisible()
   await page.getByLabel('Tipo', { exact: true }).selectOption('A Pagar')
-  await expect(
-    page.getByText(`${QUANTIDADE_DE_SAIDAS} título(s) · Original`),
-  ).toBeVisible()
+  await expect(resumo(page, QUANTIDADE_DE_SAIDAS)).toBeVisible()
   await page.getByLabel('Situação').selectOption('Pago')
-  await expect(page.getByText('0 título(s) · Original')).toBeVisible()
+  await expect(resumo(page, 0)).toBeVisible()
   await page.getByLabel('Situação').selectOption('Pendente')
-  await expect(
-    page.getByText(`${QUANTIDADE_DE_SAIDAS} título(s) · Original`),
-  ).toBeVisible()
+  await expect(resumo(page, QUANTIDADE_DE_SAIDAS)).toBeVisible()
   // o endereço guarda o que foi escolhido (dá para mandar o link)
   await expect(page).toHaveURL(new RegExp(`mes=${MES_SAIDAS}`))
   await expect(page).toHaveURL(/tipo=A\+Pagar|tipo=A%20Pagar/)
   await expect(page).toHaveURL(/status=Pendente/)
 
   await page.getByRole('button', { name: 'Todo o período' }).click()
-  await expect(page.getByLabel('Mês de vencimento')).toBeDisabled()
+  await expect(seletorDoMes(page)).toHaveCount(0)
   await expect(
     page.getByRole('button', { name: 'Voltar ao mês atual' }),
   ).toBeVisible()
   await expect(page).toHaveURL(/periodo=todos/)
+  // na lista de todo o período o vencimento vem com o ano
+  await expect(
+    cartoes(page, new RegExp(descricaoSaida(1))).first(),
+  ).toContainText(/\/2088/)
   await ver(page, info, 'todo o periodo: o mes sai do filtro')
   await page.getByRole('button', { name: 'Voltar ao mês atual' }).click()
-  await expect(page.getByLabel('Mês de vencimento')).toBeEnabled()
+  await expect(seletorDoMes(page)).toBeVisible()
   expect(vigia.problemas()).toEqual([])
 })
 

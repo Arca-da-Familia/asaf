@@ -23,6 +23,10 @@ import {
   type Papel,
   procurarFornecedor,
   saudacaoDoInicio,
+  abrirJanelaDaBaixa,
+  procurarTitulo,
+  TODOS_OS_TITULOS,
+  tituloNaLista,
 } from './apoio'
 
 // v5.4e — FASE 3 ao vivo, parte 3: DESPESA COM SEGREGAÇÃO DE FUNÇÕES, pela tela do Financeiro (fornecedores, alçadas de aprovação, compras,
@@ -438,12 +442,9 @@ async function conferirTrilhaDeAprovacao(
   }
 }
 
-/** Abre a lista de Títulos e devolve o cartão do título pela descrição (espera a lista chegar). */
+/** Abre a lista de Títulos (todo o período, já buscando a descrição) e devolve a linha do título (v9.6d: a tabela da tela nova). */
 async function tituloDe(page: Page, descricao: string): Promise<Locator> {
-  await abrirTela(page, '/financeiro/titulos?periodo=todos', 'Títulos')
-  const cartao = cartaoDe(page, descricao)
-  await expect(cartao.first()).toBeVisible()
-  return cartao
+  return procurarTitulo(page, descricao)
 }
 
 /** O título "A Pagar" que a compra aprovada gerou, com o valor certo ATÉ O CENTAVO (a tela mostra por Intl pt-BR). */
@@ -458,11 +459,14 @@ async function conferirTituloDeCompra(
     `Compra aprovada #${idSolicitacao} — ${descricao}`,
   )
   await expect(cartao).toHaveCount(1)
+  // v9.6d: a linha da tabela traz a descrição, o tipo (a pagar), a situação e o valor; enquanto nada foi pago, não há "falta"
   await expect(cartao).toContainText(
-    `A Pagar — Compra aprovada #${idSolicitacao} — ${descricao}`,
+    `Compra aprovada #${idSolicitacao} — ${descricao}`,
   )
+  await expect(cartao).toContainText('A pagar')
   await expect(cartao.getByText('Pendente', { exact: true })).toBeVisible()
-  await expect(cartao).toContainText(`Original ${valor} · Saldo ${valor}`)
+  await expect(cartao).toContainText(valor)
+  await expect(cartao).not.toContainText('falta')
   return cartao
 }
 
@@ -1478,12 +1482,13 @@ test('Compra simples: o Tesoureiro prepara e não aprova a própria, quem não t
       simples,
       'R$ 123,45',
     )
-    await titulo.getByRole('button', { name: 'Baixar', exact: true }).click()
-    await expect(titulo.getByPlaceholder('Valor pago')).toBeVisible()
-    await expect(titulo.getByPlaceholder('Forma de pagamento')).toBeVisible()
+    // v9.6d: "Baixar" abre a janela da baixa, já com o saldo no valor
+    const janela = await abrirJanelaDaBaixa(titulo)
+    await expect(janela.getByLabel('Valor pago (R$) *')).toHaveValue('123,45')
+    await expect(janela.getByLabel('Forma de pagamento *')).toBeVisible()
     await ver(page, info, 'titulo da compra: R$ 123,45 e formulario de baixa')
-    await titulo.getByRole('button', { name: 'Cancelar baixa' }).click()
-    await expect(titulo.getByPlaceholder('Valor pago')).toHaveCount(0)
+    await janela.getByRole('button', { name: 'Cancelar' }).click()
+    await expect(janela).toHaveCount(0)
 
     // Auditoria: criadas pelo Tesoureiro; só UMA aprovação, da Presidente (as recusas não deixaram rastro); a reprovação
     await abrirAuditoria(page, 'solicitacoes_compra')
@@ -1742,10 +1747,16 @@ test('Dupla assinatura: a primeira aprovação não gera título, a mesma pessoa
     await ver(page, info, 'a mesma pessoa aprovando de novo: recusado')
 
     // com uma aprovação só, nenhum título: a lista de títulos (que já tem os das outras compras) não traz este
-    await abrirTela(page, '/financeiro/titulos?periodo=todos', 'Títulos')
-    await expect(page.locator('div.rounded-md.border').first()).toBeVisible()
+    // v9.6d: a busca pelo número da compra em todo o período não acha nada
+    await page.goto(
+      `/financeiro/titulos?periodo=todos&busca=${encodeURIComponent(`Compra aprovada #${idDupla} — ${dupla}`)}`,
+    )
     await expect(
-      cartaoDe(page, `Compra aprovada #${idDupla} — ${dupla}`),
+      page.getByRole('heading', { name: TODOS_OS_TITULOS, level: 1 }),
+    ).toBeVisible()
+    await expect(page.getByText('Nenhum título encontrado.')).toBeVisible()
+    await expect(
+      tituloNaLista(page, `Compra aprovada #${idDupla} — ${dupla}`),
     ).toHaveCount(0)
     await sair(page)
   })
@@ -2459,8 +2470,10 @@ test('Reembolso: comprovante obrigatório, quem lançou não aprova nem reprova 
     // o título "A Pagar" do R1: valor ao centavo, e quem é o beneficiário (a associada a ser reembolsada)
     const titulo = await tituloDe(page, `Reembolso #${idR1} — ${r1}`)
     await expect(titulo).toHaveCount(1)
-    await expect(titulo).toContainText(`A Pagar — Reembolso #${idR1} — ${r1}`)
-    await expect(titulo).toContainText('Original R$ 87,65 · Saldo R$ 87,65')
+    await expect(titulo).toContainText(`Reembolso #${idR1} — ${r1}`)
+    await expect(titulo).toContainText('A pagar')
+    await expect(titulo).toContainText('R$ 87,65')
+    await expect(titulo).not.toContainText('falta')
     await expect
       .soft(
         titulo,
@@ -2657,10 +2670,13 @@ test('Contas a pagar recorrentes: cadastro com recusas, prévia e geração do m
     )
     await expect(titulo).toHaveCount(1)
     await expect(titulo).toContainText(
-      `A Pagar — ${descricao} — competência ${competencia}`,
+      `${descricao} — competência ${competencia}`,
     )
-    await expect(titulo).toContainText('Original R$ 777,77 · Saldo R$ 777,77')
-    await expect(titulo).toContainText('Vencimento 15/12/2099')
+    await expect(titulo).toContainText('A pagar')
+    await expect(titulo).toContainText('R$ 777,77')
+    await expect(titulo).not.toContainText('falta')
+    // v9.6d: na lista de todo o período, o vencimento vem com o ano
+    await expect(titulo).toContainText('15/12/2099')
     await expect(titulo).toContainText(ALFA)
     await ver(page, info, 'titulo gerado: R$ 777,77, vencimento 15/12/2099')
 
@@ -2977,9 +2993,9 @@ test('Formulários de despesa: cada campo tem nome acessível (inventário de fo
   await expect(page.getByPlaceholder('Dia de vencimento')).toBeVisible()
   await inventario('recorrentes-nova-e-gerar-do-mes')
 
-  await abrirTela(page, '/financeiro/titulos?periodo=todos', 'Títulos')
-  await page.getByRole('button', { name: 'Novo título' }).click()
-  await expect(page.getByPlaceholder('Valor original')).toBeVisible()
+  // v9.6d: o novo título tem página própria
+  await abrirTela(page, '/financeiro/titulos/novo?tipo=saida', 'Novo título')
+  await expect(page.getByLabel('Valor (R$) *')).toBeVisible()
   await inventario('titulos-novo')
   await ver(page, info, 'formulario de novo titulo aberto')
 

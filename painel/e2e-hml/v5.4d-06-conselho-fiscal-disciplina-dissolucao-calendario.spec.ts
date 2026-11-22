@@ -5,6 +5,7 @@ import {
   entrar,
   escolherPorTexto,
   exigirHomologacao,
+  formularioDoNovoTitulo,
   RODADA,
   sair,
   ver,
@@ -215,77 +216,78 @@ test.describe('A. Conselho Fiscal', () => {
     expect(vigia.problemas()).toEqual([])
   })
 
-  test('para haver o que questionar: a tesouraria lança um título (conta do tipo errado e campos vazios são recusados)', async ({
+  test('para haver o que questionar: a tesouraria lança um título (campos vazios são recusados e a conta do tipo errado nem é oferecida)', async ({
     page,
   }, info) => {
     const vigia = vigiar(page)
     await entrar(page, 'tesoureiro')
-    await page.goto('/financeiro/titulos?periodo=todos')
+    // v9.6d: o novo título tem página própria; a categoria de uma conta a pagar só oferece as contas de Despesa analíticas
+    const plano = page.waitForResponse(
+      (r) =>
+        r.request().method() === 'GET' &&
+        new URL(r.url()).pathname === '/api/plano-contas/' &&
+        r.ok(),
+    )
+    await page.goto('/financeiro/titulos/novo?tipo=saida')
     await expect(
-      page.getByRole('heading', { name: 'Títulos', level: 1 }),
+      page.getByRole('heading', { name: 'Novo título', level: 1 }),
     ).toBeVisible()
-    await page.getByRole('button', { name: 'Novo título' }).click()
-    await expect(page.getByPlaceholder('Valor original')).toBeVisible()
-    const formulario = page.locator('form').filter({
-      has: page.getByRole('button', { name: 'Registrar título' }),
-    })
+    const contasDoPlano = (await (await plano).json()) as {
+      codigo_contabil: string
+      descricao_conta: string
+      tipo: string
+      sintetica: boolean
+    }[]
+    const formulario = formularioDoNovoTitulo(page)
 
     // recusa 1: nada preenchido
-    await formulario.getByRole('button', { name: 'Registrar título' }).click()
-    await expect(
-      page
-        .getByRole('alert')
-        .filter({ hasText: 'Selecione a conta contábil.' }),
-    ).toBeVisible()
-    await expect(
-      page.getByRole('alert').filter({ hasText: 'Informe a descrição.' }),
-    ).toBeVisible()
-    await expect(
-      page
-        .getByRole('alert')
-        .filter({ hasText: 'Informe um valor maior que zero.' }),
-    ).toBeVisible()
-    await expect(
-      page
-        .getByRole('alert')
-        .filter({ hasText: 'Informe a data de vencimento.' }),
-    ).toBeVisible()
+    await formulario.getByRole('button', { name: 'Criar título' }).click()
+    for (const mensagem of [
+      'Escolha a categoria.',
+      'Descreva o título (pelo menos 3 letras).',
+      'Escreva o valor em reais, por exemplo 240,00.',
+      'Escolha o vencimento.',
+    ])
+      await expect(
+        page.getByRole('alert').filter({ hasText: mensagem }).first(),
+        mensagem,
+      ).toBeVisible()
     await ver(page, info, 'titulo vazio: recusado')
 
-    // recusa 2: "A Pagar" numa conta de Ativo (o servidor exige conta de Despesa)
-    const contas = formulario.locator('select').nth(1)
-    await expect(
-      contas.locator('option', { hasText: '(Ativo)' }).first(),
-    ).toBeAttached()
-    await expect(
-      contas.locator('option', { hasText: '(Despesa)' }).first(),
-    ).toBeAttached()
-    await escolherPorTexto(contas, '(Ativo)')
-    await formulario
-      .getByPlaceholder('Descrição', { exact: true })
-      .fill(descricaoTitulo)
-    await formulario.getByPlaceholder('Valor original').fill('123.45')
-    await formulario.locator('input[type="date"]').fill(diaEmBelem(20).iso)
-    await formulario.getByRole('button', { name: 'Registrar título' }).click()
-    await expect(
-      formulario
-        .getByRole('alert')
-        .filter({ hasText: /precisa ser uma conta/ }),
-    ).toBeVisible()
-    await ver(page, info, 'titulo A Pagar em conta de Ativo: recusado')
+    // recusa 2: "A Pagar" numa conta de Ativo não dá nem para escolher (antes a tela oferecia e o servidor recusava; o servidor continua recusando)
+    const contas = formulario.locator('#novo-categoria')
+    const despesas = contasDoPlano.filter(
+      (c) => c.tipo === 'Despesa' && !c.sintetica,
+    )
+    expect(
+      contasDoPlano.some((c) => c.tipo === 'Ativo'),
+      'o plano de contas de teste tem conta de Ativo (senão a recusa não prova nada)',
+    ).toBe(true)
+    expect(despesas.length).toBeGreaterThan(0)
+    await expect(contas.locator('option')).toHaveCount(despesas.length + 1)
+    expect((await contas.locator('option').allTextContents()).slice(1).sort()).toEqual(
+      despesas.map((c) => `${c.codigo_contabil} — ${c.descricao_conta}`).sort(),
+    )
+    await ver(page, info, 'titulo A Pagar: so contas de Despesa na categoria')
 
     // certo: conta de Despesa
-    await escolherPorTexto(contas, '(Despesa)')
+    await escolherPorTexto(contas, `${despesas[0]!.codigo_contabil} — `)
+    await formulario.locator('#novo-descricao').fill(descricaoTitulo)
+    await formulario.locator('#novo-valor').fill('123,45')
+    await formulario.locator('#novo-vencimento').fill(diaEmBelem(20).iso)
     const criado = page.waitForResponse(
       (r) =>
         r.request().method() === 'POST' &&
-        new URL(r.url()).pathname === '/titulos/',
+        new URL(r.url()).pathname === '/api/titulos/',
     )
-    await formulario.getByRole('button', { name: 'Registrar título' }).click()
+    await formulario.getByRole('button', { name: 'Criar título' }).click()
     const resposta = await criado
     expect(resposta.status()).toBe(200)
     idTitulo = ((await resposta.json()) as { id_titulo: number }).id_titulo
-    await expect(page.getByText(descricaoTitulo)).toBeVisible()
+    await expect(page).toHaveURL(new RegExp(`/financeiro/titulos/${idTitulo}$`))
+    await expect(
+      page.getByRole('heading', { name: descricaoTitulo }),
+    ).toBeVisible()
     await ver(page, info, 'titulo lancado pela tesouraria')
     expect(vigia.problemas()).toEqual([])
   })

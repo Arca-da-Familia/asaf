@@ -19,6 +19,11 @@ import {
   ver,
   vigiar,
   type Papel,
+  abrirJanelaDaBaixa,
+  confirmarBaixa,
+  procurarTitulo,
+  TODOS_OS_TITULOS,
+  tituloNaLista,
 } from './apoio'
 
 // v5.4f — FASE 4 ao vivo, parte 2: RESERVA DE ESPAÇO (/reserva-espaco) e a primeira metade de EVENTO (/eventos), pela tela do hml-painel, com a
@@ -925,18 +930,16 @@ test.describe('A. Reserva de espaço', () => {
     await ver(page, info, 'auditoria: espaco cadastrado')
 
     // o título existe no Financeiro, com o valor da tarifa
-    await page.goto('/financeiro/titulos?periodo=todos')
-    await expect(
-      page.getByRole('heading', { name: 'Títulos', level: 1 }),
-    ).toBeVisible()
-    const tituloDaReserva = page
-      .locator('div.rounded-md.border')
-      .filter({ hasText: `Reserva de espaço '${nome}'` })
+    // v9.6d: a linha da tabela de Títulos (todo o período, buscando a reserva); sem nada pago, não há "falta"
+    const tituloDaReserva = await procurarTitulo(
+      page,
+      `Reserva de espaço '${nome}'`,
+    )
     await expect(tituloDaReserva).toHaveCount(1)
-    await expect(tituloDaReserva).toContainText('A Receber')
+    await expect(tituloDaReserva).toContainText('A receber')
     await expect(tituloDaReserva).toContainText('Pendente')
-    await expect(tituloDaReserva).toContainText(/Original\s+R\$\s*150,00/)
-    await expect(tituloDaReserva).toContainText(/Saldo\s+R\$\s*150,00/)
+    await expect(tituloDaReserva).toContainText(/R\$\s*150,00/)
+    await expect(tituloDaReserva).not.toContainText('falta')
     expect
       .soft(
         tituloDaReserva,
@@ -1075,21 +1078,23 @@ test.describe('A. Reserva de espaço', () => {
 
     // Financeiro: dentro do prazo não nasce taxa; e a cobrança da reserva cancelada não pode continuar pendente
     // (conferido ANTES de reservar o mesmo horário de novo, que geraria uma segunda cobrança com o mesmo dia)
-    await page.goto('/financeiro/titulos?periodo=todos')
+    // v9.6d: todo o período, buscando pelo nome do espaço (a lista é paginada)
+    await page.goto(
+      `/financeiro/titulos?periodo=todos&busca=${encodeURIComponent(`'${nome}'`)}`,
+    )
     await expect(
-      page.getByRole('heading', { name: 'Títulos', level: 1 }),
+      page.getByRole('heading', { name: TODOS_OS_TITULOS, level: 1 }),
     ).toBeVisible()
-    await expect(
-      page.locator('div.rounded-md.border').filter({
-        hasText: `Taxa de cancelamento tardio - reserva de '${nome}'`,
-      }),
-    ).toHaveCount(0)
-    const cobrancaCancelada = page
-      .locator('div.rounded-md.border')
-      .filter({ hasText: `Reserva de espaço '${nome}'` })
+    const cobrancaCancelada = tituloNaLista(page, `Reserva de espaço '${nome}'`)
       .filter({ hasText: `em ${dia.br}` })
       .first()
     await expect(cobrancaCancelada).toBeVisible()
+    await expect(
+      tituloNaLista(
+        page,
+        `Taxa de cancelamento tardio - reserva de '${nome}'`,
+      ),
+    ).toHaveCount(0)
     await expect
       .soft(
         cobrancaCancelada.getByText('Pendente', { exact: true }),
@@ -1141,22 +1146,18 @@ test.describe('A. Reserva de espaço', () => {
     expect(Number.isInteger(idTitulo)).toBe(true)
 
     // paga a cobrança pela tela de Títulos (sem pagamento não há o que reembolsar)
-    await page.goto('/financeiro/titulos?periodo=todos')
-    await expect(
-      page.getByRole('heading', { name: 'Títulos', level: 1 }),
-    ).toBeVisible()
-    const titulo = page
-      .locator('div.rounded-md.border')
-      .filter({ hasText: `Reserva de espaço '${nome}'` })
+    // v9.6d: "Baixar" na linha da tabela abre a janela da baixa (os campos pelo rótulo)
+    const titulo = await procurarTitulo(page, `Reserva de espaço '${nome}'`)
     await expect(titulo).toHaveCount(1)
-    await titulo.getByRole('button', { name: 'Baixar', exact: true }).click()
-    const baixa = titulo.locator('form')
-    await baixa.getByPlaceholder('Valor pago').fill('150')
-    await baixa.getByPlaceholder('Forma de pagamento').fill('Pix')
-    const contrapartida = baixa.locator('select').first()
+    const baixa = await abrirJanelaDaBaixa(titulo)
+    await baixa.getByLabel('Valor pago (R$) *').fill('150')
+    await baixa.getByLabel('Forma de pagamento *').selectOption('Pix')
+    const contrapartida = baixa.getByLabel('Conta que recebeu *')
     await expect(contrapartida.locator('option').nth(1)).toBeAttached()
     await contrapartida.selectOption({ index: 1 })
-    await baixa.getByRole('button', { name: 'Confirmar baixa' }).click()
+    const pago = await confirmarBaixa(baixa)
+    expect(pago.status(), await pago.text()).toBe(200)
+    await expect(baixa).toHaveCount(0)
     await expect(titulo.getByText('Pago', { exact: true })).toBeVisible()
     await ver(page, info, 'cobranca da reserva paga')
 
@@ -1239,28 +1240,27 @@ test.describe('A. Reserva de espaço', () => {
       .click()
     await expect(page).toHaveURL(/\/financeiro\/titulos$/)
     await expect(
-      page.getByRole('heading', { name: 'Títulos', level: 1 }),
+      page.getByRole('heading', { name: TODOS_OS_TITULOS, level: 1 }),
     ).toBeVisible()
     // a lista de Títulos é paginada e a homologação acumula títulos de outras rodadas: a busca leva direto aos desta reserva
     const buscar = page.getByPlaceholder(
       'Buscar por descrição, nome ou fornecedor',
     )
     await buscar.fill(`título original #${idTitulo}`)
-    const reembolso = page
-      .locator('div.rounded-md.border')
-      .filter({ hasText: `título original #${idTitulo}` })
+    const reembolso = tituloNaLista(page, `título original #${idTitulo}`)
     await expect(reembolso).toHaveCount(1)
-    await expect(reembolso).toContainText('A Pagar')
+    await expect(reembolso).toContainText('A pagar')
     await expect(reembolso).toContainText(/Reembolso \(50(\.0+)?%\)/)
-    await expect(reembolso).toContainText(/Original\s+R\$\s*75,00/)
+    await expect(reembolso).toContainText(/R\$\s*75,00/)
     await buscar.fill(`Taxa de cancelamento tardio - reserva de '${nome}'`)
-    const taxa = page.locator('div.rounded-md.border').filter({
-      hasText: `Taxa de cancelamento tardio - reserva de '${nome}'`,
-    })
+    const taxa = tituloNaLista(
+      page,
+      `Taxa de cancelamento tardio - reserva de '${nome}'`,
+    )
     await expect(taxa).toHaveCount(1)
-    await expect(taxa).toContainText('A Receber')
+    await expect(taxa).toContainText('A receber')
     await expect(taxa).toContainText('Pendente')
-    await expect(taxa).toContainText(/Original\s+R\$\s*30,00/)
+    await expect(taxa).toContainText(/R\$\s*30,00/)
     await ver(
       page,
       info,
