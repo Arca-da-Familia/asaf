@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { QrCode } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -96,6 +97,7 @@ export function TituloBaixaPage() {
                     onClick={() => alternar('pix')}
                     className={cn('min-h-11 flex-1 sm:min-h-9')}
                   >
+                    <QrCode aria-hidden="true" />
                     Ver Pix
                   </Button>
                 )}

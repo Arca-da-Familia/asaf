@@ -497,6 +497,14 @@ describe('a janela da baixa (computador)', () => {
     expect(
       await within(janela).findByRole('button', { name: 'Copiar código Pix' }),
     ).toBeInTheDocument()
+    expect(
+      within(janela).getByText(/para a associação\. Mostre o QR/),
+    ).toBeVisible()
+    expect(
+      within(janela).getByText(
+        'O Pix não dá baixa sozinho: quando o dinheiro aparecer no extrato, volte e use "Dar baixa".',
+      ),
+    ).toBeVisible()
     await u.keyboard('{Escape}')
     await waitFor(() =>
       expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument(),
@@ -519,9 +527,14 @@ describe('a janela da baixa (computador)', () => {
       name: /^Usar crédito · R\$\s25,00$/,
     })
     expect(aba).toHaveAttribute('aria-selected', 'true')
+    // como no desenho: "Aplicar crédito" (só com o crédito e a conta escolhidos) e "Cancelar", que fecha a janela
     expect(
-      await within(janela).findByRole('button', { name: 'Usar o crédito' }),
+      await within(janela).findByRole('button', { name: 'Aplicar crédito' }),
     ).toBeDisabled()
+    await u.click(within(janela).getByRole('button', { name: 'Cancelar' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument(),
+    )
   })
 
   it('saída: só a aba "Dar baixa" (sem Pix nem crédito)', async () => {
@@ -539,6 +552,11 @@ describe('a janela da baixa (computador)', () => {
     expect(
       within(janelaDaSaida).getByLabelText('De onde saiu o dinheiro *'),
     ).toBeInTheDocument()
+    // o alto da janela, como no desenho: a saída em atraso "venceu" e o saldo devedor à direita
+    expect(
+      within(janelaDaSaida).getByText(/^Venceu em 10\/03\/2061/),
+    ).toBeVisible()
+    expect(within(janelaDaSaida).getByText('Saldo devedor')).toBeVisible()
   })
 
   it('"Confirmar baixa" manda o que foi escrito ("45,50" vira "45.50") com a chave de envio; o clique duplo manda uma vez só', async () => {
@@ -795,6 +813,14 @@ describe('o novo título', () => {
     expect(screen.queryByText(/Passo 1 de 3/)).not.toBeInTheDocument()
     expect(screen.getByLabelText('Valor (R$) *')).toBeInTheDocument()
     expect(screen.getByRole('radio', { name: /^A receber/ })).toBeChecked()
+    // como no desenho: no fim, "Cancelar" e depois "Criar título"
+    expect(
+      screen
+        .getByRole('button', { name: 'Cancelar' })
+        .compareDocumentPosition(
+          screen.getByRole('button', { name: 'Criar título' }),
+        ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
     // a categoria sintética (só de agrupar) não aparece
     await waitFor(() =>
       expect(
@@ -1010,8 +1036,9 @@ describe('o novo título', () => {
     const u = userEvent.setup()
     const { container } = desenhar('/financeiro/titulos/novo?tipo=entrada')
     expect(
-      await screen.findByRole('heading', { name: 'Passo 1 de 3: O que é' }),
+      await screen.findByRole('heading', { name: 'Passo 1 de 3 · O que é' }),
     ).toBeInTheDocument()
+    expect(screen.getByText('Depois: Valor e de quem')).toBeInTheDocument()
     expect(screen.queryByLabelText('Valor (R$) *')).not.toBeInTheDocument()
     expect(await axe(container)).toHaveNoViolations()
     await u.click(screen.getByRole('button', { name: 'Continuar' }))
@@ -1019,7 +1046,7 @@ describe('o novo título', () => {
       await screen.findAllByText('Descreva o título (pelo menos 3 letras).'),
     ).not.toHaveLength(0)
     expect(
-      screen.getByRole('heading', { name: 'Passo 1 de 3: O que é' }),
+      screen.getByRole('heading', { name: 'Passo 1 de 3 · O que é' }),
     ).toBeInTheDocument()
 
     await preencherOQueE(u, {
@@ -1030,9 +1057,10 @@ describe('o novo título', () => {
     await u.click(screen.getByRole('button', { name: 'Continuar' }))
     // o foco vai para o título do passo (no quadro seguinte ao desenho), para o leitor de tela anunciar onde está
     const passo2 = await screen.findByRole('heading', {
-      name: 'Passo 2 de 3: Valor e de quem',
+      name: 'Passo 2 de 3 · Valor e de quem',
     })
     await waitFor(() => expect(passo2).toHaveFocus())
+    expect(screen.getByText('Depois: Já foi recebido?')).toBeInTheDocument()
     await u.type(screen.getByLabelText('Valor (R$) *'), '15')
     fireEvent.change(screen.getByLabelText('Vencimento *'), {
       target: { value: '2061-12-10' },
@@ -1040,7 +1068,7 @@ describe('o novo título', () => {
     await u.click(screen.getByRole('button', { name: 'Continuar' }))
     expect(
       await screen.findByRole('heading', {
-        name: 'Passo 3 de 3: Já foi recebido?',
+        name: 'Passo 3 de 3 · Já foi recebido?',
       }),
     ).toBeInTheDocument()
     expect(
@@ -1051,7 +1079,7 @@ describe('o novo título', () => {
     ).toBeInTheDocument()
     await u.click(screen.getByRole('button', { name: 'Voltar' }))
     expect(
-      screen.getByRole('heading', { name: 'Passo 2 de 3: Valor e de quem' }),
+      screen.getByRole('heading', { name: 'Passo 2 de 3 · Valor e de quem' }),
     ).toBeInTheDocument()
     expect(screen.getByLabelText('Valor (R$) *')).toHaveValue('15')
   })

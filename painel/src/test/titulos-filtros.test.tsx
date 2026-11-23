@@ -283,10 +283,14 @@ describe('Entradas, Saídas e Todos: na mesma tela, com as três rotas (v9.6d)',
     const categoria = screen.getByLabelText('Categoria')
     await waitFor(() => expect(categoria).toHaveTextContent('Mensalidades'))
     expect(categoria).not.toHaveTextContent('Despesas gerais')
-    // nas entradas, o Pix ao lado da baixa
+    // nas entradas, o Pix ao lado da baixa (depois do "Baixar", como no desenho)
+    const pix = await screen.findByRole('button', {
+      name: 'Pix de Mensalidade 1',
+    })
+    const baixar = screen.getByRole('button', { name: 'Baixar: Mensalidade 1' })
     expect(
-      await screen.findByRole('button', { name: 'Pix de Mensalidade 1' }),
-    ).toBeInTheDocument()
+      baixar.compareDocumentPosition(pix) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Novo título' })).toHaveAttribute(
       'href',
       '/financeiro/titulos/novo?tipo=entrada',
@@ -304,13 +308,17 @@ describe('Entradas, Saídas e Todos: na mesma tela, com as três rotas (v9.6d)',
     const categoria = screen.getByLabelText('Categoria')
     await waitFor(() => expect(categoria).toHaveTextContent('Despesas gerais'))
     expect(categoria).not.toHaveTextContent('Mensalidades')
+    const registrar = screen.getByRole('link', {
+      name: 'Registrar saída (já paga)',
+    })
+    expect(registrar).toHaveAttribute('href', '/financeiro/registrar-saida')
+    const novo = screen.getByRole('link', { name: 'Novo título' })
+    expect(novo).toHaveAttribute('href', '/financeiro/titulos/novo?tipo=saida')
+    // como no desenho: "Novo título" vem antes, e o principal é "Registrar saída (já paga)"
     expect(
-      screen.getByRole('link', { name: 'Registrar saída (já paga)' }),
-    ).toHaveAttribute('href', '/financeiro/registrar-saida')
-    expect(screen.getByRole('link', { name: 'Novo título' })).toHaveAttribute(
-      'href',
-      '/financeiro/titulos/novo?tipo=saida',
-    )
+      novo.compareDocumentPosition(registrar) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
   })
 
   it('Todos tem o filtro de tipo e a coluna Tipo', async () => {

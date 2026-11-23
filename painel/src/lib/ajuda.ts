@@ -153,12 +153,12 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'As entradas (títulos a receber): mensalidades, doações e taxas, mês a mês.',
     passos: [
       'Escolha o mês nas setas ou "Todo o período" e filtre por situação, categoria ou busca.',
-      '"Pix" mostra o código e o botão "Copiar código Pix", para mandar a quem vai pagar.',
+      '"Pix" mostra o QR e o código "copia e cola", com o botão "Copiar código Pix", para mandar a quem vai pagar. O Pix não dá baixa sozinho: quando o dinheiro entrar, dê a baixa.',
       'Quando o dinheiro entrar, clique em "Baixar" (no celular, "Dar baixa") e termine em "Confirmar baixa".',
       '"Novo título" lança uma entrada nova; se o dinheiro já entrou, marque "Sim, já entrou" e o sistema lança e dá a baixa de uma vez.',
     ],
     atencao:
-      'Se o valor pago passar do saldo, a sobra vira crédito do associado e a janela pede a conta onde registrá-la. Quando o associado tem crédito, a janela mostra "Usar crédito".',
+      'Se o valor pago passar do saldo, a sobra vira crédito do associado e a janela pede a conta onde registrá-la. Quando o associado tem crédito, a janela mostra "Usar crédito": escolha o crédito e a conta e termine em "Aplicar crédito".',
   },
   '/financeiro/saidas': {
     paraQue:
