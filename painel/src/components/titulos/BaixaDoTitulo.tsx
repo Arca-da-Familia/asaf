@@ -8,6 +8,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
+import { Check, ClipboardCopy } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
@@ -105,12 +106,13 @@ export function CabecalhoDaBaixa({ titulo }: { titulo: TituloDetalhado }) {
           {quem ? ` · ${quem}` : ''}
         </p>
         <p className="text-sm text-muted-foreground">
-          Vence em {formatarDia(titulo.data_vencimento)}
+          {titulo.em_atraso ? 'Venceu em' : 'Vence em'}{' '}
+          {formatarDia(titulo.data_vencimento)}
           {titulo.categoria ? ` · ${titulo.categoria.descricao_conta}` : ''}
         </p>
       </div>
       <div className="text-right">
-        <p className="text-xs text-muted-foreground">Saldo</p>
+        <p className="text-xs text-muted-foreground">Saldo devedor</p>
         <p className="font-bold tabular-nums text-foreground">
           {formatarReais(titulo.saldo_devedor)}
         </p>
@@ -373,6 +375,7 @@ export function FormularioDaBaixa({
                 disabled={ocupado}
                 className={cn('min-h-11 sm:min-h-9', naPagina && 'w-full')}
               >
+                {!ocupado && <Check aria-hidden="true" />}
                 {ocupado ? 'Registrando…' : 'Confirmar baixa'}
               </Button>
               {aoCancelar && (
@@ -415,30 +418,38 @@ export function PixDoTitulo({ idTitulo }: { idTitulo: number }) {
     )
   if (!data) return null
   return (
-    <div className="flex flex-wrap items-center gap-4 rounded-lg border border-border bg-card p-3">
-      <div className="rounded-md bg-white p-2">
-        <QRCodeSVG value={data.payload} size={140} title="QR do Pix" />
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-4 rounded-lg border border-border bg-card p-3">
+        <div className="rounded-md bg-white p-2">
+          <QRCodeSVG value={data.payload} size={140} title="QR do Pix" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="mb-1 text-sm text-foreground">
+            Pix de <strong>{formatarReais(data.valor)}</strong> para a
+            associação. Mostre o QR ou mande o código "copia e cola".
+          </p>
+          <p className="mb-2 break-all rounded-md border border-border bg-background px-2 py-1.5 font-mono text-xs text-foreground">
+            {data.payload}
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-11 sm:min-h-9"
+            onClick={async () => {
+              await navigator.clipboard.writeText(data.payload)
+              setCopiado(true)
+              setTimeout(() => setCopiado(false), 2000)
+            }}
+          >
+            <ClipboardCopy aria-hidden="true" />
+            {copiado ? 'Copiado!' : 'Copiar código Pix'}
+          </Button>
+        </div>
       </div>
-      <div className="min-w-0 flex-1">
-        <p className="mb-1 text-sm text-foreground">
-          Pix de <strong>{formatarReais(data.valor)}</strong> (copia e cola):
-        </p>
-        <p className="mb-2 break-all font-mono text-xs text-muted-foreground">
-          {data.payload}
-        </p>
-        <Button
-          type="button"
-          variant="outline"
-          className="min-h-11 sm:min-h-9"
-          onClick={async () => {
-            await navigator.clipboard.writeText(data.payload)
-            setCopiado(true)
-            setTimeout(() => setCopiado(false), 2000)
-          }}
-        >
-          {copiado ? 'Copiado!' : 'Copiar código Pix'}
-        </Button>
-      </div>
+      <p className="text-xs text-muted-foreground">
+        O Pix não dá baixa sozinho: quando o dinheiro aparecer no extrato, volte
+        e use "Dar baixa".
+      </p>
     </div>
   )
 }
@@ -447,9 +458,12 @@ export function PixDoTitulo({ idTitulo }: { idTitulo: number }) {
 export function CreditoDoTitulo({
   titulo,
   aoConcluir,
+  aoCancelar,
 }: {
   titulo: TituloDetalhado
   aoConcluir: (mensagem: string) => void
+  /** na janela da baixa: "Cancelar" fecha a janela (como no desenho) */
+  aoCancelar?: () => void
 }) {
   const queryClient = useQueryClient()
   const idAssociado = titulo.associado?.id_associado ?? 0
@@ -549,15 +563,26 @@ export function CreditoDoTitulo({
           {(aplicar.error as Error).message}
         </p>
       )}
-      <div className="sm:col-span-2">
+      <div className="flex flex-wrap gap-2 sm:col-span-2">
         <Button
           type="button"
           disabled={!idCredito || !idConta || aplicar.isPending}
           onClick={usar}
           className="min-h-11 sm:min-h-9"
         >
-          {aplicar.isPending ? 'Usando o crédito…' : 'Usar o crédito'}
+          {aplicar.isPending ? 'Aplicando o crédito…' : 'Aplicar crédito'}
         </Button>
+        {aoCancelar && (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={aplicar.isPending}
+            onClick={aoCancelar}
+            className="min-h-11 sm:min-h-9"
+          >
+            Cancelar
+          </Button>
+        )}
       </div>
     </div>
   )
@@ -667,6 +692,7 @@ export function JanelaDaBaixa({
                       <CreditoDoTitulo
                         titulo={titulo}
                         aoConcluir={aoConcluir}
+                        aoCancelar={aoFechar}
                       />
                     ),
                   },

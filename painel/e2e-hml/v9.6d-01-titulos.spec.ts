@@ -420,25 +420,25 @@ test.describe('no celular', () => {
     const form = page.getByRole('main').locator('form')
     const passo = (texto: string) =>
       page.getByRole('heading', { name: texto, level: 2 })
-    await expect(passo('Passo 1 de 3: O que é')).toBeVisible()
+    await expect(passo('Passo 1 de 3 · O que é')).toBeVisible()
     await semRolagemLateral(page, 'novo título no celular, passo 1')
     // o passo vazio não avança
     await form.getByRole('button', { name: 'Continuar' }).click()
     await expect(
       form.getByText('Descreva o título (pelo menos 3 letras).'),
     ).toBeVisible()
-    await expect(passo('Passo 1 de 3: O que é')).toBeVisible()
+    await expect(passo('Passo 1 de 3 · O que é')).toBeVisible()
     await ver(page, info, 'celular: novo titulo, passo 1 vazio recusado')
 
     await form.locator('#novo-descricao').fill(NO_CELULAR.descricao)
     await escolherOPrimeiro(form.locator('#novo-categoria'))
     await form.getByRole('button', { name: 'Continuar' }).click()
-    await expect(passo('Passo 2 de 3: Valor e de quem')).toBeVisible()
+    await expect(passo('Passo 2 de 3 · Valor e de quem')).toBeVisible()
     await form.locator('#novo-valor').fill(NO_CELULAR.valor)
     await form.locator('#novo-vencimento').fill(hoje())
     await semRolagemLateral(page, 'novo título no celular, passo 2')
     await form.getByRole('button', { name: 'Continuar' }).click()
-    await expect(passo('Passo 3 de 3: Já foi recebido?')).toBeVisible()
+    await expect(passo('Passo 3 de 3 · Já foi recebido?')).toBeVisible()
     await semRolagemLateral(page, 'novo título no celular, passo 3')
     await ver(page, info, 'celular: novo titulo, passo 3')
     const [criacao] = await Promise.all([

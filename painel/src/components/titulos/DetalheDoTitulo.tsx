@@ -1,6 +1,7 @@
 // v9.6d - o título aberto (pedido do Presidente: "clicou no título, abre uma tela secundária"): os dados, de quem, a categoria, a ORIGEM (mensalidade e
 // competência, parcela de negociação, compra, reembolso, conta fixa, evento...), as baixas (forma, data, conta e comprovante), a nota fiscal, a situação
 // na Auditoria do Conselho Fiscal e as perguntas. Serve à página do título e ao painel ao lado da lista (com o menu do módulo recolhido).
+import { Check, QrCode } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { SituacaoDoTitulo, TipoDoTitulo } from '@/components/titulos/pecas'
@@ -45,23 +46,34 @@ export function DetalheDoTitulo({
   const auditoria = titulo.auditoria
   return (
     <article className="flex flex-col gap-5">
-      <header className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <TipoDoTitulo tipo={titulo.tipo_titulo} />
-          <SituacaoDoTitulo
-            status={titulo.status}
-            emAtraso={titulo.em_atraso}
-          />
-          <span className="text-xs text-muted-foreground">
-            Título nº {titulo.id_titulo}
-          </span>
+      {/* como no desenho do título aberto: as etiquetas, a descrição e quem à esquerda; o valor grande à direita (verde no que entra) */}
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <TipoDoTitulo tipo={titulo.tipo_titulo} />
+            <SituacaoDoTitulo
+              status={titulo.status}
+              emAtraso={titulo.em_atraso}
+            />
+            <span className="text-xs text-muted-foreground">
+              Título nº {titulo.id_titulo}
+            </span>
+          </div>
+          <h2 className="text-xl font-bold text-foreground">
+            {titulo.descricao}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {quem ? `${entrada ? 'De' : 'Para'} ${quem} · ` : ''}
+            vence em {formatarDia(titulo.data_vencimento)}
+          </p>
         </div>
-        <h2 className="text-xl font-bold text-foreground">
-          {titulo.descricao}
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          {quem ? `${entrada ? 'De' : 'Para'} ${quem} · ` : ''}
-          vence em {formatarDia(titulo.data_vencimento)}
+        <p
+          className={cn(
+            'whitespace-nowrap text-2xl font-extrabold tabular-nums',
+            entrada ? 'text-verde-texto' : 'text-foreground',
+          )}
+        >
+          {formatarReais(titulo.valor_original)}
         </p>
       </header>
 
@@ -73,6 +85,7 @@ export function DetalheDoTitulo({
               onClick={aoDarBaixa}
               className="min-h-11 sm:min-h-9"
             >
+              <Check aria-hidden="true" />
               Dar baixa
             </Button>
           )}
@@ -83,6 +96,7 @@ export function DetalheDoTitulo({
               onClick={aoVerPix}
               className="min-h-11 sm:min-h-9"
             >
+              <QrCode aria-hidden="true" />
               Ver Pix
             </Button>
           )}

@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowDownToLine, ArrowUpFromLine, Check } from 'lucide-react'
 import { useRef, useState } from 'react'
 import type { UseFormReturn } from 'react-hook-form'
 import { useNavigate, useSearchParams } from 'react-router'
@@ -329,13 +330,23 @@ export function TituloNovoPage() {
                 >
                   {(
                     [
-                      ['A Receber', 'A receber', 'Vai entrar dinheiro'],
-                      ['A Pagar', 'A pagar', 'Vai sair dinheiro'],
+                      [
+                        'A Receber',
+                        'A receber',
+                        'Vai entrar dinheiro',
+                        ArrowDownToLine,
+                      ],
+                      [
+                        'A Pagar',
+                        'A pagar',
+                        'Vai sair dinheiro',
+                        ArrowUpFromLine,
+                      ],
                     ] as const
-                  ).map(([valor, nome, dica]) => (
+                  ).map(([valor, nome, dica, Icone]) => (
                     <label
                       key={valor}
-                      className="flex min-h-11 cursor-pointer flex-col justify-center rounded-xl border-2 border-border px-3 py-2 has-[:checked]:border-primary has-[:checked]:bg-accent has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring"
+                      className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-xl border-2 border-border px-3 py-2 has-[:checked]:border-primary has-[:checked]:bg-accent has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring"
                     >
                       <input
                         type="radio"
@@ -346,11 +357,17 @@ export function TituloNovoPage() {
                             form.setValue('id_conta_contabil', ''),
                         })}
                       />
-                      <span className="text-sm font-bold text-foreground">
-                        {nome}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {dica}
+                      <Icone
+                        aria-hidden="true"
+                        className="size-5 shrink-0 text-foreground"
+                      />
+                      <span className="flex flex-col">
+                        <span className="text-sm font-bold text-foreground">
+                          {nome}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {dica}
+                        </span>
                       </span>
                     </label>
                   ))}
@@ -654,31 +671,43 @@ export function TituloNovoPage() {
                 : entrada
                   ? 'Registrar entrada'
                   : 'Registrar saída'
+            const nomesDosPassos = [
+              ...NOMES_DOS_PASSOS,
+              entrada ? 'Já foi recebido?' : 'Já foi pago?',
+            ]
 
             return (
               <>
                 {celular && (
+                  // como no desenho: "Passo 1 de 3 · O que é", o que vem depois e a barrinha com um pedaço por passo
                   <div className="flex flex-col gap-2">
-                    <h2
-                      ref={tituloDoPasso}
-                      tabIndex={-1}
-                      className="text-base font-bold text-foreground"
-                    >
-                      Passo {passo} de 3:{' '}
-                      {passo === 3
-                        ? entrada
-                          ? 'Já foi recebido?'
-                          : 'Já foi pago?'
-                        : NOMES_DOS_PASSOS[passo - 1]}
-                    </h2>
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <h2
+                        ref={tituloDoPasso}
+                        tabIndex={-1}
+                        className="text-base font-bold text-foreground"
+                      >
+                        Passo {passo} de 3 · {nomesDosPassos[passo - 1]}
+                      </h2>
+                      {passo < 3 && (
+                        <span className="text-sm text-muted-foreground">
+                          Depois: {nomesDosPassos[passo]}
+                        </span>
+                      )}
+                    </div>
                     <div
                       aria-hidden="true"
-                      className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+                      className="grid grid-cols-3 gap-1.5"
                     >
-                      <div
-                        className="h-full rounded-full bg-primary"
-                        style={{ width: `${(passo / 3) * 100}%` }}
-                      />
+                      {[1, 2, 3].map((n) => (
+                        <span
+                          key={n}
+                          className={cn(
+                            'h-1.5 rounded-full',
+                            n <= passo ? 'bg-primary' : 'bg-muted',
+                          )}
+                        />
+                      ))}
                     </div>
                   </div>
                 )}
@@ -692,38 +721,42 @@ export function TituloNovoPage() {
                   {mostra(2) && valorEDeQuem}
                 </div>
                 {mostra(3) && jaFoi}
-                <div
-                  className={cn('flex gap-2', celular && 'flex-col-reverse')}
-                >
-                  {celular && passo > 1 && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={ocupado}
-                      onClick={() => setPasso((p) => p - 1)}
-                      className="min-h-11 w-full"
-                    >
-                      Voltar
-                    </Button>
-                  )}
-                  {celular && passo < 3 ? (
-                    <Button
-                      type="button"
-                      onClick={() => continuar(form)}
-                      className="min-h-11 w-full"
-                    >
-                      Continuar
-                    </Button>
-                  ) : (
-                    <Button
-                      type="submit"
-                      disabled={ocupado}
-                      className={cn('min-h-11 sm:min-h-9', celular && 'w-full')}
-                    >
-                      {textoDoBotao}
-                    </Button>
-                  )}
-                  {!celular && (
+                {celular ? (
+                  // no celular, como no desenho: "Voltar" e "Continuar" lado a lado, no fim do formulário
+                  <div className="flex gap-2">
+                    {passo > 1 && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={ocupado}
+                        onClick={() => setPasso((p) => p - 1)}
+                        className="min-h-11 flex-1"
+                      >
+                        Voltar
+                      </Button>
+                    )}
+                    {passo < 3 ? (
+                      <Button
+                        type="button"
+                        onClick={() => continuar(form)}
+                        className="min-h-11 flex-1"
+                      >
+                        Continuar
+                      </Button>
+                    ) : (
+                      <Button
+                        type="submit"
+                        disabled={ocupado}
+                        className="min-h-11 flex-1"
+                      >
+                        {!ocupado && <Check aria-hidden="true" />}
+                        {textoDoBotao}
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  // no computador, como no desenho: "Cancelar" e o botão de criar no fim, à direita, depois de uma linha
+                  <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
                     <Button
                       type="button"
                       variant="outline"
@@ -733,8 +766,16 @@ export function TituloNovoPage() {
                     >
                       Cancelar
                     </Button>
-                  )}
-                </div>
+                    <Button
+                      type="submit"
+                      disabled={ocupado}
+                      className="min-h-11 sm:min-h-9"
+                    >
+                      {!ocupado && <Check aria-hidden="true" />}
+                      {textoDoBotao}
+                    </Button>
+                  </div>
+                )}
               </>
             )
           }}

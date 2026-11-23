@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { ArrowUpFromLine, Plus, QrCode } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
@@ -230,21 +231,26 @@ export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
           { rotulo: nome },
         ]}
         acoes={
+          // como no desenho: "Novo título" primeiro; nas Saídas ele fica em contorno e "Registrar saída (já paga)" é o botão principal
           <>
-            {tipoFixo === 'A Pagar' && (
-              <Button asChild className="min-h-11 sm:min-h-9">
-                <Link to="/financeiro/registrar-saida">
-                  Registrar saída (já paga)
-                </Link>
-              </Button>
-            )}
             <Button
               asChild
               variant={tipoFixo === 'A Pagar' ? 'outline' : 'default'}
               className="min-h-11 sm:min-h-9"
             >
-              <Link to={rotaDoNovoTitulo(tipoFixo)}>Novo título</Link>
+              <Link to={rotaDoNovoTitulo(tipoFixo)}>
+                <Plus aria-hidden="true" />
+                Novo título
+              </Link>
             </Button>
+            {tipoFixo === 'A Pagar' && (
+              <Button asChild className="min-h-11 sm:min-h-9">
+                <Link to="/financeiro/registrar-saida">
+                  <ArrowUpFromLine aria-hidden="true" />
+                  Registrar saída (já paga)
+                </Link>
+              </Button>
+            )}
           </>
         }
       />
@@ -331,6 +337,15 @@ export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
           </div>
         )}
 
+        {/* como no desenho: o resumo do mês logo abaixo do mês, e a situação, o tipo, a categoria e a busca junto da lista */}
+        {resumo && (
+          <p className="mb-3 text-sm text-foreground" aria-live="polite">
+            {plural(resumo.total, 'título', 'títulos')} · Original{' '}
+            {formatarReais(resumo.soma_original)} · Saldo em aberto{' '}
+            {formatarReais(resumo.soma_saldo)}
+          </p>
+        )}
+
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <select
             aria-label="Situação"
@@ -379,14 +394,6 @@ export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
             className="min-h-11 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base sm:min-h-9 sm:max-w-80 sm:text-sm max-sm:w-full"
           />
         </div>
-
-        {resumo && (
-          <p className="mb-3 text-sm text-foreground" aria-live="polite">
-            {plural(resumo.total, 'título', 'títulos')} · Original{' '}
-            {formatarReais(resumo.soma_original)} · Saldo em aberto{' '}
-            {formatarReais(resumo.soma_saldo)}
-          </p>
-        )}
 
         {leiaute === 'cartoes' && (
           <CartoesDosTitulos
@@ -546,19 +553,22 @@ function AcoesDoTitulo({
         Ver nota fiscal
       </a>
     ) : null
+  const pix = ehEntrada(t.tipo_titulo) && (
+    <Button
+      type="button"
+      // no cartão do celular, um botão com o ícone; na tabela, o "Pix" em letra de link ao lado de "Baixar" (como no desenho)
+      variant={grande ? 'outline' : 'link'}
+      className={cn(botaoPequeno, !grande && 'px-1 font-bold')}
+      aria-label={`Pix de ${t.descricao}`}
+      onClick={() => aoBaixar(t, 'pix')}
+    >
+      {grande && <QrCode aria-hidden="true" />}
+      Pix
+    </Button>
+  )
   return (
     <span className="flex flex-wrap items-center justify-end gap-2">
-      {ehEntrada(t.tipo_titulo) && (
-        <Button
-          type="button"
-          variant="outline"
-          className={botaoPequeno}
-          aria-label={`Pix de ${t.descricao}`}
-          onClick={() => aoBaixar(t, 'pix')}
-        >
-          Pix
-        </Button>
-      )}
+      {grande && pix}
       <Button
         type="button"
         variant={grande ? 'default' : 'outline'}
@@ -568,6 +578,7 @@ function AcoesDoTitulo({
       >
         {grande ? 'Dar baixa' : 'Baixar'}
       </Button>
+      {!grande && pix}
     </span>
   )
 }
