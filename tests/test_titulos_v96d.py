@@ -368,17 +368,75 @@ def test_a_pagina_do_titulo_diz_de_onde_ele_veio(client, auth_headers, exercicio
 # QUEM SÓ AUDITA NÃO OPERA
 # ==========================================
 def test_quem_so_audita_nao_abre_nem_lanca_pelas_rotas_novas(client, auth_headers, exercicio_financeiro_aberto, db):
-    receita, banco = _criar_conta(client, auth_headers, "Receita"), _criar_conta(client, auth_headers, "Ativo")
+    receita, banco, despesa = _criar_conta(client, auth_headers, "Receita"), _criar_conta(client, auth_headers, "Ativo"), _criar_conta(client, auth_headers, "Despesa")
+    fornecedor = _criar_fornecedor(client, auth_headers, uuid.uuid4().int % 90000 + 10000)
     id_titulo = client.post("/api/titulos/", json=_titulo_novo(receita), headers=auth_headers).json()["id_titulo"]
     auditor = _usuario(db, "financeiro_auditar")
-    assert client.get(f"/api/titulos/{id_titulo}", headers=auditor).status_code == 403
-    assert client.post("/api/titulos/", json=_titulo_novo(receita), headers=auditor).status_code == 403
-    assert client.post("/api/entradas/registrar", json=_entrada(receita, banco), headers=auditor).status_code == 403
-    assert client.post(
-        "/baixar-titulo/", json={"id_titulo": id_titulo, "valor_pago": "1.00", "forma_pagamento": "Pix", "id_conta_contabil_contrapartida": banco},
-        headers=auditor,
-    ).status_code == 403
+
+    # a página do título: a mesma recusa para o título que existe e para o que não existe (nada se descobre pelo número)
+    existe = client.get(f"/api/titulos/{id_titulo}", headers=auditor)
+    nao_existe = client.get("/api/titulos/99999999", headers=auditor)
+    assert existe.status_code == nao_existe.status_code == 403
+    assert existe.json() == nao_existe.json() and "financeiro" in existe.json()["detail"]
+
+    entrada = _entrada(receita, banco, chave_idempotencia=_chave())
+    saida = {
+        "id_conta_contabil": despesa, "descricao": _descricao("Saída do auditor"), "valor": "10.00", "data_despesa": _hoje().isoformat(),
+        "data_pagamento": _hoje().isoformat(), "forma_pagamento": "Pix", "id_conta_contabil_contrapartida": banco, "id_fornecedor": fornecedor,
+        "nota_fiscal": _anexo(client, auth_headers), "comprovante": _anexo(client, auth_headers),
+    }
+    novo = _titulo_novo(receita)
+    escritas = {
+        "título novo (/api)": ("/api/titulos/", novo),
+        "título novo (rota antiga)": ("/titulos/", novo),
+        "entrada já recebida": ("/api/entradas/registrar", entrada),
+        "saída já paga": ("/api/saidas/registrar", saida),
+        "baixa": ("/baixar-titulo/", {"id_titulo": id_titulo, "valor_pago": "1.00", "forma_pagamento": "Pix", "id_conta_contabil_contrapartida": banco}),
+    }
+    for nome, (rota, corpo) in escritas.items():
+        r = client.post(rota, json=corpo, headers=auditor)
+        assert r.status_code == 403, (nome, r.status_code, r.text)
+        assert "financeiro" in r.json()["detail"], (nome, r.text)
+
+    # nada do que ele tentou ficou gravado, e o título continua sem baixa
+    for descricao in (novo["descricao"], entrada["descricao"], saida["descricao"]):
+        assert _contar(db, descricao) == (0, 0, 0), descricao
+    pagina = client.get(f"/api/titulos/{id_titulo}", headers=auth_headers).json()
+    assert pagina["baixas"] == [] and pagina["status"] == "Pendente"
     assert client.get(f"/api/titulos/{id_titulo}").status_code == 401
+
+
+# ==========================================
+# A AUDITORIA NA MESMA TRANSAÇÃO (app/auditoria.py, `confirmar`)
+# ==========================================
+def test_registrar_auditoria_confirma_sozinha_por_padrao_e_so_acrescenta_com_confirmar_false(db):
+    """Os chamadores antigos (todos, menos os quatro da v9.6d) não passam `confirmar` e continuam gravando na hora. Com `confirmar=False`, a entrada só
+    entra na transação de quem chama: se ela for desfeita, a Auditoria não fica com um registro de algo que não aconteceu."""
+    from app.auditoria import registrar_auditoria
+    from app.database import SessaoLocal
+
+    def _na_outra_sessao(marca: str) -> int:
+        outra = SessaoLocal()
+        try:
+            return outra.query(AuditLog).filter(AuditLog.dados_depois.like(f"%{marca}%")).count()
+        finally:
+            outra.close()
+
+    padrao = _descricao("auditoria-confirmada")
+    registrar_auditoria(db, None, "titulos_financeiros", "CREATE", dados_depois={"marca": padrao})
+    assert _na_outra_sessao(padrao) == 1  # gravada de fato: outra conexão já vê
+
+    junto = _descricao("auditoria-na-transacao")
+    registrar_auditoria(db, None, "titulos_financeiros", "CREATE", dados_depois={"marca": junto}, confirmar=False)
+    assert any(isinstance(o, AuditLog) for o in db.new)  # só acrescentada à transação aberta
+    assert _na_outra_sessao(junto) == 0
+    db.rollback()
+    assert _na_outra_sessao(junto) == 0 and _contar(db, junto)[2] == 0
+
+    confirmada_depois = _descricao("auditoria-confirmada-por-quem-chama")
+    registrar_auditoria(db, None, "titulos_financeiros", "CREATE", dados_depois={"marca": confirmada_depois}, confirmar=False)
+    db.commit()
+    assert _na_outra_sessao(confirmada_depois) == 1
 
 
 # ==========================================
