@@ -3,6 +3,7 @@ por alçada → pagamento → conciliação. Segregação de funções ("quem so
 própria solicitação") e conflito de interesse (`DeclaracaoConflitoInteresse`) checados aqui, no
 endpoint - nunca por convenção. Pagamento/conciliação reaproveitam `TituloFinanceiro`/
 `baixar_titulo` (v3.0) - uma compra aprovada só gera o título "A Pagar" de sempre."""
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from typing import Optional
@@ -32,19 +33,27 @@ def _valor_minimo_cotacao(db: Session) -> Decimal:
         return _VALOR_MINIMO_COTACAO_PADRAO
 
 
+def _recusa_sem_alcada(valor: Decimal) -> str:
+    return f"Nenhuma alçada de aprovação configurada para o valor {reais(valor)} - cadastre uma faixa em Alçadas de Aprovação antes de prosseguir."
+
+
+def _alcadas_ativas(db: Session) -> list[AlcadaAprovacao]:
+    return db.query(AlcadaAprovacao).filter(AlcadaAprovacao.ativo.is_(True)).order_by(AlcadaAprovacao.valor_minimo.desc(), AlcadaAprovacao.id_alcada).all()
+
+
+def _alcada_entre(alcadas_ativas: list[AlcadaAprovacao], valor: Decimal) -> Optional[AlcadaAprovacao]:
+    """A faixa que vale para o valor, entre as ativas já em ordem (`_alcadas_ativas`): a de valor mínimo MAIOR que cobre o valor (quando duas faixas se
+    sobrepõem, vale a que começa mais alto; a régua da tela de Alçadas mostra a sobreposição)."""
+    for alcada in alcadas_ativas:
+        if alcada.valor_minimo <= valor and (alcada.valor_maximo is None or alcada.valor_maximo >= valor):
+            return alcada
+    return None
+
+
 def alcada_aplicavel(db: Session, valor: Decimal) -> AlcadaAprovacao:
-    alcada = (
-        db.query(AlcadaAprovacao)
-        .filter(
-            AlcadaAprovacao.ativo.is_(True),
-            AlcadaAprovacao.valor_minimo <= valor,
-        )
-        .filter((AlcadaAprovacao.valor_maximo.is_(None)) | (AlcadaAprovacao.valor_maximo >= valor))
-        .order_by(AlcadaAprovacao.valor_minimo.desc())
-        .first()
-    )
+    alcada = _alcada_entre(_alcadas_ativas(db), valor)
     if not alcada:
-        raise HTTPException(status_code=400, detail=f"Nenhuma alçada de aprovação configurada para o valor {reais(valor)} - cadastre uma faixa em Alçadas de Aprovação antes de prosseguir.")
+        raise HTTPException(status_code=400, detail=_recusa_sem_alcada(valor))
     return alcada
 
 
@@ -56,50 +65,25 @@ def _cargos_vigentes(db: Session, id_associado: int) -> set[str]:
     return {m.cargo_codigo for m in mandatos_vigentes_do_associado(db, id_associado)}
 
 
-def _nomes_dos_cargos(db: Session, codigos: set[str]) -> str:
-    """v9.3r (nada de nome técnico na tela): os cargos de uma alçada pelo NOME da lista das Configurações ("Presidente, 1º Tesoureiro"), na ordem da
-    lista (a do Estatuto) - antes a recusa mostrava o código ("PRESIDENTE, TESOUREIRO"). Código que a lista não tem fica como está."""
-    opcoes = (
-        db.query(OpcaoCatalogo.codigo, OpcaoCatalogo.rotulo).join(Catalogo, Catalogo.id_catalogo == OpcaoCatalogo.id_catalogo)
-        .filter(Catalogo.chave == "titulo_cargo").order_by(OpcaoCatalogo.ordem, OpcaoCatalogo.id_opcao).all()
-    )
-    nomes = [rotulo or codigo for codigo, rotulo in opcoes if codigo in codigos]
-    conhecidos = {codigo for codigo, _ in opcoes}
-    return ", ".join(nomes + sorted(c for c in codigos if c not in conhecidos))
+@dataclass
+class Aprovador:
+    """v9.6f - o que decide se uma pessoa pode assinar uma compra, lido UMA vez (a lista do quadro de Compras pergunta "posso aprovar?" para cada pedido do
+    mês): o associado dela, os cargos em mandato vigente, as delegações que valem AGORA (só dentro do período: `data_inicio <= agora <= data_fim`) com os
+    cargos de quem delegou, e as declarações de conflito de interesse ativas. A regra em si continua uma só, em `_pode_aprovar`."""
+    id_usuario: int
+    id_associado: Optional[int] = None
+    cargos: set[str] = field(default_factory=set)
+    delegacoes: list[tuple[int, set[str]]] = field(default_factory=list)
+    conflitos: list[Optional[int]] = field(default_factory=list)  # o fornecedor de cada declaração ativa (None = qualquer fornecedor)
+
+    def tem_conflito(self, id_fornecedor: Optional[int]) -> bool:
+        return any(c is None or c == id_fornecedor for c in self.conflitos)
 
 
-def _tem_conflito_interesse(db: Session, id_associado: Optional[int], id_fornecedor: Optional[int]) -> bool:
-    if not id_associado:
-        return False
-    declaracoes = db.query(DeclaracaoConflitoInteresse).filter(
-        DeclaracaoConflitoInteresse.id_associado == id_associado,
-        DeclaracaoConflitoInteresse.ativa.is_(True),
-    ).all()
-    for d in declaracoes:
-        if d.id_fornecedor is None or d.id_fornecedor == id_fornecedor:
-            return True
-    return False
-
-
-def _pode_aprovar(db: Session, *, id_usuario_aprovador: int, solicitacao: SolicitacaoCompra, alcada: AlcadaAprovacao) -> tuple[bool, Optional[str], Optional[int]]:
-    """Retorna (pode, motivo_recusa, id_delegacao_usada)."""
-    if id_usuario_aprovador == solicitacao.id_usuario_solicitante:
-        return False, "Quem solicitou a compra não pode aprová-la (segregação de funções).", None
-
-    associado = _associado_do_usuario(db, id_usuario_aprovador)
+def ler_aprovador(db: Session, id_usuario: int) -> Aprovador:
+    associado = _associado_do_usuario(db, id_usuario)
     if not associado:
-        return False, "Aprovador não está vinculado a um associado com mandato.", None
-
-    if _tem_conflito_interesse(db, associado.id_associado, solicitacao.id_fornecedor):
-        return False, "Aprovador tem declaração de conflito de interesse ativa envolvendo este fornecedor - use outro aprovador.", None
-
-    cargos_autorizados = set(alcada.cargos_autorizados.split(","))
-    if _cargos_vigentes(db, associado.id_associado) & cargos_autorizados:
-        return True, None, None
-
-    # v3.3 - delegação temporária: alguém com o cargo exigido pode delegar a aprovação a outra
-    # pessoa (ex.: tesoureiro de férias delega ao vice) - sempre rastreável, quem de fato aprovou
-    # continua sendo `id_usuario_aprovador`.
+        return Aprovador(id_usuario=id_usuario)
     agora = datetime.utcnow()
     delegacoes = (
         db.query(DelegacaoAprovacao)
@@ -107,13 +91,66 @@ def _pode_aprovar(db: Session, *, id_usuario_aprovador: int, solicitacao: Solici
             DelegacaoAprovacao.id_associado_delegado == associado.id_associado,
             DelegacaoAprovacao.data_inicio <= agora, DelegacaoAprovacao.data_fim >= agora,
         )
+        .order_by(DelegacaoAprovacao.id_delegacao)
         .all()
     )
-    for delegacao in delegacoes:
-        if _cargos_vigentes(db, delegacao.id_associado_delegante) & cargos_autorizados:
-            return True, None, delegacao.id_delegacao
+    conflitos = [
+        d.id_fornecedor for d in db.query(DeclaracaoConflitoInteresse).filter(
+            DeclaracaoConflitoInteresse.id_associado == associado.id_associado, DeclaracaoConflitoInteresse.ativa.is_(True),
+        ).all()
+    ]
+    return Aprovador(
+        id_usuario=id_usuario, id_associado=associado.id_associado, cargos=_cargos_vigentes(db, associado.id_associado),
+        delegacoes=[(d.id_delegacao, _cargos_vigentes(db, d.id_associado_delegante)) for d in delegacoes], conflitos=conflitos,
+    )
 
-    return False, f"Aprovador não tem o cargo exigido para esta alçada ({_nomes_dos_cargos(db, cargos_autorizados)}).", None
+
+def _opcoes_de_cargo(db: Session) -> list[tuple[str, Optional[str]]]:
+    return (
+        db.query(OpcaoCatalogo.codigo, OpcaoCatalogo.rotulo).join(Catalogo, Catalogo.id_catalogo == OpcaoCatalogo.id_catalogo)
+        .filter(Catalogo.chave == "titulo_cargo").order_by(OpcaoCatalogo.ordem, OpcaoCatalogo.id_opcao).all()
+    )
+
+
+def _nomes_dos_cargos(db: Session, codigos: set[str], opcoes: Optional[list[tuple[str, Optional[str]]]] = None) -> str:
+    """v9.3r (nada de nome técnico na tela): os cargos de uma alçada pelo NOME da lista das Configurações ("Presidente, 1º Tesoureiro"), na ordem da
+    lista (a do Estatuto) - antes a recusa mostrava o código ("PRESIDENTE, TESOUREIRO"). Código que a lista não tem fica como está. `opcoes` (v9.6f): a
+    lista já lida, para quem dá nome aos cargos de vários pedidos de uma vez."""
+    if opcoes is None:
+        opcoes = _opcoes_de_cargo(db)
+    nomes = [rotulo or codigo for codigo, rotulo in opcoes if codigo in codigos]
+    conhecidos = {codigo for codigo, _ in opcoes}
+    return ", ".join(nomes + sorted(c for c in codigos if c not in conhecidos))
+
+
+def _pode_aprovar(
+    db: Session, *, id_usuario_aprovador: int, solicitacao: SolicitacaoCompra, alcada: AlcadaAprovacao, aprovador: Optional[Aprovador] = None,
+    opcoes_de_cargo: Optional[list[tuple[str, Optional[str]]]] = None,
+) -> tuple[bool, Optional[str], Optional[int]]:
+    """Retorna (pode, motivo_recusa, id_delegacao_usada). `aprovador` (v9.6f): o que já foi lido da pessoa (`ler_aprovador`), para a lista do quadro não
+    reler tudo a cada pedido; sem ele, lê agora. A regra é esta, e só esta: aprovar, a Visão geral e o "posso aprovar" da lista passam por aqui."""
+    if id_usuario_aprovador == solicitacao.id_usuario_solicitante:
+        return False, "Quem solicitou a compra não pode aprová-la (segregação de funções).", None
+
+    quem = aprovador if aprovador is not None and aprovador.id_usuario == id_usuario_aprovador else ler_aprovador(db, id_usuario_aprovador)
+    if quem.id_associado is None:
+        return False, "Aprovador não está vinculado a um associado com mandato.", None
+
+    if quem.tem_conflito(solicitacao.id_fornecedor):
+        return False, "Aprovador tem declaração de conflito de interesse ativa envolvendo este fornecedor - use outro aprovador.", None
+
+    cargos_autorizados = set(alcada.cargos_autorizados.split(","))
+    if quem.cargos & cargos_autorizados:
+        return True, None, None
+
+    # v3.3 - delegação temporária: alguém com o cargo exigido pode delegar a aprovação a outra
+    # pessoa (ex.: tesoureiro de férias delega ao vice) - sempre rastreável, quem de fato aprovou
+    # continua sendo `id_usuario_aprovador`. Só vale dentro do período da delegação (ver `ler_aprovador`).
+    for id_delegacao, cargos_do_delegante in quem.delegacoes:
+        if cargos_do_delegante & cargos_autorizados:
+            return True, None, id_delegacao
+
+    return False, f"Aprovador não tem o cargo exigido para esta alçada ({_nomes_dos_cargos(db, cargos_autorizados, opcoes_de_cargo)}).", None
 
 
 def criar_solicitacao(
@@ -249,17 +286,19 @@ def solicitacoes_que_aguardam_a_assinatura(db: Session, id_usuario: int) -> list
         .filter(CotacaoCompra.id_solicitacao.in_(ids)).group_by(CotacaoCompra.id_solicitacao).all()
     )
     minimo_para_cotar = _valor_minimo_cotacao(db)
+    # v9.6f: a pessoa e as faixas lidas uma vez só (a regra continua a de `_pode_aprovar` e `alcada_aplicavel`)
+    aprovador = ler_aprovador(db, id_usuario)
+    ativas = _alcadas_ativas(db)
 
     resultado = []
     for solicitacao in pendentes:
         ja_assinaram = assinaturas.get(solicitacao.id_solicitacao, [])
         if any(a.id_usuario_aprovador == id_usuario for a in ja_assinaram):
             continue
-        try:
-            alcada = alcada_aplicavel(db, solicitacao.valor_estimado)
-        except HTTPException:
+        alcada = _alcada_entre(ativas, solicitacao.valor_estimado)
+        if alcada is None:
             continue
-        pode, _motivo, _delegacao = _pode_aprovar(db, id_usuario_aprovador=id_usuario, solicitacao=solicitacao, alcada=alcada)
+        pode, _motivo, _delegacao = _pode_aprovar(db, id_usuario_aprovador=id_usuario, solicitacao=solicitacao, alcada=alcada, aprovador=aprovador)
         if not pode:
             continue
         tem_cotacoes = cotacoes.get(solicitacao.id_solicitacao, 0)
