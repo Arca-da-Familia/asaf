@@ -4,20 +4,22 @@ própria solicitação") e conflito de interesse (`DeclaracaoConflitoInteresse`)
 endpoint - nunca por convenção. Pagamento/conciliação reaproveitam `TituloFinanceiro`/
 `baixar_titulo` (v3.0) - uma compra aprovada só gera o título "A Pagar" de sempre."""
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import distinct, func
+from sqlalchemy import distinct, func, or_
 from sqlalchemy.orm import Session
 
 from app.config_cache import obter_configuracao
 from app.models.associados import Associado
 from app.models.compras import AlcadaAprovacao, AprovacaoCompra, CotacaoCompra, DelegacaoAprovacao, SolicitacaoCompra
-from app.models.core import Catalogo, OpcaoCatalogo
-from app.models.financeiro import CentroDeCusto, TituloFinanceiro
+from app.models.core import Catalogo, OpcaoCatalogo, Usuario
+from app.models.financeiro import CentroDeCusto, Fornecedor, LancamentoContabil, TituloFinanceiro
 from app.models.mandatos import DeclaracaoConflitoInteresse
+from app.models.pessoas import Pessoa
+from app.services.calendario import fuso_da_associacao
 from app.services.mandatos import mandatos_vigentes_do_associado
 from app.services.formato import reais
 
@@ -112,15 +114,20 @@ def _opcoes_de_cargo(db: Session) -> list[tuple[str, Optional[str]]]:
     )
 
 
-def _nomes_dos_cargos(db: Session, codigos: set[str], opcoes: Optional[list[tuple[str, Optional[str]]]] = None) -> str:
-    """v9.3r (nada de nome técnico na tela): os cargos de uma alçada pelo NOME da lista das Configurações ("Presidente, 1º Tesoureiro"), na ordem da
+def _lista_dos_cargos(db: Session, codigos: set[str], opcoes: Optional[list[tuple[str, Optional[str]]]] = None) -> list[str]:
+    """v9.3r (nada de nome técnico na tela): os cargos de uma alçada pelo NOME da lista das Configurações ("Presidente", "1º Tesoureiro"), na ordem da
     lista (a do Estatuto) - antes a recusa mostrava o código ("PRESIDENTE, TESOUREIRO"). Código que a lista não tem fica como está. `opcoes` (v9.6f): a
     lista já lida, para quem dá nome aos cargos de vários pedidos de uma vez."""
     if opcoes is None:
         opcoes = _opcoes_de_cargo(db)
     nomes = [rotulo or codigo for codigo, rotulo in opcoes if codigo in codigos]
     conhecidos = {codigo for codigo, _ in opcoes}
-    return ", ".join(nomes + sorted(c for c in codigos if c not in conhecidos))
+    return nomes + sorted(c for c in codigos if c not in conhecidos)
+
+
+def _nomes_dos_cargos(db: Session, codigos: set[str], opcoes: Optional[list[tuple[str, Optional[str]]]] = None) -> str:
+    """Os cargos numa frase só ("Presidente, 1º Tesoureiro"), para as recusas e a Visão geral."""
+    return ", ".join(_lista_dos_cargos(db, codigos, opcoes))
 
 
 def _pode_aprovar(
