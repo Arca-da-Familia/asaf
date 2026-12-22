@@ -1,6 +1,6 @@
 # Sistema ASAF — site institucional e sistema de gestão
 
-> **RASCUNHO de 02/12/2026, esperando a validação do Presidente** (Regras de Gestão de Projetos, Seção 0.1).
+> **Aprovado pelo Presidente em 22/12/2026** (Regras de Gestão de Projetos, Seção 0.1). Rascunho de 02/12/2026.
 > Montado a partir do `PLANO_PROJETO.md`, do `HISTORICO.md`, do `RUNBOOK.md` e do plano de entrada em uso aprovado em 25/11/2026.
 > O roteiro detalhado, versão a versão, continua no `PLANO_PROJETO.md`; este arquivo é o resumo de gestão.
 
@@ -8,8 +8,8 @@
 
 - Fase: Execução
 - % concluído: ~15% (no marco de 01/01/2027, 2 das 13 versões do básico estão no ar; as FASES 0 a 8 já foram concluídas)
-- Próximo marco: Entrada em uso — 01/01/2027
-- Atrasos / alertas: a v9.6s (segurança de acesso) e as correções da v9.6c (Relatórios) eram para 30/11 e ainda não estão no ar (a cota de uso parou o serviço em 25 e 26/11); as respostas da rodada 10 do desenho são esperadas até ~03/12
+- Próximo marco: Entrada em uso — era 01/01/2027; adiada, data nova a definir pelo Presidente
+- Atrasos / alertas: cerca de 20 dias (de 26/11 a 22/12 o serviço ficou parado por falta de cota dos agentes de IA); a v9.6s (segurança de acesso) está pronta para a homologação; faltam 15 das 23 decisões da rodada 10 do desenho
 - IDP: a medir | IDC: a medir (as tarefas ainda não têm estimativa em horas; passam a ter quando o backlog for para as issues do GitHub)
 
 ## Termo de abertura
