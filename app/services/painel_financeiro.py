@@ -20,6 +20,7 @@ lançamento, ou a data do lançamento quando ela falta; o estorno entra com o si
 
 Os filtros: `de` e `ate` (meses AAAA-MM; sem eles, os últimos 6 meses até o mês de hoje), a conta financeira (o saldo é só dela; receitas e despesas,
 só as dos lançamentos que passaram por ela) e o centro de custo, a "destinação" (só as partidas com aquele centro de custo)."""
+import re
 from collections import defaultdict
 from datetime import date, datetime
 from decimal import Decimal
@@ -36,6 +37,8 @@ from app.services.lancamento_tardio import hoje_da_associacao
 
 MESES_PADRAO = 6
 MAXIMO_DE_MESES = 60
+# o ano fora disso não existe no sistema (e o 9999 não tem "mês seguinte")
+PRIMEIRO_ANO, ULTIMO_ANO = 1900, 2200
 CATEGORIAS_NO_GRAFICO = 5
 # (nome da faixa, de quantos meses, até quantos meses - None = sem teto)
 FAIXAS_DE_ATRASO = (("1 mês", 1, 1), ("2 a 3 meses", 2, 3), ("4 meses ou mais", 4, None))
@@ -43,13 +46,11 @@ ZERO = Decimal("0")
 
 
 def _mes_do_texto(texto: str, campo: str) -> tuple[int, int]:
-    partes = texto.split("-") if isinstance(texto, str) else []
-    if len(partes) != 2 or len(partes[0]) != 4 or len(partes[1]) != 2 or not (partes[0].isdigit() and partes[1].isdigit()):
+    # só os algarismos de 0 a 9 (o isdigit() e o \d também aceitam os de outros alfabetos e os sobrescritos)
+    achado = re.fullmatch(r"([0-9]{4})-(0[1-9]|1[0-2])", texto)
+    if not achado or not PRIMEIRO_ANO <= int(achado[1]) <= ULTIMO_ANO:
         raise HTTPException(status_code=400, detail=f"'{campo}' inválido - use o mês no formato AAAA-MM.")
-    ano, mes = int(partes[0]), int(partes[1])
-    if not 1 <= mes <= 12 or ano < 1900:
-        raise HTTPException(status_code=400, detail=f"'{campo}' inválido - use o mês no formato AAAA-MM.")
-    return ano, mes
+    return int(achado[1]), int(achado[2])
 
 
 def _texto_do_mes(ano: int, mes: int) -> str:
