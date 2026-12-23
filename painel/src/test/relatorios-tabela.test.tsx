@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { axe } from 'jest-axe'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
@@ -217,6 +217,38 @@ describe('Relatórios em tabela (v9.6c)', () => {
       }),
     )
     expect(screen.queryByText('Caixa da sede · Projeto Despertai')).toBeNull()
+  })
+
+  it('a Inadimplência traz no alto os mesmos números do gráfico "Atraso por tempo" e explica por que a lista soma diferente', async () => {
+    vi.mocked(api.obterRelatorioInadimplencia).mockResolvedValue([
+      {
+        id_associado: 9,
+        nome_completo: 'Fulana de Teste',
+        quantidade_titulos_vencidos: 2,
+        total_devido: 219,
+        dias_atraso_maximo: 70,
+      },
+    ])
+    const { container } = desenhar(
+      '/financeiro/relatorios/tabela/inadimplencia',
+    )
+    const tabela = await screen.findByRole('table', {
+      name: /^Atraso por tempo, hoje/,
+    })
+    expect(
+      within(tabela)
+        .getAllByRole('row')
+        .map((l) => l.textContent?.replace(/\s/g, ' ')),
+    ).toEqual([
+      'Tempo de atrasoAssociadosValor',
+      '1 mês2R$ 60,00',
+      '2 a 3 meses1R$ 60,00',
+      '4 meses ou mais0R$ 0,00',
+      'Total3R$ 120,00',
+    ])
+    expect(await screen.findByText('Fulana de Teste')).toBeInTheDocument()
+    expect(screen.getByText(/também os títulos avulsos/)).toBeInTheDocument()
+    expect(await axe(container)).toHaveNoViolations()
   })
 
   it('relatório desconhecido ou data estragada no endereço: vale o balancete do ano, como antes', async () => {

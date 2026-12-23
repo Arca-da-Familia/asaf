@@ -444,6 +444,59 @@ function SecaoReceitasDespesas() {
   )
 }
 
+// v9.6c: os números do gráfico "Atraso por tempo", em tabela ("Ver a tabela" do gráfico chega aqui): só somas, nenhum nome
+function AtrasoPorTempo() {
+  const { data, error } = usePainelDeHoje()
+  const atraso = data?.numeros.em_atraso
+  return (
+    <div className="mb-6">
+      <ErroDaConsulta erro={error} />
+      {data && atraso && (
+        <table data-sem-cartao className="w-full max-w-xl text-sm">
+          <caption className="mb-2 text-left">
+            <span className="block font-semibold">Atraso por tempo, hoje</span>
+            <span className="text-muted-foreground">
+              As mensalidades vencidas e não pagas, desde o primeiro dia de
+              atraso, em todas as contas.
+            </span>
+          </caption>
+          <thead>
+            <tr className="border-b border-border text-left text-muted-foreground">
+              <th className="py-1 pr-2">Tempo de atraso</th>
+              <th className="py-1 pr-2 text-right">Associados</th>
+              <th className="py-1 text-right">Valor</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.atraso_por_faixa.map((f) => (
+              <tr key={f.faixa} className="border-b border-border/50">
+                <td className="py-1 pr-2">{f.faixa}</td>
+                <td className="py-1 pr-2 text-right tabular-nums">
+                  {f.associados}
+                </td>
+                <td className="py-1 text-right tabular-nums">
+                  {formatarReais(f.valor)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="font-medium">
+              <td className="py-1 pr-2">Total</td>
+              <td className="py-1 pr-2 text-right tabular-nums">
+                {atraso.associados}
+              </td>
+              <td className="py-1 text-right tabular-nums">
+                {formatarReais(atraso.valor)}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      )}
+    </div>
+  )
+}
+
 function SecaoInadimplencia() {
   const {
     data: inadimplencia,
@@ -457,6 +510,14 @@ function SecaoInadimplencia() {
   return (
     <section className="mb-6 rounded-xl border border-border bg-card p-6">
       <h2 className="mb-4 font-semibold">Inadimplência</h2>
+      <AtrasoPorTempo />
+      <h3 className="mb-1 text-sm font-semibold">
+        Quem está na situação "Inadimplente"
+      </h3>
+      <p className="mb-3 text-sm text-muted-foreground">
+        O valor soma tudo o que a pessoa deve e já venceu, também os títulos
+        avulsos. Por isso o total pode ser diferente do atraso por tempo.
+      </p>
       <ErroDaConsulta erro={error} />
       <div className="v3-space-y-2">
         {(inadimplencia ?? []).map((l) => (
