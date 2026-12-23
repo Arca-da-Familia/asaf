@@ -22,14 +22,18 @@ from app.services import vagas as servico_vagas
 CONTEXTO_EVENTO = "Evento"
 
 
+def _associado_da_pessoa(db: Session, id_pessoa: int) -> Optional[Associado]:
+    return db.query(Associado).filter(Associado.id_pessoa == id_pessoa).first()
+
+
 def calcular_valor_inscricao(
     db: Session, *, evento: Evento, id_pessoa: int, categoria_preco: Optional[str] = None,
-    codigo_cupom: Optional[str] = None,
+    codigo_cupom: Optional[str] = None, pelo_site: bool = False,
 ) -> dict:
     if evento.valor_base is None:
         return {"valor_final": Decimal("0"), "categoria": None, "cupom": None, "percentual_isencao": Decimal("0")}
 
-    categoria = categoria_preco or servico_vagas.categoria_da_pessoa(db, id_pessoa=id_pessoa)
+    categoria = categoria_preco or servico_vagas.categoria_da_inscricao(db, id_pessoa=id_pessoa, pelo_site=pelo_site)
     valor = precos_evento.valor_vigente_evento(db, id_evento=evento.id_evento, categoria=categoria)
     if valor is None:
         valor = evento.valor_base
@@ -40,7 +44,9 @@ def calcular_valor_inscricao(
             db, contexto_tipo=CONTEXTO_EVENTO, id_contexto=evento.id_evento, codigo=codigo_cupom, valor_base=valor,
         )
 
-    percentual = isencoes_taxa.percentual_isento(db, contexto_tipo=CONTEXTO_EVENTO, id_contexto=evento.id_evento, id_pessoa=id_pessoa)
+    percentual = Decimal("0")
+    if not (pelo_site and _associado_da_pessoa(db, id_pessoa)):  # a isenção de um associado vale na inscrição feita com o login dele ou pela secretaria
+        percentual = isencoes_taxa.percentual_isento(db, contexto_tipo=CONTEXTO_EVENTO, id_contexto=evento.id_evento, id_pessoa=id_pessoa)
     valor_final = (valor * (Decimal("100") - percentual) / Decimal("100")).quantize(Decimal("0.01"))
     return {"valor_final": max(Decimal("0"), valor_final), "categoria": categoria, "cupom": cupom, "percentual_isencao": percentual}
 
@@ -49,20 +55,27 @@ def gerar_titulo_inscricao(
     db: Session, *, evento: Evento, inscricao: Inscricao, id_pessoa: int, valor: Decimal, id_usuario: Optional[int] = None,
 ) -> Optional[TituloFinanceiro]:
     """`valor` zerado (evento gratuito, ou isenção/cupom que zerou o preço) nunca gera título -
-    cobrar R$ 0,00 é só ruído no financeiro."""
+    cobrar R$ 0,00 é só ruído no financeiro. A inscrição feita no site com o CPF de um associado gera a
+    cobrança sem o nome dele no financeiro: ninguém conferiu que foi ele, e dívida em nome de associado
+    muda a situação dele. A secretaria acha a inscrição pelo número que vai na descrição."""
     if valor <= 0:
         return None
     if not evento.id_conta_contabil_receita:
         raise HTTPException(status_code=400, detail="Este evento cobra inscrição mas não tem conta contábil de receita configurada.")
 
-    associado = db.query(Associado).filter(Associado.id_pessoa == id_pessoa).first()
     from app.models.pessoas import Pessoa
 
-    pessoa = db.query(Pessoa).filter(Pessoa.id_pessoa == id_pessoa).first()
+    associado = _associado_da_pessoa(db, id_pessoa)
+    if associado and inscricao.token_cancelamento:
+        associado = None
+        descricao = f"Inscrição pelo site nº {inscricao.id_inscricao} (CPF de associado, identidade não conferida) em '{evento.titulo}'"
+    else:
+        pessoa = db.query(Pessoa).filter(Pessoa.id_pessoa == id_pessoa).first()
+        descricao = f"Inscrição de {pessoa.nome_completo if pessoa else 'participante'} em '{evento.titulo}'"
     titulo = TituloFinanceiro(
         tipo_titulo="A Receber", id_conta_contabil=evento.id_conta_contabil_receita,
         id_associado=associado.id_associado if associado else None,
-        descricao=f"Inscrição de {pessoa.nome_completo if pessoa else 'participante'} em '{evento.titulo}'",
+        descricao=descricao,
         valor_original=valor, saldo_devedor=valor, data_vencimento=evento.data_hora_inicio, status="Pendente",
     )
     db.add(titulo)

@@ -57,11 +57,11 @@ def inscrever(
         existente.categoria_cota = categoria_cota
         existente.identificador_grupo = identificador_grupo
         existente.prazo_confirmacao = None
-        if codigo_checkin is not None:
-            existente.codigo_checkin = codigo_checkin
-            existente.token_cancelamento = token_cancelamento
-            existente.consentimento_lgpd_versao = consentimento_lgpd_versao
-            existente.email_da_inscricao = email_da_inscricao
+        # a linha é a mesma, mas a inscrição é outra: o código, o link e o e-mail da anterior deixam de valer (só a inscrição pelo site tem os seus)
+        existente.codigo_checkin = codigo_checkin
+        existente.token_cancelamento = token_cancelamento
+        existente.consentimento_lgpd_versao = consentimento_lgpd_versao
+        existente.email_da_inscricao = email_da_inscricao
         return _gravar(db, existente, gravar)
 
     inscricao = Inscricao(

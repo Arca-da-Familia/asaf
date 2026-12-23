@@ -76,8 +76,8 @@ def obter_cupom_valido(db: Session, *, contexto_tipo: str, id_contexto: int, cod
 
 def validar_e_aplicar_cupom(db: Session, *, contexto_tipo: str, id_contexto: int, codigo: str, valor_base: Decimal) -> tuple[Decimal, CupomDesconto]:
     """Valida o cupom (`obter_cupom_valido`), gasta um uso e devolve (valor_com_desconto, cupom). Não
-    grava: o uso vale junto com a inscrição e a cobrança, ou não vale. O incremento de `usos_atuais` é um UPDATE atômico condicionado (mesmo padrão de `app/services/vagas.py::
-    reservar_vaga`: `WHERE usos_atuais < limite_uso`), nunca um SELECT-conta-depois-UPDATE que
+    grava: o uso vale junto com a inscrição e a cobrança, ou não vale. O incremento de `usos_atuais`
+    é um UPDATE atômico condicionado (mesmo padrão de `app/services/vagas.py::reservar_vaga`: `WHERE usos_atuais < limite_uso`), nunca um SELECT-conta-depois-UPDATE que
     teria brecha de corrida sob dois usos simultâneos do último cupom disponível."""
     cupom = obter_cupom_valido(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, codigo=codigo)
     if cupom.limite_uso is not None:

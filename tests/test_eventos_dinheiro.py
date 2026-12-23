@@ -169,6 +169,54 @@ def test_e01_inscricao_publica_nao_aceita_sessao_de_outro_evento(client, auth_he
     assert gravada is None
 
 
+def test_e02_inscricao_publica_com_cpf_de_associado_nao_cria_divida_no_nome_dele(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    r = client.post(f"/api/eventos/{id_evento}/faixas-preco", json={"categoria": "ASSOCIADO", "valor": "50.00"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    _cab, id_associado, cpf_do_associado = _associado_com_acesso(client, auth_headers, db)
+    assert _categoria(db, id_associado) == EM_DIA  # controle
+
+    estranho = _inscrever(client, id_evento, cpf=cpf_do_associado, nome_completo="Estranho Sem Login", email="estranho.teste@x.com")
+    controle = _inscrever(client, id_evento)  # outra pessoa, que não é associada
+    db.rollback()
+    no_nome_dele = [(t.id_titulo, t.tipo_titulo, t.status, str(t.valor_original)) for t in db.query(TituloFinanceiro).filter(TituloFinanceiro.id_associado == id_associado).all()]
+    db.rollback()
+    categoria_depois = None
+    if no_nome_dele:
+        _passaram_31_dias_do_vencimento(db, no_nome_dele[0][0])  # 31 dias depois do evento, sem ninguém pagar
+        categoria_depois = _categoria(db, id_associado)
+    assert not no_nome_dele and categoria_depois is None, "uma inscrição sem login não pode criar dívida no nome de um associado"
+    # a resposta é a mesma para qualquer CPF: não dá para descobrir por ela quem é associado
+    assert estranho.status_code == controle.status_code == 200, estranho.text
+    a, b = estranho.json(), controle.json()
+    assert set(a) == set(b) and (a["status"], a["valor_cobrado"]) == (b["status"], b["valor_cobrado"])
+
+
+def test_e02_cota_e_isencao_de_associado_nao_valem_na_inscricao_pelo_site(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    for categoria, limite in (("ASSOCIADO", 5), ("COMUNIDADE_EXTERNA", 1)):
+        r = client.post(f"/api/eventos/{id_evento}/cotas", json={"categoria": categoria, "vagas_limite": limite}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+    assert _inscrever(client, id_evento).json()["status"] == PRE_INSCRITO  # a única vaga da comunidade externa
+    cabecalho, _id_associado, cpf = _associado_com_acesso(client, auth_headers, db)
+    pessoa = db.query(Pessoa).filter(Pessoa.cpf == cpf).one().id_pessoa
+    db.rollback()
+    r = client.post(f"/api/eventos/{id_evento}/isencoes", json={"id_pessoa": pessoa, "percentual_isencao": 100, "motivo": "OUTRO"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    pelo_site = _inscrever(client, id_evento, cpf=cpf).json()
+    assert pelo_site["status"] == LISTA_DE_ESPERA, "a vaga reservada aos associados não é de quem só digitou o CPF de um"
+
+    # a secretaria cancela aquela e o associado se inscreve com o próprio login: agora valem a cota e a isenção dele, e o link antigo não manda mais na inscrição
+    assert client.put(f"/api/inscricoes/{pelo_site['id_inscricao']}/status", json={"status": CANCELADO}, headers=auth_headers).status_code == 200
+    r = client.post(f"/api/eventos/{id_evento}/inscricao", headers=cabecalho)
+    assert r.status_code == 200, r.text
+    depois = _insc(db, pelo_site["id_inscricao"])
+    assert (depois.status, depois.id_titulo, depois.token) == (PRE_INSCRITO, None, None)
+    assert _cancelar_pelo_link(client, pelo_site["token_cancelamento"]).status_code == 404
+
+
 def test_e03a_cupom_recusado_nao_deixa_inscricao_gravada_sem_cobranca(client, auth_headers, db, exercicio_financeiro_aberto):
     receita, _ = _contas(client, auth_headers)
     id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100, vagas=5)

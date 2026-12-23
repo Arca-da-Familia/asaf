@@ -58,6 +58,12 @@ def categoria_da_pessoa(db: Session, *, id_pessoa: int) -> str:
     return CATEGORIA_ASSOCIADO if tem_associado else CATEGORIA_COMUNIDADE_EXTERNA
 
 
+def categoria_da_inscricao(db: Session, *, id_pessoa: int, pelo_site: bool) -> str:
+    """No site, sem login, ninguém prova de quem é o CPF que digitou: a inscrição vale sempre como da comunidade externa (vaga e preço), e a resposta é a mesma para qualquer
+    CPF. Cota e preço de associado são de quem entra no sistema, ou de quem a secretaria inscreve. Quem veio pelo site tem `token_cancelamento`."""
+    return CATEGORIA_COMUNIDADE_EXTERNA if pelo_site else categoria_da_pessoa(db, id_pessoa=id_pessoa)
+
+
 def _existe_alguma_cota(db: Session, *, contexto_tipo: str, id_contexto: int) -> bool:
     return db.query(CotaInscricaoEvento).filter(
         CotaInscricaoEvento.contexto_tipo == contexto_tipo, CotaInscricaoEvento.id_contexto == id_contexto,
@@ -124,7 +130,7 @@ def inscrever_com_controle_de_vaga(
     evento = servico_status_do_evento.travar_evento(db, contexto_tipo, id_contexto)
     if evento is not None:
         servico_status_do_evento.exigir_evento_aceita_inscricao(evento)  # de novo, com o evento já travado: ele pode ter sido cancelado agora
-    categoria = categoria_da_pessoa(db, id_pessoa=id_pessoa)
+    categoria = categoria_da_inscricao(db, id_pessoa=id_pessoa, pelo_site=token_cancelamento is not None)
     conseguiu, categoria_cota = reservar_vaga(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria=categoria)
     status_inicial = PRE_INSCRITO if conseguiu else LISTA_DE_ESPERA
     return servico_inscricao.inscrever(
@@ -166,7 +172,8 @@ def _alterar_status_na_mesma_operacao(db: Session, *, id_inscricao: int, novo_st
 
     if vai_ocupar and not ocupava:
         conseguiu, nova_categoria_cota = reservar_vaga(
-            db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria=categoria_da_pessoa(db, id_pessoa=alvo.id_pessoa),
+            db, contexto_tipo=contexto_tipo, id_contexto=id_contexto,
+            categoria=categoria_da_inscricao(db, id_pessoa=alvo.id_pessoa, pelo_site=alvo.token_cancelamento is not None),
         )
         if not conseguiu:
             raise HTTPException(status_code=400, detail="Não há vaga livre neste evento: a pessoa continua onde estava. Libere uma vaga (cancelando outra inscrição) e tente de novo.")

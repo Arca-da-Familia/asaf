@@ -320,6 +320,7 @@ def _cobrar_inscricao_se_devido(
         return None
     calculo = servico_cobranca_evento.calcular_valor_inscricao(
         db, evento=evento, id_pessoa=id_pessoa, categoria_preco=categoria_preco, codigo_cupom=codigo_cupom,
+        pelo_site=inscricao.token_cancelamento is not None,
     )
     return servico_cobranca_evento.gerar_titulo_inscricao(
         db, evento=evento, inscricao=inscricao, id_pessoa=id_pessoa, valor=calculo["valor_final"], id_usuario=id_usuario,
