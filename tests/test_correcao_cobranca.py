@@ -7,6 +7,7 @@ from decimal import Decimal
 import pytest
 
 from app.services import contabilidade, contribuicoes
+from tests.apoio_exercicio import exercicios  # noqa: F401 - fixture
 from tests.test_catalogos_permissao import _criar_usuario_com_permissao, _headers
 from tests.test_cobranca_periodicidade import _contas, _do, _escolher, _gerar, _plano, _titulos
 from tests.test_contribuicoes import _criar_conta, _criar_plano
@@ -181,3 +182,75 @@ def test_c7_a_cobranca_confirmada_na_tela_deixa_uma_linha_com_quem_gerou_e_a_pre
     [linha] = db.query(AuditLog).filter(AuditLog.acao == "GERACAO_COBRANCAS_LOTE", AuditLog.dados_depois.like("%2095-01%")).all()
     assert linha.id_usuario is not None
     db.rollback()
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# C6 - a cobrança grava tudo (títulos, Auditoria) e responde certo, ou não grava nada; o que falta na contabilidade vira aviso
+# ---------------------------------------------------------------------------------------------------------------------------------------
+def _semestre_pago(client, auth_headers, db, exercicios, sufixo, competencia, **plano):
+    """Um associado com o semestre cobrado em `competencia` e pago por inteiro (com o exercício do ano aberto)."""
+    exercicios.abrir(int(competencia[:4]), date.today().year)
+    cenario = _mensal_e_semestral(client, auth_headers, sufixo, **plano)
+    cenario["caixa"] = _criar_conta(client, auth_headers, f"1.1.96{sufixo}", f"Caixa da correção {sufixo}", tipo="Ativo")
+    cenario["associado"] = _associado(client, auth_headers, cenario["categoria"], "Semestral")
+    _gerar(client, auth_headers, competencia)
+    [titulo] = _titulos(db, cenario["associado"])
+    cenario["id_titulo"], cenario["valor"] = titulo.id_titulo, titulo.valor_original
+    _baixar(client, auth_headers, titulo.id_titulo, float(titulo.valor_original), cenario["caixa"])
+    return cenario
+
+
+def _reconhecidos(resultado, id_titulo):
+    return [(x["competencia"], Decimal(str(x["valor"]))) for x in resultado["reconhecimentos_receita_diferida"] if x["id_titulo"] == id_titulo]
+
+
+def test_c6_sem_exercicio_aberto_a_cobranca_sai_inteira_e_a_receita_fica_para_depois(client, auth_headers, db, exercicios):
+    cenario = _semestre_pago(client, auth_headers, db, exercicios, "75", "2091-01")
+    por_mes = _associado(client, auth_headers, cenario["categoria"])
+    exercicios.fechar_todos()
+
+    antes = _contar_auditoria(db, "GERACAO_COBRANCAS_LOTE", "2091-02")
+    resultado = _gerar(client, auth_headers, "2091-02")
+    assert [t.competencia for t in _titulos(db, por_mes)] == ["2091-02"]
+    assert _contar_auditoria(db, "GERACAO_COBRANCAS_LOTE", "2091-02") == antes + 1
+    assert _reconhecidos(resultado, cenario["id_titulo"]) == []
+    assert [a for a in resultado["avisos"] if "exercício contábil de 2091 não está aberto" in a]
+
+    # aberto o exercício, a geração seguinte reconhece o que faltou, cada mês no seu
+    exercicios.abrir(2091)
+    noventa = Decimal("90")
+    assert _reconhecidos(_gerar(client, auth_headers, "2091-03"), cenario["id_titulo"]) == [("2091-01", noventa), ("2091-02", noventa), ("2091-03", noventa)]
+
+
+def test_c6_receita_de_ano_ja_fechado_entra_como_ajuste_no_exercicio_aberto(client, auth_headers, db, exercicios):
+    from app.models.financeiro import LancamentoContabil
+
+    cenario = _semestre_pago(client, auth_headers, db, exercicios, "76", "2087-11")  # cobrado em novembro: 2 dos 6 meses, R$ 180
+    exercicios.fechar_todos()
+    exercicios.abrir(2088)
+    resultado = _gerar(client, auth_headers, "2088-01")
+    assert _reconhecidos(resultado, cenario["id_titulo"]) == [("2087-11", Decimal("90")), ("2087-12", Decimal("90"))]
+    lancamentos = db.query(LancamentoContabil).filter(
+        LancamentoContabil.id_titulo == cenario["id_titulo"], LancamentoContabil.tipo_origem == "RECONHECIMENTO_RECEITA_DIFERIDA",
+    ).all()
+    assert {lanc.data_competencia for lanc in lancamentos} == {datetime(2088, 1, 1)}
+    assert all("ajuste: o exercício de 2087 não está aberto" in lanc.historico for lanc in lancamentos)
+    db.rollback()
+    assert _credito_menos_debito(db, cenario["passivo"]) == 0 and _credito_menos_debito(db, cenario["receita"]) == 180
+
+
+def test_c6_recusa_da_contabilidade_vira_aviso_e_nao_derruba_a_cobranca(client, auth_headers, db, exercicios):
+    cenario = _semestre_pago(client, auth_headers, db, exercicios, "77", "2086-01")
+    por_mes = _associado(client, auth_headers, cenario["categoria"])
+    # a conta de receita ganhou uma conta filha: virou sintética e não recebe mais lançamento
+    r = client.post("/plano-contas/", json={
+        "codigo_contabil": "3.2.9677.1", "descricao_conta": "Filha da conta 77", "tipo": "Receita", "codigo_contabil_pai": "3.2.9677",
+    }, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    resultado = _gerar(client, auth_headers, "2086-02")
+    assert [t.competencia for t in _titulos(db, por_mes)] == ["2086-02"]
+    assert [a for a in resultado["avisos"] if "a receita dos períodos já pagos não foi reconhecida" in a and "sintética" in a]
+    # não deixa o defeito para os outros testes: a conta volta a ser analítica
+    from app.models.financeiro import PlanoDeContas
+    db.query(PlanoDeContas).filter(PlanoDeContas.codigo_contabil == "3.2.9677.1").delete()
+    db.commit()

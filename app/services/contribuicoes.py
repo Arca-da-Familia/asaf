@@ -207,7 +207,18 @@ def gerar_cobranca_bloco(
     return titulo
 
 
-def reconhecer_receita_diferida_do_mes(db: Session, *, competencia: str, id_usuario: Optional[int] = None) -> list[dict]:
+def _exercicio_do_reconhecimento(db: Session, mes: str, competencia: str) -> tuple[Optional[Exercicio], str]:
+    """Em que exercício (e em que mês) entra a receita de `mes`, na geração de `competencia`: no exercício aberto do ano do próprio mês; se esse
+    ano já não aceita lançamento, como ajuste no mês da geração (a regra do `Exercicio`: ajuste de ano fechado só no exercício corrente).
+    Sem nenhum dos dois aberto, `None`: o reconhecimento fica para depois."""
+    for candidato in (mes, competencia):
+        exercicio = db.query(Exercicio).filter(Exercicio.status == "Aberto", Exercicio.ano == _mes_ano(candidato)[0]).first()
+        if exercicio:
+            return exercicio, candidato
+    return None, mes
+
+
+def reconhecer_receita_diferida_do_mes(db: Session, *, competencia: str, avisos: list[str], id_usuario: Optional[int] = None) -> list[dict]:
     """v3.2.3 - pra cada título-bloco já PAGO (o dinheiro só existe na conta de receita diferida
     depois de baixado - baixa parcial não reconhece nada até o bloco inteiro estar quitado) cuja
     janela já começou, reclassifica a fatia de cada mês de Passivo (receita diferida) pra
@@ -220,7 +231,9 @@ def reconhecer_receita_diferida_do_mes(db: Session, *, competencia: str, id_usua
     v9.6a - o título do semestre é cobrado em janeiro e julho e a pessoa pode pagar com atraso: os meses do bloco que já passaram e ainda não
     foram reconhecidos são reconhecidos no mês do pagamento, cada um com a sua própria data de competência (antes, os meses antes do
     pagamento ficavam todos no último mês, e um bloco pago depois de terminado nunca saía da receita a reconhecer). A soma nunca passa do valor
-    do título: o último mês fica com o que sobrar."""
+    do título: o último mês fica com o que sobrar.
+
+    Sem exercício aberto para o lançamento, nada falha: o mês continua por reconhecer, entra na próxima geração, e `avisos` recebe o motivo."""
     filtro = (
         TituloFinanceiro.competencia_fim.isnot(None),
         TituloFinanceiro.status == "Pago",
@@ -253,7 +266,7 @@ def reconhecer_receita_diferida_do_mes(db: Session, *, competencia: str, id_usua
     if not pendentes:
         return []
 
-    exercicio = contabilidade.exigir_exercicio_aberto(db)
+    anos_sem_exercicio: set[int] = set()
     planos: dict[int, PlanoDeContribuicao] = {}
     resultado = []
     for titulo, meses in pendentes:
@@ -267,6 +280,10 @@ def reconhecer_receita_diferida_do_mes(db: Session, *, competencia: str, id_usua
             restante = titulo.valor_original - soma
             if restante <= 0:
                 break
+            exercicio, mes_do_lancamento = _exercicio_do_reconhecimento(db, mes, competencia)
+            if exercicio is None:
+                anos_sem_exercicio.add(_mes_ano(mes)[0])
+                break
             if mes == titulo.competencia_fim:
                 # último mês do bloco: absorve o arredondamento, pra soma bater exatamente com o total.
                 valor_fatia = restante
@@ -275,19 +292,25 @@ def reconhecer_receita_diferida_do_mes(db: Session, *, competencia: str, id_usua
 
             lancamento = contabilidade.criar_lancamento(
                 db, exercicio=exercicio,
-                historico=f"Reconhecimento de receita diferida — título-bloco #{titulo.id_titulo}, competência {mes}",
+                historico=f"Reconhecimento de receita diferida — título-bloco #{titulo.id_titulo}, competência {mes}"
+                + ("" if mes_do_lancamento == mes else f" (ajuste: o exercício de {mes[:4]} não está aberto)"),
                 tipo_origem="RECONHECIMENTO_RECEITA_DIFERIDA",
                 partidas=[
                     (titulo.id_conta_contabil, contabilidade.DEBITO, valor_fatia),
                     (plano.id_conta_contabil, contabilidade.CREDITO, valor_fatia),
                 ],
                 id_titulo=titulo.id_titulo, id_usuario=id_usuario,
-                data_competencia=data_vencimento_da_competencia(mes, 1),
+                data_competencia=data_vencimento_da_competencia(mes_do_lancamento, 1),
             )
             db.add(ReconhecimentoReceitaDiferida(id_titulo=titulo.id_titulo, competencia=mes, valor=valor_fatia, id_lancamento=lancamento.id_lancamento))
             soma += valor_fatia
             resultado.append({"id_titulo": titulo.id_titulo, "competencia": mes, "valor": valor_fatia, "id_lancamento": lancamento.id_lancamento})
     db.commit()
+    for ano in sorted(anos_sem_exercicio):
+        avisos.append(
+            f"O exercício contábil de {ano} não está aberto: a receita dos períodos já pagos ainda não foi reconhecida. "
+            "Abra o exercício; a próxima geração de cobranças reconhece o que faltou."
+        )
     return resultado
 
 
@@ -534,7 +557,12 @@ def gerar_cobrancas(
         # v3.2.3 - mesma rotina mensal que já existe: reconhece a fatia deste mês de qualquer
         # título-bloco pago que cubra esta competência (regime de competência, nunca mexe em
         # caixa) - ninguém precisa lembrar de rodar isso separado.
-        reconhecimentos_receita_diferida = reconhecer_receita_diferida_do_mes(db, competencia=competencia, id_usuario=id_usuario)
+        # Os títulos e a Auditoria já estão gravados: uma recusa da contabilidade daqui em diante é AVISO, nunca erro para quem gerou.
+        try:
+            reconhecimentos_receita_diferida = reconhecer_receita_diferida_do_mes(db, competencia=competencia, avisos=avisos, id_usuario=id_usuario)
+        except HTTPException as recusa:
+            db.rollback()
+            avisos.append(f"As cobranças foram geradas, mas a receita dos períodos já pagos não foi reconhecida: {recusa.detail}")
 
     return {
         "competencia": competencia, "confirmado": confirmar,

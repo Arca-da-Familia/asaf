@@ -5,6 +5,7 @@ INTEIRO no caixa na baixa, e a Receita real só é reconhecida depois, mês a m�
 rotina de "Gerar Cobranças" que já existe."""
 from datetime import datetime, timedelta
 
+from tests.apoio_exercicio import exercicios  # noqa: F401 - fixture
 from tests.test_contribuicoes import _criar_conta, _criar_plano
 from tests.test_situacao import _criar_associado
 
@@ -133,7 +134,8 @@ def test_geracao_mensal_normal_pula_quem_ja_esta_coberto_por_bloco(client, auth_
     assert resultado["total_cobertos_por_bloco"] >= 1
 
 
-def test_baixa_do_bloco_entra_inteira_no_caixa_e_receita_e_reconhecida_mes_a_mes(client, auth_headers, exercicio_financeiro_aberto, db):
+def test_baixa_do_bloco_entra_inteira_no_caixa_e_receita_e_reconhecida_mes_a_mes(client, auth_headers, exercicios, db):
+    exercicios.abrir(2097)
     conta_receita = _criar_conta(client, auth_headers, "3.2.9808", "Mensalidade Bloco Teste 5", tipo="Receita")
     conta_passivo = _criar_conta(client, auth_headers, "2.1.9809", "Receita Diferida Teste 6", tipo="Passivo")
     conta_caixa = _criar_conta(client, auth_headers, "1.1.9810", "Caixa Bloco Teste", tipo="Ativo")

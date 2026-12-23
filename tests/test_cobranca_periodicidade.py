@@ -2,6 +2,7 @@
 escolhe o seu (marcado no cadastro); o semestral é cobrado em janeiro (janeiro a junho) e julho (julho a dezembro), igual para todos, com valor
 próprio; quem fica de fora da cobrança de janeiro ou julho paga o resto do semestre. Antes, todo plano ativo era cobrado todo mês."""
 from app.services import contribuicoes
+from tests.apoio_exercicio import exercicios  # noqa: F401 - fixture
 from tests.test_contribuicoes import _criar_conta
 from tests.test_situacao import _criar_associado
 
@@ -257,7 +258,8 @@ def test_o_que_nao_da_para_cobrar_vira_aviso(client, auth_headers, db):
     assert any("Semestral sem conta" in a and "receita a reconhecer" in a for a in resultado["avisos"])
 
 
-def test_o_semestre_pago_com_atraso_vira_receita_de_cada_mes(client, auth_headers, exercicio_financeiro_aberto, db):
+def test_o_semestre_pago_com_atraso_vira_receita_de_cada_mes(client, auth_headers, exercicios, db):
+    exercicios.abrir(2083, 2084)
     from app.models.financeiro import ReconhecimentoReceitaDiferida
 
     receita, passivo = _contas(client, auth_headers, "55")
