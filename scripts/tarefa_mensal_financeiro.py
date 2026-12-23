@@ -24,15 +24,23 @@ from app.services import contas_a_pagar, contribuicoes
 LOG = logging.getLogger("tarefa-mensal")
 
 
-def _cobrancas_do_mes(db: Session, competencia: str) -> None:
+def _cobrancas_do_mes(db: Session, competencia: str) -> bool:
+    """Devolve se ficou tudo certo: ninguém sem a cobrança que devia ter, nem receita por reconhecer. O registro é público: só contagens e motivos."""
     resultado = contribuicoes.gerar_cobrancas(db, competencia=competencia, confirmar=True, id_usuario=None)
     print(f"[tarefa-mensal] cobrancas geradas: {resultado['total_gerados']} (competencia {competencia})")
     # v9.6a - o que não pôde ser cobrado (categoria sem plano da forma de pagamento escolhida, plano sem a conta de receita a reconhecer...)
     for aviso in resultado.get("avisos", []):
         print(f"[tarefa-mensal] AVISO: {aviso}")
+    print(
+        f"[tarefa-mensal] sem cobrança, como previsto: {resultado['total_ja_existentes'] + resultado['total_cobertos_por_bloco']} já cobrado(s), "
+        f"{resultado['total_isentos_totais']} isento(s), {resultado['total_dependentes_pulados']} dependente(s) de família que paga por um só"
+    )
+    for motivo, quantidade in resultado["sem_cobranca"].items():
+        print(f"[tarefa-mensal] FALTOU COBRAR {quantidade} associado(s): {motivo}")
+    return not resultado["sem_cobranca"] and not resultado["receita_por_reconhecer"]
 
 
-def _contas_a_pagar_do_mes(db: Session, competencia: str) -> None:
+def _contas_a_pagar_do_mes(db: Session, competencia: str) -> bool:
     resultado = contas_a_pagar.gerar_contas_a_pagar(db, competencia=competencia, confirmar=True, id_usuario=None)
     # a mesma linha que a rota de Compras grava quando uma pessoa gera (a das cobranças sai de dentro de `gerar_cobrancas`)
     registrar_auditoria(
@@ -40,17 +48,19 @@ def _contas_a_pagar_do_mes(db: Session, competencia: str) -> None:
         dados_depois={"competencia": competencia, "total_gerados": resultado["total_gerados"], "valor_total": str(resultado["valor_total"])},
     )
     print(f"[tarefa-mensal] contas a pagar recorrentes geradas: {resultado['total_gerados']} (competencia {competencia})")
+    return True
 
 
 def main() -> int:
-    """Cada parte roda na própria sessão: a falha de uma não impede a outra, e o código de saída 1 faz a execução aparecer como falha no GitHub.
-    Rodar de novo no mesmo mês é seguro (as duas gerações pulam o que já existe)."""
+    """Cada parte roda na própria sessão: a falha de uma não impede a outra. O código de saída 1 (alguma parte falhou, alguém ficou sem a cobrança que
+    devia ter ou há receita por reconhecer) faz a execução aparecer como falha no GitHub. Resolvido o cadastro, rodar de novo no mesmo mês é seguro: as
+    duas gerações pulam o que já existe."""
     competencia = datetime.utcnow().strftime("%Y-%m")
     falhou = False
     for nome, parte in (("cobrancas", _cobrancas_do_mes), ("contas a pagar recorrentes", _contas_a_pagar_do_mes)):
         with SessaoLocal() as db:
             try:
-                parte(db, competencia)
+                falhou = not parte(db, competencia) or falhou
             except Exception:
                 falhou = True
                 LOG.exception("%s: falhou (competencia %s)", nome, competencia)  # em produção, sem a mensagem do erro (app/registro_seguro.py)

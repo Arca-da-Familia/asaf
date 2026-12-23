@@ -116,12 +116,30 @@ class _DiaPrimeiroDeJunhoDe2098(datetime):
         return cls(2098, 6, 1, 9, 0)
 
 
+_SO_NA_ROTINA = "Situação só da rotina de teste"
+
+
 @pytest.fixture()
-def rotina_do_dia_1(client, auth_headers, monkeypatch):
+def rotina_do_dia_1(client, auth_headers, db, monkeypatch):
+    """A rotina só enxerga os associados que o teste mandar (`_na_rotina`) e não mexe na receita dos outros: o banco dos testes é um só, e o que os
+    outros arquivos deixaram nele não pode mudar o código de saída conferido aqui."""
+    from app.models.associados import Associado
     from scripts import tarefa_mensal_financeiro
 
     monkeypatch.setattr(tarefa_mensal_financeiro, "datetime", _DiaPrimeiroDeJunhoDe2098)
-    return tarefa_mensal_financeiro
+    monkeypatch.setattr(contribuicoes, "STATUS_ELEGIVEIS_PARA_COBRANCA", {_SO_NA_ROTINA})
+    monkeypatch.setattr(contribuicoes, "reconhecer_receita_diferida_do_mes", lambda *_, **__: [])
+    yield tarefa_mensal_financeiro
+    db.rollback()
+    db.query(Associado).filter(Associado.status_arrolamento == _SO_NA_ROTINA).update({"status_arrolamento": "Ativo - Em Dia"})
+    db.commit()
+
+
+def _na_rotina(db, *ids_associados):
+    from app.models.associados import Associado
+
+    db.query(Associado).filter(Associado.id_associado.in_(ids_associados)).update({"status_arrolamento": _SO_NA_ROTINA})
+    db.commit()
 
 
 def _conta_recorrente(client, auth_headers, sufixo):
@@ -160,11 +178,81 @@ def test_c1_a_rotina_rodada_duas_vezes_nao_duplica_nada(client, auth_headers, db
     cenario = _mensal_e_semestral(client, auth_headers, "74")
     por_mes = _associado(client, auth_headers, cenario["categoria"])
     por_semestre = _associado(client, auth_headers, cenario["categoria"], "Semestral")
+    _na_rotina(db, por_mes, por_semestre)
     assert rotina_do_dia_1.main() == 0
     assert rotina_do_dia_1.main() == 0
     assert [(t.competencia, t.competencia_fim, t.valor_original) for t in _titulos(db, por_mes)] == [("2098-06", None, 100)]
     assert [(t.competencia, t.competencia_fim, t.valor_original) for t in _titulos(db, por_semestre)] == [("2098-06", "2098-06", 90)]
     assert _contas_a_pagar_de(db, recorrente, "2098-06") == 1
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# T5 (revisão 1e) - a rotina do dia 1 diz quantos ficaram sem cobrança e por quê, sem nome (o registro é público), e termina com falha
+# ---------------------------------------------------------------------------------------------------------------------------------------
+def _isentar(client, auth_headers, id_associado):
+    r = client.post("/api/isencoes-contribuicao/", json={
+        "id_associado": id_associado, "motivo": "Isenção de teste", "percentual_desconto": 100, "data_inicio": "2026-01-01T00:00:00",
+    }, headers=auth_headers)
+    assert r.status_code == 200, r.text
+
+
+def test_t5_a_rotina_acusa_quem_ficou_sem_cobranca_e_por_que_sem_nome(client, auth_headers, db, rotina_do_dia_1, capsys):
+    from app.models.associados import Associado
+    from app.models.financeiro import PlanoDeContribuicao
+
+    cenario = _mensal_e_semestral(client, auth_headers, "94")
+    cobrado, sem_plano, sem_valor, coberto, isento = [
+        _associado(client, auth_headers, cenario["categoria"], forma) for forma in ("Mensal", "Mensal", "Semestral", "Semestral", "Semestral")
+    ]
+    # como fica quem pagava por ano quando o plano anual da categoria é desativado
+    db.query(Associado).filter(Associado.id_associado == sem_plano).update({"periodicidade_contribuicao": "Anual"})
+    db.commit()
+    _isentar(client, auth_headers, isento)
+    _na_rotina(db, coberto)
+    assert rotina_do_dia_1.main() == 0
+    db.query(PlanoDeContribuicao).filter(PlanoDeContribuicao.id_plano == cenario["id_semestral"]).update({"id_conta_contabil_receita_diferida": None})
+    db.commit()
+    _na_rotina(db, cobrado, sem_plano, sem_valor, isento)
+    capsys.readouterr()
+
+    assert rotina_do_dia_1.main() == 1, "alguém ficou sem cobrança: a execução tem de aparecer como falha"
+    saida = capsys.readouterr().out
+    assert "FALTOU COBRAR 1 associado(s): a categoria não tem plano ativo da forma de pagamento escolhida" in saida
+    assert "FALTOU COBRAR 1 associado(s): o plano tem um problema de cadastro" in saida
+    assert "sem cobrança, como previsto: 1 já cobrado(s), 1 isento(s)" in saida
+    nomes = [a.nome_completo for a in db.query(Associado).filter(Associado.id_associado.in_([cobrado, sem_plano, sem_valor, coberto, isento]))]
+    assert not [nome for nome in nomes if nome in saida], "o registro da rotina é público"
+    assert [len(_titulos(db, a)) for a in (cobrado, sem_plano, sem_valor, coberto, isento)] == [1, 0, 0, 1, 0]
+    assert _contar_auditoria(db, "GERACAO_COBRANCAS_LOTE", '"total_sem_cobranca": 2') >= 1
+
+
+def test_t5_a_familia_sem_ninguem_cobrado_e_acusada_ate_o_dependente_ser_isento_tambem(client, auth_headers, db, rotina_do_dia_1, capsys):
+    from app.models.associados import Associado
+
+    receita = _criar_conta(client, auth_headers, "3.2.9695", "Mensalidade por família 95", tipo="Receita")
+    categoria = f"CategoriaCorrecao{receita}"
+    _criar_plano(client, auth_headers, receita, categoria=categoria, valor_inicial=90, cobranca_por_nucleo_familiar=True)
+    titular, dependente = [_associado(client, auth_headers, categoria) for _ in range(2)]
+    pessoa = {a.id_associado: a.id_pessoa for a in db.query(Associado).filter(Associado.categoria == categoria).all()}
+    r = client.post(f"/api/pessoas/{pessoa[titular]}/dependentes", json={"id_pessoa_vinculada": pessoa[dependente], "grau_parentesco": "CONJUGE"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    _isentar(client, auth_headers, titular)
+    _na_rotina(db, titular, dependente)
+
+    assert rotina_do_dia_1.main() == 1
+    assert "FALTOU COBRAR 1 associado(s): a família paga por um só, e ninguém da família foi cobrado" in capsys.readouterr().out
+    _isentar(client, auth_headers, dependente)
+    assert rotina_do_dia_1.main() == 0
+
+
+def test_t5_a_receita_que_ficou_por_reconhecer_tambem_termina_com_falha(client, auth_headers, db, rotina_do_dia_1, monkeypatch, capsys):
+    def sem_exercicio(*_, avisos, **__):
+        avisos.append("O exercício contábil de 2098 não está aberto.")
+        return []
+
+    monkeypatch.setattr(contribuicoes, "reconhecer_receita_diferida_do_mes", sem_exercicio)
+    assert rotina_do_dia_1.main() == 1
+    assert "AVISO: O exercício contábil de 2098 não está aberto." in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------------

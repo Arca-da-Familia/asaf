@@ -117,7 +117,8 @@ def _titular_do_nucleo(db: Session, associado: Associado) -> Optional[Associado]
     return titular
 
 
-def _percentual_isencao(db: Session, id_associado: int, id_plano: int, data_referencia: datetime) -> Decimal:
+def _percentual_isencao(db: Session, id_associado: int, id_plano: Optional[int], data_referencia: datetime) -> Decimal:
+    """O desconto que vale para o associado neste plano (sem plano, só a isenção que vale para todos)."""
     isencoes = (
         db.query(IsencaoContribuicao)
         .filter(
@@ -523,8 +524,9 @@ def gerar_cobrancas(
     detalhes: list[dict] = []
     valor_total = Decimal("0")
     total_gerados = total_ja_existentes = total_dependentes_pulados = total_isentos_totais = total_cobertos_por_bloco = 0
+    total_com_plano_com_problema = 0
     sem_plano: dict[tuple[str, str], list[Associado]] = {}
-    pulados: dict[int, tuple[Associado, int]] = {}  # dependente -> (ele, o titular que paga pela família)
+    pulados: dict[int, tuple[Associado, int, int]] = {}  # dependente -> (ele, o titular que paga pela família, o plano)
 
     associados = (
         db.query(Associado)
@@ -536,24 +538,29 @@ def gerar_cobrancas(
         escolha = (associado.periodicidade_contribuicao or "Mensal").strip()
         chave = (associado.categoria, escolha.lower())
         plano = plano_da_chave.get(chave)
-        if plano is None:
-            # categoria sem plano nenhum (uma categoria que não contribui) segue sem cobrança e sem aviso, como sempre; o aviso é para quem
-            # escolheu uma forma de pagamento que a categoria dele não tem
-            if chave not in chaves_com_problema and associado.categoria in categorias_com_plano:
-                sem_plano.setdefault((associado.categoria, escolha), []).append(associado)
-            continue
-        meses = meses_da_periodicidade(plano.periodicidade) or 1
-
         if associado.id_associado in chaves_existentes:
             total_ja_existentes += 1
             continue
         if associado.id_associado in cobertos_por_bloco:
             total_cobertos_por_bloco += 1
             continue
+        if plano is None:
+            # categoria sem plano nenhum (uma categoria que não contribui) segue sem cobrança e sem aviso, como sempre; o aviso é para quem
+            # escolheu uma forma de pagamento que a categoria dele não tem
+            if associado.categoria not in categorias_com_plano:
+                continue
+            if _percentual_isencao(db, associado.id_associado, None, data_referencia) >= 100:
+                total_isentos_totais += 1
+            elif chave in chaves_com_problema:
+                total_com_plano_com_problema += 1
+            else:
+                sem_plano.setdefault((associado.categoria, escolha), []).append(associado)
+            continue
+        meses = meses_da_periodicidade(plano.periodicidade) or 1
         titular = _titular_do_nucleo(db, associado) if plano.cobranca_por_nucleo_familiar else None
         if titular is not None:
             total_dependentes_pulados += 1
-            pulados[associado.id_associado] = (associado, titular.id_associado)
+            pulados[associado.id_associado] = (associado, titular.id_associado, plano.id_plano)
             continue
 
         data_vencimento = data_vencimento_da_competencia(competencia, plano.dia_vencimento)
@@ -616,15 +623,15 @@ def gerar_cobrancas(
         )
 
     # A família paga por um só: o dependente só fica fora se alguém acima dele foi cobrado. Quando ninguém foi (um é dependente do outro, ou o titular
-    # é isento ou não tem plano), a cobrança não escolhe quem paga: avisa.
+    # é isento ou não tem plano), a cobrança não escolhe quem paga: avisa. O dependente que também é isento não faz falta.
     com_cobranca = {d["id_associado"] for d in detalhes} | chaves_existentes | cobertos_por_bloco
     familia_sem_cobranca: list[Associado] = []
-    for associado, titular_id in pulados.values():
+    for associado, titular_id, id_plano in pulados.values():
         vistos: set[int] = set()
         while titular_id in pulados and titular_id not in vistos:
             vistos.add(titular_id)
             titular_id = pulados[titular_id][1]
-        if titular_id not in com_cobranca:
+        if titular_id not in com_cobranca and _percentual_isencao(db, associado.id_associado, id_plano, data_referencia) < 100:
             familia_sem_cobranca.append(associado)
     if familia_sem_cobranca:
         avisos.append(
@@ -636,13 +643,28 @@ def gerar_cobrancas(
             for a in familia_sem_cobranca
         )
 
+    # quantos deviam ter sido cobrados e não foram, por motivo (só contagens: a rotina do dia 1 as escreve num registro público)
+    sem_cobranca = {
+        motivo: quantidade
+        for motivo, quantidade in (
+            ("o plano tem um problema de cadastro", total_com_plano_com_problema),
+            ("a categoria não tem plano ativo da forma de pagamento escolhida", sum(len(lista) for lista in sem_plano.values())),
+            ("a família paga por um só, e ninguém da família foi cobrado", len(familia_sem_cobranca)),
+        )
+        if quantidade
+    }
+
     reconhecimentos_receita_diferida: list[dict] = []
+    avisos_da_receita: list[str] = []
     if confirmar:
         # a linha da Auditoria sai daqui (e não da rota) para existir também quando quem gera é a rotina do dia 1 (sem usuário), e é gravada na
         # mesma transação dos títulos: nunca um sem o outro
         registrar_auditoria(
             db, db.get(Usuario, id_usuario) if id_usuario else None, "titulos_financeiros", "GERACAO_COBRANCAS_LOTE",
-            dados_depois={"competencia": competencia, "total_gerados": total_gerados, "valor_total": str(valor_total)},
+            dados_depois={
+                "competencia": competencia, "total_gerados": total_gerados, "valor_total": str(valor_total),
+                "total_sem_cobranca": sum(sem_cobranca.values()),
+            },
             ip_origem=ip_origem,
         )
         # v3.2.3 - mesma rotina mensal que já existe: reconhece a fatia deste mês de qualquer
@@ -650,17 +672,20 @@ def gerar_cobrancas(
         # caixa) - ninguém precisa lembrar de rodar isso separado.
         # Os títulos e a Auditoria já estão gravados: uma recusa da contabilidade daqui em diante é AVISO, nunca erro para quem gerou.
         try:
-            reconhecimentos_receita_diferida = reconhecer_receita_diferida_do_mes(db, competencia=competencia, avisos=avisos, id_usuario=id_usuario)
+            reconhecimentos_receita_diferida = reconhecer_receita_diferida_do_mes(
+                db, competencia=competencia, avisos=avisos_da_receita, id_usuario=id_usuario,
+            )
         except HTTPException as recusa:
             db.rollback()
-            avisos.append(f"As cobranças foram geradas, mas a receita dos períodos já pagos não foi reconhecida: {recusa.detail}")
+            avisos_da_receita.append(f"As cobranças foram geradas, mas a receita dos períodos já pagos não foi reconhecida: {recusa.detail}")
 
     return {
         "competencia": competencia, "confirmado": confirmar,
         "total_gerados": total_gerados, "total_ja_existentes": total_ja_existentes,
         "total_dependentes_pulados": total_dependentes_pulados, "total_isentos_totais": total_isentos_totais,
         "total_cobertos_por_bloco": total_cobertos_por_bloco,
-        "valor_total": valor_total, "detalhes": detalhes, "avisos": avisos, "associados_sem_plano": associados_sem_plano,
+        "valor_total": valor_total, "detalhes": detalhes, "avisos": avisos + avisos_da_receita, "associados_sem_plano": associados_sem_plano,
+        "sem_cobranca": sem_cobranca, "receita_por_reconhecer": bool(avisos_da_receita),
         "reconhecimentos_receita_diferida": reconhecimentos_receita_diferida,
     }
 
