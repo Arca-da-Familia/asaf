@@ -3,8 +3,23 @@ substitui Pix Automático (exige PSP pago, sem orçamento). `notificacoes.enviar
 monkeypatchado nestes testes - nenhum e-mail de verdade sai daqui, nenhuma rede é usada."""
 from datetime import datetime, timedelta
 
+import pytest
+
 from tests.test_contribuicoes import _criar_conta
 from tests.test_situacao import _criar_associado
+
+
+@pytest.fixture(autouse=True)
+def _devolver_a_regua(db):
+    """O banco é da sessão inteira: quem troca a régua dos lembretes a devolve, e o arquivo pode rodar em qualquer ordem."""
+    from app.models.core import ConfiguracaoInstitucional
+
+    regua = db.query(ConfiguracaoInstitucional).filter(ConfiguracaoInstitucional.chave_configuracao.in_(["DIAS_LEMBRETE_MENSALIDADE", "DIAS_ATRASO_LEMBRETE"]))
+    antes = {c.chave_configuracao: c.valor_configuracao for c in regua}
+    yield
+    for c in regua:
+        c.valor_configuracao = antes[c.chave_configuracao]
+    db.commit()
 
 
 def _configurar_pix(db):
@@ -177,6 +192,5 @@ def test_enviar_email_falha_sem_smtp_configurado(monkeypatch):
     monkeypatch.delenv("SMTP_SENHA", raising=False)
     assert notificacoes.smtp_configurado() is False
 
-    import pytest
     with pytest.raises(RuntimeError):
         notificacoes.enviar_email("teste@example.com", "assunto", "corpo")
