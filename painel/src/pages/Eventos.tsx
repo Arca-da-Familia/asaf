@@ -628,6 +628,11 @@ function SecaoEdicoes({ evento }: { evento: Evento }) {
           )}
         </FormShell>
       )}
+      {criar.isSuccess && (
+        <p role="status" className="mb-2 text-sm">
+          {criar.data.mensagem}
+        </p>
+      )}
       <div className="v3-space-y-1">
         {(edicoes ?? []).map((e) => (
           <div
@@ -740,12 +745,15 @@ function LinhaInscrito({
 }) {
   const queryClient = useQueryClient()
   const transicoes = TRANSICOES_VALIDAS_INSCRICAO[inscrito.status] ?? []
+  // cancelar por aqui não registra a devolução: se a pessoa já pagou, o servidor avisa quanto entrou
+  const [aviso, setAviso] = useState<string | null>(null)
 
   const alterarStatus = useMutation({
     mutationFn: (status: string) =>
       atualizarStatusInscricao(inscrito.id_inscricao, status),
-    onSuccess: () => {
+    onSuccess: (r) => {
       onErro(null)
+      setAviso(r.aviso ?? null)
       queryClient.invalidateQueries({ queryKey: ['inscricoes'] })
       // cancelar (ou reativar) mexe nas vagas: o contador do evento e o das cotas precisam ser relidos, senão ficam parados em 2/2
       queryClient.invalidateQueries({ queryKey: ['eventos'] })
@@ -767,6 +775,11 @@ function LinhaInscrito({
               versao={inscrito.consentimento_lgpd_versao}
             />
           </div>
+        )}
+        {aviso && (
+          <p role="status" className="text-xs font-medium">
+            {aviso}
+          </p>
         )}
       </div>
       <div className="flex items-center gap-2">
@@ -1377,9 +1390,10 @@ function SecaoIsencoesEvento({ idEvento }: { idEvento: number }) {
         Isenções justificadas de taxa de inscrição
       </h3>
       <p className="mb-3 text-xs text-muted-foreground">
-        Vale pra qualquer inscrição futura desta pessoa neste evento. Selecione
-        um associado cadastrado ou, se a pessoa não for associada (ex.:
-        palestrante convidado), informe o número da pessoa.
+        Vale para as próximas inscrições desta pessoa neste evento e para a que
+        ela já fez, se ainda não foi paga. Selecione um associado cadastrado ou,
+        se a pessoa não for associada (ex.: palestrante convidado), informe o
+        número da pessoa.
       </p>
       <FormShell<z.infer<typeof isencaoTaxaCriarSchema>>
         schema={isencaoTaxaCriarSchema}
@@ -1452,6 +1466,11 @@ function SecaoIsencoesEvento({ idEvento }: { idEvento: number }) {
           </>
         )}
       </FormShell>
+      {conceder.isSuccess && (
+        <p role="status" className="mb-2 text-sm">
+          {conceder.data.mensagem}
+        </p>
+      )}
       <div className="v3-space-y-1">
         {(isencoes ?? []).map((i) => (
           <div
@@ -1596,9 +1615,9 @@ function SecaoFechamentoEvento({ idEvento }: { idEvento: number }) {
       <p className="mb-3 text-xs text-muted-foreground">
         Uma tarefa diária já gera este fechamento sozinha quando o evento
         termina — use o botão abaixo só pra gerar agora, sem esperar. Cada linha
-        abaixo é um retrato do dia em que foi gerado (nunca editado depois): se o
-        Financeiro registrar algo deste evento mais tarde, a tarefa diária gera
-        um retrato novo.
+        abaixo é um retrato do dia em que foi gerado (nunca editado depois): se
+        o Financeiro registrar algo deste evento mais tarde, a tarefa diária
+        gera um retrato novo.
       </p>
       <Button
         size="sm"
