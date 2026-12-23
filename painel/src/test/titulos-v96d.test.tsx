@@ -1237,3 +1237,63 @@ describe('o novo título', () => {
     expect(screen.getByLabelText('Valor (R$) *')).toHaveValue('15')
   })
 })
+
+// As fotos do construído ao lado do aprovado mostraram estes desvios. O jsdom não mede a tela: o que se confere aqui é a classe que cada regra usa
+// (no celular, `index.css` quebra a linha de todo `.flex` que não diz `flex-nowrap`).
+describe('igual ao desenho aprovado', () => {
+  it('no celular, o valor fica na linha da descrição, os cartões não ficam dentro de outro quadro e "Procurar e filtrar" mostra que abre', async () => {
+    ehCelular = true
+    desenhar('/financeiro/entradas')
+    const lista = await screen.findByRole('list', { name: 'Títulos do mês' })
+    const cartao = (await within(lista).findAllByRole('listitem'))[0]!
+    expect(cartao.firstElementChild).toHaveClass('flex-nowrap')
+    // o valor grande não encolhe (senão sairia do cartão): quem quebra a linha é a descrição
+    expect(cartao.firstElementChild!.lastElementChild).toHaveClass('shrink-0')
+    expect(lista.closest('section')).toHaveClass(
+      'max-sm:border-0',
+      'max-sm:p-0',
+    )
+    expect(
+      screen.getByText('Procurar e filtrar').querySelector('svg'),
+    ).toBeInTheDocument()
+  })
+
+  it('na tela da baixa do celular, o saldo fica ao lado do título e o valor ao lado da forma', async () => {
+    ehCelular = true
+    desenhar('/financeiro/titulos/7/baixa')
+    const saldo = await screen.findByText('Saldo devedor')
+    expect(saldo.parentElement!.parentElement).toHaveClass('flex-nowrap')
+    const valor = screen.getByLabelText('Valor pago (R$) *')
+    expect(valor.closest('form')).toHaveClass('grid-cols-2', 'v3-space-y-0')
+    for (const largo of ['Conta que recebeu *', 'Data (vazia = hoje)'])
+      expect(screen.getByLabelText(largo).parentElement).toHaveClass(
+        'col-span-2',
+      )
+    expect(valor.parentElement).not.toHaveClass('col-span-2')
+  })
+
+  it('no computador, a janela da baixa é larga, o título dela é o do lançamento e os campos ficam alinhados', async () => {
+    desenhar('/financeiro/entradas?baixar=7')
+    const janela = await screen.findByRole('alertdialog', {
+      name: 'Receber: dar baixa',
+    })
+    expect(janela).toHaveClass('max-w-[40rem]')
+    expect(within(janela).getByText('Receber: dar baixa')).toHaveClass(
+      'sr-only',
+    )
+    expect(
+      (await within(janela).findByLabelText('Valor pago (R$) *')).closest(
+        'form',
+      ),
+    ).toHaveClass('v3-space-y-0')
+  })
+
+  it('no novo título, o ícone de "A receber" e de "A pagar" fica ao lado do nome também no celular', async () => {
+    ehCelular = true
+    desenhar('/financeiro/titulos/novo')
+    for (const nome of [/^A receber/, /^A pagar/])
+      expect(
+        (await screen.findByRole('radio', { name: nome })).closest('label'),
+      ).toHaveClass('flex-nowrap')
+  })
+})

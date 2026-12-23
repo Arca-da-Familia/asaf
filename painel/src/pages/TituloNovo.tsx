@@ -346,7 +346,7 @@ export function TituloNovoPage() {
                   ).map(([valor, nome, dica, Icone]) => (
                     <label
                       key={valor}
-                      className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-xl border-2 border-border px-3 py-2 has-[:checked]:border-primary has-[:checked]:bg-accent has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring"
+                      className="flex min-h-11 cursor-pointer flex-nowrap items-center gap-2.5 rounded-xl border-2 border-border px-3 py-2 has-[:checked]:border-primary has-[:checked]:bg-accent has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring"
                     >
                       <input
                         type="radio"

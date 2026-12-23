@@ -52,7 +52,7 @@ export function ValorDoTitulo({
   return (
     <span
       className={cn(
-        'whitespace-nowrap font-bold tabular-nums',
+        'shrink-0 whitespace-nowrap font-bold tabular-nums',
         entra ? 'text-verde-texto' : 'text-foreground',
         className,
       )}

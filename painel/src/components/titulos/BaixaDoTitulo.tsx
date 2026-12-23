@@ -99,7 +99,7 @@ type ValoresDaBaixa = z.infer<ReturnType<typeof esquemaDaBaixa>>
 export function CabecalhoDaBaixa({ titulo }: { titulo: TituloDetalhado }) {
   const quem = titulo.associado?.nome ?? titulo.fornecedor?.razao_social
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border bg-card p-3">
+    <div className="flex flex-nowrap items-start justify-between gap-3 rounded-lg border border-border bg-card p-3">
       <div className="min-w-0">
         <p className="font-bold text-foreground">
           {titulo.descricao}
@@ -111,9 +111,9 @@ export function CabecalhoDaBaixa({ titulo }: { titulo: TituloDetalhado }) {
           {titulo.categoria ? ` · ${titulo.categoria.descricao_conta}` : ''}
         </p>
       </div>
-      <div className="text-right">
+      <div className="shrink-0 text-right">
         <p className="text-xs text-muted-foreground">Saldo devedor</p>
-        <p className="font-bold tabular-nums text-foreground">
+        <p className="text-lg font-bold tabular-nums text-foreground">
           {formatarReais(titulo.saldo_devedor)}
         </p>
       </div>
@@ -225,7 +225,11 @@ export function FormularioDaBaixa({
         id_conta_contabil_adiantamento: '',
       }}
       onSubmit={enviar}
-      className={cn('grid gap-3', !naPagina && 'sm:grid-cols-2')}
+      // `v3-space-y-0`: o espaço é só o da grade (o padrão do FormShell desalinhava os campos da mesma linha)
+      className={cn(
+        'v3-space-y-0 grid gap-3',
+        naPagina ? 'grid-cols-2' : 'sm:grid-cols-2',
+      )}
     >
       {(form) => {
         const erros = form.formState.errors
@@ -234,12 +238,15 @@ export function FormularioDaBaixa({
           valor !== null && Number(valor) > titulo.saldo_devedor
         const ocupado = form.formState.isSubmitting || baixar.isPending
         const id = `baixa-${titulo.id_titulo}`
+        // na tela do celular só o valor e a forma dividem a linha (como no desenho)
+        const largo = naPagina ? 'col-span-2' : undefined
         // na janela, a data e depois a conta; na tela do celular, a conta e depois a data (a ordem de cada desenho)
         const campoDaData = (
           <Campo
             id={`${id}-data`}
             rotulo="Data (vazia = hoje)"
             erro={erros.data_competencia?.message}
+            className={largo}
           >
             <input
               id={`${id}-data`}
@@ -256,6 +263,7 @@ export function FormularioDaBaixa({
               entrada ? 'Conta que recebeu *' : 'De onde saiu o dinheiro *'
             }
             erro={erros.id_conta_contabil_contrapartida?.message}
+            className={largo}
           >
             <select
               id={`${id}-conta`}
@@ -310,6 +318,7 @@ export function FormularioDaBaixa({
             <Campo
               id={`${id}-destinacao`}
               rotulo="Destinação (centro de custo)"
+              className={largo}
             >
               <select
                 id={`${id}-destinacao`}
@@ -334,6 +343,7 @@ export function FormularioDaBaixa({
               }
               valor={form.watch('comprovante') ?? ''}
               erro={erros.comprovante?.message}
+              className={largo}
               aoAnexar={(caminho) =>
                 form.setValue('comprovante', caminho, { shouldValidate: true })
               }
@@ -344,7 +354,7 @@ export function FormularioDaBaixa({
                 rotulo="Conta de adiantamento (Passivo) *"
                 erro={erros.id_conta_contabil_adiantamento?.message}
                 dica={`O valor passa do saldo (${formatarReais(titulo.saldo_devedor)}): a sobra vira crédito do associado, para usar num título dele depois.`}
-                className={cn(!naPagina && 'sm:col-span-2')}
+                className={largo ?? 'sm:col-span-2'}
               >
                 <select
                   id={`${id}-adiantamento`}
@@ -363,7 +373,7 @@ export function FormularioDaBaixa({
               <p
                 className={cn(
                   'text-xs text-muted-foreground',
-                  !naPagina && 'sm:col-span-2',
+                  largo ?? 'sm:col-span-2',
                 )}
               >
                 Se pagou a mais, o que passar do saldo vira crédito do
@@ -373,7 +383,7 @@ export function FormularioDaBaixa({
             <div
               className={cn(
                 'flex flex-wrap gap-2',
-                !naPagina && 'sm:col-span-2',
+                largo ?? 'sm:col-span-2',
                 naPagina && 'flex-col',
               )}
             >
@@ -637,6 +647,7 @@ export function JanelaDaBaixa({
           <span role="status">Carregando o título…</span>
         )
       }
+      comCabecalhoProprio
       onFechar={aoFechar}
       bloqueado={enviando}
       devolverFoco={devolverFoco}

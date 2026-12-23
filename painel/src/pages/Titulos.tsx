@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowUpFromLine, Plus, QrCode } from 'lucide-react'
+import { ArrowUpFromLine, ChevronDown, Plus, QrCode } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
@@ -279,7 +279,7 @@ export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
           placeholder="Buscar por descrição, nome ou fornecedor"
           value={textoBusca}
           onChange={(e) => setTextoBusca(e.target.value)}
-          className="min-h-11 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base sm:min-h-9 sm:max-w-80 sm:text-sm max-sm:w-full"
+          className="min-h-11 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base sm:min-h-9 sm:text-sm max-sm:w-full"
         />
       </div>
     </>
@@ -346,12 +346,13 @@ export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
 
       <section
         ref={area}
-        className="rounded-xl border border-border bg-card p-4 sm:p-6"
+        // no celular, sem quadro em volta: os cartões ficam na largura toda, como no desenho
+        className="rounded-xl border border-border bg-card p-4 max-sm:border-0 max-sm:bg-transparent max-sm:p-0 sm:p-6"
       >
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <nav
             aria-label="Entradas, saídas ou todos"
-            className="flex rounded-xl border border-input bg-background p-1 max-sm:w-full"
+            className="flex rounded-xl border border-input bg-background p-1 max-sm:w-full max-sm:bg-card"
           >
             {SEGMENTOS.map((s) => {
               const ativo = s.tipo === tipoFixo
@@ -554,9 +555,13 @@ export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
         )}
 
         {celular && (
-          <details className="mt-4 rounded-xl border border-border px-3">
-            <summary className="flex min-h-11 cursor-pointer items-center text-sm font-bold text-foreground">
+          <details className="group mt-4 rounded-xl border border-border bg-card px-3">
+            <summary className="flex min-h-11 cursor-pointer items-center justify-between text-sm font-bold text-foreground">
               Procurar e filtrar
+              <ChevronDown
+                aria-hidden="true"
+                className="size-5 group-open:rotate-180"
+              />
             </summary>
             <div className="pt-1">{resumoEFiltros}</div>
           </details>
@@ -737,7 +742,7 @@ function CartoesDosTitulos({
           key={t.id_titulo}
           className="flex flex-col gap-2 rounded-xl border border-border bg-card p-3"
         >
-          <span className="flex items-start justify-between gap-2">
+          <span className="flex flex-nowrap items-start justify-between gap-2">
             <span className="min-w-0">
               <Link
                 to={`/financeiro/titulos/${t.id_titulo}`}
