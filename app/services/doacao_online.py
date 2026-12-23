@@ -247,14 +247,20 @@ def _texto_do_email_do_recibo(intencao: IntencaoDeDoacao, doacao: Doacao, recibo
     )
 
 
+def _exigir_sem_doacao(intencao: IntencaoDeDoacao) -> None:
+    """Um Pix é uma doação só: o pedido que já tem a doação ligada está confirmado, qualquer que seja a situação escrita nele. (O estorno da doação desfaz a
+    ligação, e aí o pedido pode ser confirmado de novo.)"""
+    if intencao.status == CONFIRMADA or intencao.id_doacao is not None:
+        raise HTTPException(status_code=400, detail="Esta doação já foi confirmada.")
+
+
 def confirmar(
     db: Session, intencao: IntencaoDeDoacao, usuario: Usuario, *, valor_recebido: Decimal, id_conta_contabil: int, id_conta_contabil_caixa: int,
     id_centro_custo_destinacao: Optional[int], agora: Optional[datetime] = None,
 ) -> Doacao:
     """A tesouraria achou o dinheiro no extrato: nasce a doação (a mesma de sempre: título pago, lançamento, recibo numerado) com o valor RECEBIDO, e a intenção vira Confirmada,
     na mesma transação (nunca uma sem a outra). Sem destinação informada, vale a do centro de custo da campanha. Depois tenta mandar o recibo por e-mail."""
-    if intencao.status == CONFIRMADA:
-        raise HTTPException(status_code=400, detail="Esta doação já foi confirmada.")
+    _exigir_sem_doacao(intencao)
     agora = agora or datetime.utcnow()
     campanha = db.query(CampanhaArrecadacao).filter(CampanhaArrecadacao.id_campanha == intencao.id_campanha).first() if intencao.id_campanha else None
     destinacao = id_centro_custo_destinacao or (campanha.id_centro_custo if campanha else None)
@@ -291,8 +297,7 @@ def confirmar(
 
 def marcar_nao_localizada(db: Session, intencao: IntencaoDeDoacao, usuario: Usuario, observacao: Optional[str], agora: Optional[datetime] = None) -> IntencaoDeDoacao:
     """Não achou o Pix no extrato. Nada é apagado: se o dinheiro chegar depois, ainda dá para confirmar."""
-    if intencao.status == CONFIRMADA:
-        raise HTTPException(status_code=400, detail="Esta doação já foi confirmada.")
+    _exigir_sem_doacao(intencao)
     intencao.status = NAO_LOCALIZADA
     intencao.observacao = (observacao or "").strip()[:300] or None
     intencao.resolvido_em = agora or datetime.utcnow()
@@ -305,14 +310,16 @@ def marcar_nao_localizada(db: Session, intencao: IntencaoDeDoacao, usuario: Usua
 def expirar_vencidas(db: Session, agora: Optional[datetime] = None) -> int:
     """Rotina do sistema: a intenção pendente que passou do prazo vira Expirada (sai da frente da tesouraria, mas continua podendo ser confirmada). Devolve quantas. Faz commit."""
     agora = agora or datetime.utcnow()
-    vencidas = db.query(IntencaoDeDoacao).filter(IntencaoDeDoacao.status == PENDENTE, IntencaoDeDoacao.expira_em < agora).all()
-    for intencao in vencidas:
-        intencao.status = EXPIRADA
+    # troca condicional no banco: a confirmação da tesouraria que chegar no mesmo instante ganha, e a rotina não mexe nela
+    expiradas = (
+        db.query(IntencaoDeDoacao).filter(IntencaoDeDoacao.status == PENDENTE, IntencaoDeDoacao.expira_em < agora)
+        .update({"status": EXPIRADA}, synchronize_session=False)
+    )
     db.commit()
-    if vencidas:
+    if expiradas:
         # a rotina muda a situação de registros com dado pessoal e financeiro: fica na Auditoria, como SISTEMA, só com a contagem
-        registrar_auditoria(db, None, "intencoes_de_doacao", "INTENCOES_DE_DOACAO_EXPIRADAS", dados_depois={"expiradas": len(vencidas)})
-    return len(vencidas)
+        registrar_auditoria(db, None, "intencoes_de_doacao", "INTENCOES_DE_DOACAO_EXPIRADAS", dados_depois={"expiradas": expiradas})
+    return expiradas
 
 
 # ------------------------------------------------------------------------------------------------ o que o painel mostra

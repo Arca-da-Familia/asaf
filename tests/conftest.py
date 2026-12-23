@@ -97,9 +97,9 @@ def auth_headers(admin_token):
     return {"Authorization": f"Bearer {admin_token}"}
 
 
-# os anos, além do de hoje e do anterior, em que algum teste lança no livro-caixa: 2024 (contas de um ano encerrado), 2083 e 2097 (receita a reconhecer de
+# os anos, além do de hoje e do anterior, em que algum teste lança no livro-caixa: 2016 e 2024 (contas de um ano encerrado), 2083 e 2097 (receita a reconhecer de
 # competências inventadas). O ano SEGUINTE ao de hoje fica fora de propósito: quem lançar nele por engano tem de ser recusado.
-ANOS_COM_EXERCICIO = (2024, 2083, 2097)
+ANOS_COM_EXERCICIO = (2016, 2024, 2083, 2097)
 
 
 @pytest.fixture(scope="session")
