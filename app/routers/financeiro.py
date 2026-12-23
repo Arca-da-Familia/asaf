@@ -1052,9 +1052,11 @@ def cadastrar_plano_contribuicao(dados: PlanoDeContribuicaoCriar, request: Reque
     )
     db.add(novo_plano)
     db.flush()
+    # o valor inicial vale desde o dia 1 do mês do cadastro (no dia de Belém): a cobrança do mês usa o valor do dia 1, e o plano novo já entra nela
+    hoje = lancamento_tardio.hoje_da_associacao(db)
     db.add(ValorPlanoContribuicao(
         id_plano=novo_plano.id_plano, valor=dados.valor_inicial,
-        data_vigencia_inicio=datetime.utcnow(), id_usuario_registro=usuario.id_usuario,
+        data_vigencia_inicio=datetime(hoje.year, hoje.month, 1), id_usuario_registro=usuario.id_usuario,
     ))
     db.commit()
     registrar_auditoria(
@@ -1272,17 +1274,9 @@ def gerar_cobrancas_endpoint(dados: GerarCobrancasRequest, request: Request, db:
     nada é gravado. `confirmar=true` grava de fato, e é sempre seguro rodar de novo na mesma
     competência: título já gerado nunca duplica (ver `TituloFinanceiro.uq_titulo_cobranca_por_competencia`
     e `app/services/contribuicoes.py::gerar_cobrancas`)."""
-    resultado = contribuicoes.gerar_cobrancas(db, competencia=dados.competencia, confirmar=dados.confirmar, id_usuario=usuario.id_usuario)
-    if dados.confirmar:
-        registrar_auditoria(
-            db, usuario, "titulos_financeiros", "GERACAO_COBRANCAS_LOTE",
-            dados_depois={
-                "competencia": dados.competencia, "total_gerados": resultado["total_gerados"],
-                "valor_total": str(resultado["valor_total"]),
-            },
-            ip_origem=_ip_origem(request),
-        )
-    return resultado
+    return contribuicoes.gerar_cobrancas(
+        db, competencia=dados.competencia, confirmar=dados.confirmar, id_usuario=usuario.id_usuario, ip_origem=_ip_origem(request),
+    )
 
 
 # ==========================================
