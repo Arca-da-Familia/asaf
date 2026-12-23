@@ -25,7 +25,7 @@ from app.models.eventos import (
 from app.models.espacos import Espaco
 from app.models.projetos import ProjetoEvento
 from app.models.pessoas import Papel, Pessoa
-from app.services import cupons as servico_cupons
+from app.services import cobranca_evento as servico_cobranca_evento
 from app.services.site_publico import link_para_cancelar_inscricao
 from app.services import notificacoes
 from app.services import vagas as servico_vagas
@@ -301,48 +301,22 @@ def listar_cadeia_edicoes(db: Session, *, id_evento: int) -> list[Evento]:
 # ==========================================
 # INSCRIÇÃO (reaproveita o motor genérico da v4.0, nunca um mecanismo próprio)
 # ==========================================
-def _cobrar_inscricao_se_devido(
-    db: Session, *, evento: Evento, inscricao, id_pessoa: int,
-    categoria_preco: Optional[str] = None, codigo_cupom: Optional[str] = None, id_usuario: Optional[int] = None,
-):
-    """v4.9 - nunca cobra quem caiu na lista de espera (vaga ainda não é real - ver
-    app/services/vagas.py::inscrever_com_controle_de_vaga); evento sem `valor_base` continua
-    gratuito, comportamento preservado desde a v4.5. O cupom é conferido também para quem vai para a
-    fila (código errado é avisado na hora), mas só gasta uso de quem é cobrado."""
-    from app.models.motores import CONFIRMADO, PRE_INSCRITO
-    from app.services import cobranca_evento as servico_cobranca_evento
-
-    if evento.valor_base is None:
-        return None
-    if inscricao.status not in (PRE_INSCRITO, CONFIRMADO):
-        if codigo_cupom:
-            servico_cupons.obter_cupom_valido(db, contexto_tipo=CONTEXTO_EVENTO, id_contexto=evento.id_evento, codigo=codigo_cupom)
-        return None
-    calculo = servico_cobranca_evento.calcular_valor_inscricao(
-        db, evento=evento, id_pessoa=id_pessoa, categoria_preco=categoria_preco, codigo_cupom=codigo_cupom,
-        pelo_site=inscricao.token_cancelamento is not None,
-    )
-    return servico_cobranca_evento.gerar_titulo_inscricao(
-        db, evento=evento, inscricao=inscricao, id_pessoa=id_pessoa, valor=calculo["valor_final"], id_usuario=id_usuario,
-    )
-
-
 def inscrever_no_evento(db: Session, *, id_evento: int, usuario: Usuario, codigo_cupom: Optional[str] = None):
     evento = obter_evento(db, id_evento)
     exigir_evento_aceita_inscricao(evento)
     associado = associado_do_usuario_ou_403(db, usuario)
     return _inscrever_e_cobrar(
-        db, evento=evento, contexto_tipo=CONTEXTO_EVENTO, id_contexto=id_evento, id_pessoa=associado.id_pessoa, codigo_cupom=codigo_cupom, id_usuario=usuario.id_usuario,
+        db, evento=evento, contexto_tipo=CONTEXTO_EVENTO, id_contexto=id_evento, id_pessoa=associado.id_pessoa, codigo_cupom=codigo_cupom,
     )
 
 
-def _inscrever_e_cobrar(db: Session, *, evento: Evento, contexto_tipo: str, id_contexto: int, id_pessoa: int, codigo_cupom: Optional[str], id_usuario: Optional[int]):
+def _inscrever_e_cobrar(db: Session, *, evento: Evento, contexto_tipo: str, id_contexto: int, id_pessoa: int, codigo_cupom: Optional[str]):
     """A inscrição feita pelo painel (o próprio associado ou a secretaria): a vaga, a inscrição, o cupom e a cobrança valem juntos ou nada fica gravado."""
     with servico_vagas.tudo_ou_nada(db):
         inscricao_criada = servico_vagas.inscrever_com_controle_de_vaga(
             db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, id_pessoa=id_pessoa, respostas_formulario=None,
         )
-        _cobrar_inscricao_se_devido(db, evento=evento, inscricao=inscricao_criada, id_pessoa=id_pessoa, codigo_cupom=codigo_cupom, id_usuario=id_usuario)
+        servico_cobranca_evento.cobrar_inscricao(db, evento=evento, inscricao=inscricao_criada, codigo_cupom=codigo_cupom)
     return inscricao_criada
 
 
@@ -358,7 +332,7 @@ def inscrever_associado_no_evento(
     if not associado:
         raise HTTPException(status_code=404, detail="Associado não encontrado.")
     return _inscrever_e_cobrar(
-        db, evento=evento, contexto_tipo=CONTEXTO_EVENTO, id_contexto=id_evento, id_pessoa=associado.id_pessoa, codigo_cupom=codigo_cupom, id_usuario=operador.id_usuario,
+        db, evento=evento, contexto_tipo=CONTEXTO_EVENTO, id_contexto=id_evento, id_pessoa=associado.id_pessoa, codigo_cupom=codigo_cupom,
     )
 
 
@@ -368,7 +342,7 @@ def inscrever_na_sessao(db: Session, *, id_sessao: int, usuario: Usuario, codigo
     exigir_evento_aceita_inscricao(evento)
     associado = associado_do_usuario_ou_403(db, usuario)
     return _inscrever_e_cobrar(
-        db, evento=evento, contexto_tipo=CONTEXTO_SESSAO_EVENTO, id_contexto=id_sessao, id_pessoa=associado.id_pessoa, codigo_cupom=codigo_cupom, id_usuario=usuario.id_usuario,
+        db, evento=evento, contexto_tipo=CONTEXTO_SESSAO_EVENTO, id_contexto=id_sessao, id_pessoa=associado.id_pessoa, codigo_cupom=codigo_cupom,
     )
 
 
@@ -529,9 +503,7 @@ def _inscrever_um_participante(
         token_cancelamento=token_cancelamento, consentimento_lgpd_versao=versao_texto_consentimento,
         identificador_grupo=identificador_grupo, email_da_inscricao=email,
     )
-    titulo_cobranca = _cobrar_inscricao_se_devido(
-        db, evento=evento, inscricao=inscricao_criada, id_pessoa=pessoa.id_pessoa, codigo_cupom=codigo_cupom,
-    )
+    titulo_cobranca = servico_cobranca_evento.cobrar_inscricao(db, evento=evento, inscricao=inscricao_criada, codigo_cupom=codigo_cupom)
     return inscricao_criada, titulo_cobranca
 
 

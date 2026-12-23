@@ -11,12 +11,13 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.models.associados import Associado
-from app.models.eventos import Evento
+from app.models.eventos import STATUS_EVENTO_CANCELADO, Evento
 from app.models.financeiro import TituloFinanceiro
-from app.models.motores import Inscricao
+from app.models.motores import CONFIRMADO, PRE_INSCRITO, Inscricao
 from app.services import cupons as servico_cupons
 from app.services import isencoes_taxa
 from app.services import precos_evento
+from app.services import reembolso_cancelamento
 from app.services import vagas as servico_vagas
 
 CONTEXTO_EVENTO = "Evento"
@@ -49,6 +50,44 @@ def calcular_valor_inscricao(
         percentual = isencoes_taxa.percentual_isento(db, contexto_tipo=CONTEXTO_EVENTO, id_contexto=evento.id_evento, id_pessoa=id_pessoa)
     valor_final = (valor * (Decimal("100") - percentual) / Decimal("100")).quantize(Decimal("0.01"))
     return {"valor_final": max(Decimal("0"), valor_final), "categoria": categoria, "cupom": cupom, "percentual_isencao": percentual}
+
+
+def cobrar_inscricao(db: Session, *, evento: Evento, inscricao: Inscricao, codigo_cupom: Optional[str] = None) -> Optional[TituloFinanceiro]:
+    """A cobrança de quem passa a ocupar uma vaga, por qualquer caminho: a inscrição, a chamada da lista de espera, a espera confirmada pela secretaria e a inscrição cancelada que
+    volta. Quem está na lista de espera não é cobrado (a vaga ainda não é dele); o preço é o do momento em que a vaga passa a ser dele. Quem já pagou por esta inscrição, e não
+    recebeu a devolução, não é cobrado outra vez. Devolve a cobrança nova, ou `None`. O cupom é conferido também para quem vai para a fila (código errado é avisado na hora), mas
+    só gasta uso de quem é cobrado."""
+    if evento.status == STATUS_EVENTO_CANCELADO:
+        return None
+    if inscricao.status not in (PRE_INSCRITO, CONFIRMADO):
+        if evento.valor_base is not None and codigo_cupom:
+            servico_cupons.obter_cupom_valido(db, contexto_tipo=CONTEXTO_EVENTO, id_contexto=evento.id_evento, codigo=codigo_cupom)
+        return None
+
+    anterior = reembolso_cancelamento.travar_titulo(db, inscricao.id_titulo_cobranca)
+    if anterior is not None and reembolso_cancelamento.devolucao_de(db, anterior) is None:
+        pago = reembolso_cancelamento.valor_pago(db, anterior)
+        if pago > 0:
+            if anterior.status == "Cancelado":  # pagou uma parte antes de cancelar: volta a dever só o que falta
+                anterior.saldo_devedor = max(Decimal("0"), anterior.valor_original - pago)
+                anterior.status = "Pendente" if anterior.saldo_devedor > 0 else "Pago"
+            return None
+        if anterior.status == "Renegociado":
+            return None  # a dívida continua nas parcelas da negociação
+        encerrar_cobranca(anterior)
+        inscricao.id_titulo_cobranca = None
+
+    calculo = calcular_valor_inscricao(
+        db, evento=evento, id_pessoa=inscricao.id_pessoa, codigo_cupom=codigo_cupom, pelo_site=inscricao.token_cancelamento is not None,
+    )
+    return gerar_titulo_inscricao(db, evento=evento, inscricao=inscricao, id_pessoa=inscricao.id_pessoa, valor=calculo["valor_final"])
+
+
+def encerrar_cobranca(titulo: TituloFinanceiro) -> None:
+    """O que falta pagar deixa de ser cobrado (o que já entrou continua no razão)."""
+    if titulo.status == "Pendente":
+        titulo.status = "Cancelado"
+        titulo.saldo_devedor = Decimal("0")
 
 
 def gerar_titulo_inscricao(

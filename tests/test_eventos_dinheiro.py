@@ -260,6 +260,101 @@ def test_e03c_associado_logado_com_cupom_errado_nao_fica_inscrito_sem_cobranca(c
     assert gravada is None or gravada.status == CANCELADO or gravada.id_titulo is not None
 
 
+def test_e04a_promovido_da_lista_de_espera_e_cobrado(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, titulo = _evento_pago(client, auth_headers, receita, valor=100, vagas=1)
+    primeiro = _inscrever(client, id_evento).json()
+    segundo = _inscrever(client, id_evento).json()
+    assert (primeiro["status"], segundo["status"]) == (PRE_INSCRITO, LISTA_DE_ESPERA), (primeiro, segundo)
+    assert _cancelar_pelo_link(client, primeiro["token_cancelamento"]).status_code == 200
+    promovido = _insc(db, segundo["id_inscricao"])
+    confirmar = client.post(f"/api/publico/inscricoes/{segundo['token_cancelamento']}/confirmar", headers=_ip())
+    depois = _insc(db, segundo["id_inscricao"])
+    assert depois.status == CONFIRMADO  # controle: ele está dentro do evento
+    assert depois.id_titulo is not None, "quem entrou pela lista de espera está confirmado num evento pago e nunca foi cobrado"
+
+
+def test_e04b_espera_chamada_ao_aumentar_as_vagas_e_cobrada(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100, vagas=1)
+    _inscrever(client, id_evento)
+    segundo = _inscrever(client, id_evento).json()
+    assert segundo["status"] == LISTA_DE_ESPERA
+    r = client.put(f"/api/eventos/{id_evento}", json={"vagas": 2}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    depois = _insc(db, segundo["id_inscricao"])
+    assert depois.status == PRE_INSCRITO  # controle
+    assert depois.id_titulo is not None
+
+
+def _mudar_status(client, auth_headers, id_inscricao, status):
+    r = client.put(f"/api/inscricoes/{id_inscricao}/status", json={"status": status}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_e04_espera_confirmada_a_mao_e_inscricao_que_volta_sao_cobradas(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, titulo = _evento_pago(client, auth_headers, receita, valor=100, vagas=1)
+    primeiro, segundo = _inscrever(client, id_evento).json(), _inscrever(client, id_evento).json()
+    assert _insc(db, segundo["id_inscricao"]).id_titulo is None  # na lista de espera ninguém é cobrado
+    # tira o limite sem passar pela rota (ela já chamaria a fila) e a secretaria confirma a espera à mão
+    db.query(Evento).filter(Evento.id_evento == id_evento).update({Evento.vagas: 5})
+    db.commit()
+    _mudar_status(client, auth_headers, segundo["id_inscricao"], CONFIRMADO)
+    assert _titulo(db, _insc(db, segundo["id_inscricao"]).id_titulo).status == "Pendente"
+
+    _mudar_status(client, auth_headers, primeiro["id_inscricao"], CANCELADO)
+    _mudar_status(client, auth_headers, primeiro["id_inscricao"], PRE_INSCRITO)
+    assert _titulo(db, _insc(db, primeiro["id_inscricao"]).id_titulo).status == "Pendente"
+    pendentes = [t for t in _titulos_do_evento(db, titulo) if "Pendente" in t]
+    assert len(pendentes) == 2, "uma cobrança viva por inscrição, nunca duas"
+
+
+def test_e04_quem_ja_pagou_nao_e_cobrado_de_novo_nem_perde_a_vaga_pelo_prazo(client, auth_headers, db, exercicio_financeiro_aberto):
+    from app.services import vagas as servico_vagas
+
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, titulo = _evento_pago(client, auth_headers, receita, valor=100, vagas=1)
+    primeiro, segundo = _inscrever(client, id_evento).json(), _inscrever(client, id_evento).json()
+    assert _cancelar_pelo_link(client, primeiro["token_cancelamento"]).status_code == 200
+    id_titulo = _insc(db, segundo["id_inscricao"]).id_titulo
+    _baixar(client, auth_headers, id_titulo, 100, caixa)  # foi chamado, pagou e não abriu o link de confirmar
+    db.query(Inscricao).filter(Inscricao.id_inscricao == segundo["id_inscricao"]).update({Inscricao.prazo_confirmacao: datetime.utcnow() - timedelta(hours=1)})  # o prazo venceu
+    db.commit()
+    servico_vagas.expirar_promocoes_vencidas(db)
+    assert _insc(db, segundo["id_inscricao"]).status == PRE_INSCRITO
+
+    _mudar_status(client, auth_headers, segundo["id_inscricao"], CANCELADO)  # a secretaria cancela sem devolver e depois desfaz
+    _mudar_status(client, auth_headers, segundo["id_inscricao"], PRE_INSCRITO)
+    assert _insc(db, segundo["id_inscricao"]).id_titulo == id_titulo and _titulo(db, id_titulo).status == "Pago"
+    do_primeiro = _insc(db, primeiro["id_inscricao"]).id_titulo
+    assert not [t for t in _titulos_do_evento(db, titulo) if "Pendente" in t and t[0] != do_primeiro]
+
+
+def test_e04_ninguem_e_chamado_da_fila_depois_que_o_evento_aconteceu(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100, vagas=1)
+    primeiro, segundo = _inscrever(client, id_evento).json(), _inscrever(client, id_evento).json()
+    db.query(Evento).filter(Evento.id_evento == id_evento).update({Evento.data_hora_inicio: datetime.utcnow() - timedelta(days=1), Evento.data_hora_fim: None})  # o dia do evento passou
+    db.commit()
+    _mudar_status(client, auth_headers, primeiro["id_inscricao"], CANCELADO)
+    assert (_insc(db, segundo["id_inscricao"]).status, _insc(db, segundo["id_inscricao"]).id_titulo) == (LISTA_DE_ESPERA, None)
+
+
+def test_e04_o_email_de_quem_foi_chamado_diz_o_valor(client, auth_headers, db, monkeypatch, exercicio_financeiro_aberto):
+    from app.services import notificacoes
+
+    enviados = []
+    monkeypatch.setattr(notificacoes, "enviar_email", lambda destinatario, assunto, corpo_texto, cabecalhos=None: enviados.append((assunto, corpo_texto)))
+    receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=1100, vagas=1)
+    primeiro, _segundo = _inscrever(client, id_evento).json(), _inscrever(client, id_evento).json()
+    _cancelar_pelo_link(client, primeiro["token_cancelamento"])
+    chamada = [corpo for assunto, corpo in enviados if assunto == "Uma vaga abriu para você!"]
+    assert len(chamada) == 1 and "R$ 1.100,00" in chamada[0]
+
+
 def _centro(client, auth_headers, nome, id_evento=None):
     corpo = {"codigo": f"P1D-{uuid.uuid4().hex[:6]}", "nome": nome}
     if id_evento is not None:

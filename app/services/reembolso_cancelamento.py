@@ -12,7 +12,8 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.config_cache import obter_configuracao
-from app.models.financeiro import TituloFinanceiro
+from app.models.financeiro import LancamentoContabil, PartidaContabil, TituloFinanceiro
+from app.services.contabilidade import CREDITO
 
 _CHAVE_PERCENTUAL_PADRAO = "PERCENTUAL_REEMBOLSO_CANCELAMENTO_PADRAO"
 
@@ -30,6 +31,31 @@ def calcular_percentual_reembolso(
     if percentual_override is not None:
         return Decimal(percentual_override)
     return Decimal(obter_configuracao(db, _CHAVE_PERCENTUAL_PADRAO, "0") or "0")
+
+
+def travar_titulo(db: Session, id_titulo: Optional[int]) -> Optional[TituloFinanceiro]:
+    """O título relido e seguro até o fim da operação: o que se decide sobre ele (cobrar, encerrar, devolver) vale com o que está gravado agora."""
+    if id_titulo is None:
+        return None
+    return db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == id_titulo).populate_existing().with_for_update().first()
+
+
+def valor_pago(db: Session, titulo: TituloFinanceiro) -> Decimal:
+    """Quanto já entrou de um título a receber. O cancelado tem saldo zero sem ter sido pago: nele, quem responde é o razão (o que foi creditado, menos o que foi estornado)."""
+    if titulo.status != "Cancelado":
+        return titulo.valor_original - titulo.saldo_devedor
+    partidas = (
+        db.query(PartidaContabil.tipo_partida, PartidaContabil.valor)
+        .join(LancamentoContabil, LancamentoContabil.id_lancamento == PartidaContabil.id_lancamento)
+        .filter(LancamentoContabil.id_titulo == titulo.id_titulo, PartidaContabil.id_conta == titulo.id_conta_contabil)
+        .all()
+    )
+    return sum((valor if tipo == CREDITO else -valor for tipo, valor in partidas), Decimal("0"))
+
+
+def devolucao_de(db: Session, titulo: TituloFinanceiro) -> Optional[TituloFinanceiro]:
+    """A devolução já registrada deste título, se houver (a cancelada não conta)."""
+    return db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo_reembolso_de == titulo.id_titulo, TituloFinanceiro.status != "Cancelado").first()
 
 
 def gerar_reembolso(

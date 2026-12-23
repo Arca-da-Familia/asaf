@@ -24,12 +24,15 @@ from sqlalchemy.orm import Session
 from app.config_cache import obter_configuracao
 from app.models.associados import Associado
 from app.models.eventos import STATUS_EVENTO_CANCELADO, CotaInscricaoEvento, Evento, SessaoEvento
+from app.models.financeiro import TituloFinanceiro
 from app.models.motores import AUSENTE, CANCELADO, CONFIRMADO, LISTA_DE_ESPERA, PRE_INSCRITO, PRESENTE, Inscricao
 from app.models.pessoas import Pessoa
 from app.services import inscricao as servico_inscricao
+from app.services import reembolso_cancelamento
 from app.services import status_do_evento as servico_status_do_evento
 from app.services.site_publico import link_para_cancelar_inscricao, link_para_confirmar_inscricao
 from app.services import notificacoes
+from app.services.formato import reais
 from app.services.fuso import ROTULO_DO_FUSO, dia_e_hora_em_belem
 
 CATEGORIA_ASSOCIADO = "ASSOCIADO"
@@ -179,12 +182,28 @@ def _alterar_status_na_mesma_operacao(db: Session, *, id_inscricao: int, novo_st
             raise HTTPException(status_code=400, detail="Não há vaga livre neste evento: a pessoa continua onde estava. Libere uma vaga (cancelando outra inscrição) e tente de novo.")
         alvo.categoria_cota = nova_categoria_cota
     atualizada = servico_inscricao.alterar_status(db, id_inscricao=id_inscricao, novo_status=novo_status, gravar=False)
+    if vai_ocupar and not ocupava:
+        _cobrar_quem_ocupou_a_vaga(db, atualizada)
 
     promovida = None
     if ocupava and not vai_ocupar:
         liberar_vaga(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
         promovida = promover_proximo_da_espera(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
     return atualizada, promovida
+
+
+def _cobrar_quem_ocupou_a_vaga(db: Session, inscricao: Inscricao) -> None:
+    from app.services import cobranca_evento  # import local: aquele módulo importa este
+
+    evento = servico_status_do_evento.evento_do_contexto(db, inscricao.contexto_tipo, inscricao.id_contexto)
+    if evento is not None:
+        cobranca_evento.cobrar_inscricao(db, evento=evento, inscricao=inscricao)
+
+
+def _titulo_da_cobranca(db: Session, inscricao: Inscricao) -> Optional[TituloFinanceiro]:
+    if inscricao.id_titulo_cobranca is None:
+        return None
+    return db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == inscricao.id_titulo_cobranca).first()
 
 
 def promover_proximo_da_espera(db: Session, *, contexto_tipo: str, id_contexto: int, categoria_cota: Optional[str]) -> Optional[Inscricao]:
@@ -194,6 +213,9 @@ def promover_proximo_da_espera(db: Session, *, contexto_tipo: str, id_contexto: 
     usa `_avisar_quem_foi_chamado`."""
     if not servico_status_do_evento.evento_em_andamento_normal(db, contexto_tipo, id_contexto):
         return None  # v5.5d - evento cancelado, adiado ou realizado: a vaga que abre não chama ninguém da fila
+    evento = servico_status_do_evento.evento_do_contexto(db, contexto_tipo, id_contexto)
+    if evento is not None and (evento.data_hora_fim or evento.data_hora_inicio) < datetime.utcnow():
+        return None  # o evento já aconteceu: ninguém é chamado (nem cobrado) para ele
     proximo = (
         db.query(Inscricao)
         .filter(
@@ -206,7 +228,8 @@ def promover_proximo_da_espera(db: Session, *, contexto_tipo: str, id_contexto: 
     if proximo is None:
         return None
 
-    conseguiu, _ = reservar_vaga(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria=categoria_da_pessoa(db, id_pessoa=proximo.id_pessoa))
+    categoria = proximo.categoria_cota or categoria_da_pessoa(db, id_pessoa=proximo.id_pessoa)  # a da fila em que ele entrou
+    conseguiu, _ = reservar_vaga(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria=categoria)
     if not conseguiu:
         return None  # não devia acontecer (uma vaga acabou de ser liberada) - nunca assume, só confirma
 
@@ -214,6 +237,7 @@ def promover_proximo_da_espera(db: Session, *, contexto_tipo: str, id_contexto: 
     proximo.status = PRE_INSCRITO
     proximo.prazo_confirmacao = datetime.utcnow() + timedelta(hours=prazo_horas)
     db.flush()
+    _cobrar_quem_ocupou_a_vaga(db, proximo)
     return proximo
 
 
@@ -222,12 +246,15 @@ def _avisar_quem_foi_chamado(db: Session, proximo: Optional[Inscricao]) -> None:
         return
     try:
         pessoa = db.query(Pessoa).filter(Pessoa.id_pessoa == proximo.id_pessoa).first()
+        cobranca = _titulo_da_cobranca(db, proximo)
+        linha_do_valor = f"O valor da inscrição é {reais(cobranca.saldo_devedor)}.\n\n" if cobranca is not None and cobranca.saldo_devedor > 0 else ""
         if pessoa and pessoa.email_contato:
             notificacoes.enviar_email(
                 pessoa.email_contato, assunto="Uma vaga abriu para você!",
                 corpo_texto=(
                     f"Uma vaga abriu na inscrição em que você estava na lista de espera.\n\n"
                     f"Você tem até {dia_e_hora_em_belem(proximo.prazo_confirmacao)} ({ROTULO_DO_FUSO}) para confirmar - depois disso a vaga passa para o próximo da fila.\n\n"
+                    f"{linha_do_valor}"
                     f"Para confirmar, acesse: {link_para_confirmar_inscricao(db, proximo.token_cancelamento)}\n"
                     f"Se não puder ir, cancele em: {link_para_cancelar_inscricao(db, proximo.token_cancelamento)}"
                 ),
@@ -339,6 +366,9 @@ def expirar_promocoes_vencidas(db: Session) -> list[dict]:
                 continue  # confirmou (ou desistiu) enquanto a rotina rodava
             categoria_cota = insc.categoria_cota
             insc.prazo_confirmacao = None
+            cobranca = reembolso_cancelamento.travar_titulo(db, insc.id_titulo_cobranca)
+            if cobranca is not None and reembolso_cancelamento.valor_pago(db, cobranca) > 0 and reembolso_cancelamento.devolucao_de(db, cobranca) is None:
+                continue  # pagou a inscrição: a vaga é dele, mesmo sem ter aberto o link para confirmar
             servico_inscricao.alterar_status(db, id_inscricao=id_inscricao, novo_status=CANCELADO, gravar=False)
             liberar_vaga(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
             promovido = promover_proximo_da_espera(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
