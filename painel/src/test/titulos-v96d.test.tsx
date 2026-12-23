@@ -363,6 +363,27 @@ describe('a lista: tabela, lista com o título ao lado e cartões', () => {
     expect(screen.queryByText('Lista filtrada.')).not.toBeInTheDocument()
   })
 
+  it.each(['Renegociado', 'Cancelado'])(
+    'título %s: nem a tabela nem o cartão do celular oferecem baixa ou Pix',
+    async (status) => {
+      vi.mocked(api.listarTitulosDoMes).mockResolvedValue([
+        linhaDaLista(7, { status }),
+      ])
+      const { unmount } = desenhar('/financeiro/entradas')
+      await screen.findByRole('link', { name: 'Mensalidade 7' })
+      expect(
+        screen.queryByRole('button', { name: /Baixar|Dar baixa|Pix/ }),
+      ).not.toBeInTheDocument()
+      unmount()
+      ehCelular = true
+      desenhar('/financeiro/entradas')
+      await screen.findByRole('link', { name: 'Mensalidade 7' })
+      expect(
+        screen.queryByRole('button', { name: /Baixar|Dar baixa|Pix/ }),
+      ).not.toBeInTheDocument()
+    },
+  )
+
   it('no celular, o `?baixar=` da Visão geral também vai para a tela da baixa', async () => {
     ehCelular = true
     desenhar('/financeiro/saidas?vencidos=1&baixar=8')
@@ -478,6 +499,43 @@ describe('a página do título', () => {
     ).not.toBeInTheDocument()
     expect(await axe(container)).toHaveNoViolations()
   })
+
+  it.each(['Renegociado', 'Cancelado'])(
+    'título %s: a página dele, a tela da baixa e a janela aberta pelo endereço não deixam dar baixa',
+    async (status) => {
+      vi.mocked(api.obterTitulo).mockResolvedValue(
+        tituloDetalhado({
+          status,
+          pode_dar_baixa: false,
+          credito_disponivel: 25,
+        }),
+      )
+      const semBaixa = () =>
+        expect(
+          screen.queryByRole('button', {
+            name: /baixa|Pix|crédito/i,
+          }),
+        ).not.toBeInTheDocument()
+      const pagina = desenhar('/financeiro/titulos/7')
+      await screen.findByRole('heading', { name: 'Mensalidade de março' })
+      semBaixa()
+      pagina.unmount()
+      const tela = desenhar('/financeiro/titulos/7/baixa')
+      await screen.findByText(
+        `Este título está ${status.toLowerCase()}: não há baixa a dar.`,
+      )
+      semBaixa()
+      tela.unmount()
+      desenhar('/financeiro/entradas?baixar=7')
+      const janela = await screen.findByRole('alertdialog')
+      await within(janela).findByText(
+        `Este título está ${status.toLowerCase()}: não há baixa a dar.`,
+      )
+      expect(
+        within(janela).queryByRole('button', { name: 'Confirmar baixa' }),
+      ).not.toBeInTheDocument()
+    },
+  )
 
   it('"Usar crédito" só aparece quando o associado tem crédito', async () => {
     const { unmount } = desenhar('/financeiro/titulos/7')
