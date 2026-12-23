@@ -26,6 +26,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   obterRelatorioPorProjeto: vi.fn(),
   listarPrestacoesDeContas: vi.fn(),
   obterPadroesSuspeitos: vi.fn(),
+  obterPainelFinanceiro: vi.fn(),
   listarTitulos: vi.fn(),
   resumirTitulos: vi.fn(),
   listarSolicitacoesCompra: vi.fn(),
@@ -127,6 +128,8 @@ describe('Relatórios: a consulta que falha aparece, e não vira "sem movimento"
   beforeEach(() => {
     vi.resetAllMocks()
     vi.mocked(api.obterReceitasDespesas).mockResolvedValue([])
+    // o atraso por tempo (o painel) tem os seus testes em relatorios-tabela: aqui ele fica carregando
+    vi.mocked(api.obterPainelFinanceiro).mockReturnValue(new Promise(() => {}))
     vi.mocked(api.obterReceitasDespesasPorCentroCusto).mockResolvedValue([])
     vi.mocked(api.obterRelatorioInadimplencia).mockResolvedValue([])
     vi.mocked(api.listarContasFinanceiras).mockResolvedValue([])

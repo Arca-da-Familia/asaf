@@ -196,18 +196,19 @@ export const TABELA_DO_GRAFICO: Record<IdDoGraficoDoFinanceiro, string> = {
   saldo: 'balancete',
 }
 
-/** O endereço da tabela de um relatório, com o período (do primeiro dia do mês inicial ao último dia do mês final) e a conta, quando há. */
+/** O endereço da tabela de um relatório, com o período (do primeiro dia do mês inicial ao último dia do mês final), a conta e a destinação, quando há. */
 export function enderecoDaTabela(
   relatorio: string,
   periodo?: { de: string; ate: string },
-  idConta?: string,
+  filtros: { conta?: string; centro?: string } = {},
 ): string {
   const params = new URLSearchParams()
   if (periodo) {
     params.set('de', limitesDoMes(periodo.de).inicio)
     params.set('ate', limitesDoMes(periodo.ate).fim)
   }
-  if (idConta) params.set('conta', idConta)
+  if (filtros.conta) params.set('conta', filtros.conta)
+  if (filtros.centro) params.set('centro', filtros.centro)
   const query = params.toString()
   return `/financeiro/relatorios/tabela/${relatorio}${query ? `?${query}` : ''}`
 }

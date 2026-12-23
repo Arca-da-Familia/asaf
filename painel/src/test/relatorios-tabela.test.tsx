@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as api from '@/lib/api'
+import type { PainelFinanceiro } from '@/lib/api'
 import { AJUDA, ajudaDaTela } from '@/lib/ajuda'
 import { RelatoriosPage } from '@/pages/Relatorios'
 
@@ -22,7 +23,34 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   obterRelatorioPorProjeto: vi.fn(),
   listarPrestacoesDeContas: vi.fn(),
   obterPadroesSuspeitos: vi.fn(),
+  obterPainelFinanceiro: vi.fn(),
 }))
+
+const PAINEL: PainelFinanceiro = {
+  hoje: '2026-11-25',
+  periodo: { de: '2026-11', ate: '2026-11', meses: 1 },
+  filtros: { id_conta_financeira: null, id_centro_custo: null },
+  filtros_disponiveis: {
+    contas_financeiras: [{ id: 3, nome: 'Caixa da sede' }],
+    centros_de_custo: [{ id: 5, nome: 'Projeto Despertai' }],
+  },
+  numeros: {
+    saldo: 0,
+    entrou: 0,
+    saiu: 0,
+    resultado: 0,
+    em_atraso: { valor: 120, associados: 3, titulos: 4 },
+  },
+  por_mes: [],
+  despesas_por_categoria: [],
+  receitas_por_origem: [],
+  atraso_por_faixa: [
+    { faixa: '1 mês', associados: 2, valor: 60 },
+    { faixa: '2 a 3 meses', associados: 1, valor: 60 },
+    { faixa: '4 meses ou mais', associados: 0, valor: 0 },
+  ],
+  projetos: [],
+}
 
 function Endereco() {
   const local = useLocation()
@@ -78,6 +106,7 @@ beforeEach(() => {
   vi.mocked(api.obterRelatorioPorProjeto).mockResolvedValue([])
   vi.mocked(api.listarPrestacoesDeContas).mockResolvedValue([])
   vi.mocked(api.obterPadroesSuspeitos).mockResolvedValue([])
+  vi.mocked(api.obterPainelFinanceiro).mockResolvedValue(PAINEL)
 })
 
 describe('Relatórios em tabela (v9.6c)', () => {
@@ -139,6 +168,55 @@ describe('Relatórios em tabela (v9.6c)', () => {
     await waitFor(() =>
       expect(api.obterExtratoContaFinanceira).toHaveBeenCalledWith(3),
     )
+  })
+
+  it('a conta e a destinação do gráfico filtram "Receitas x despesas" e "Por projeto"; a faixa diz o que vale e tira o filtro', async () => {
+    const u = userEvent.setup()
+    const { container } = desenhar(
+      '/financeiro/relatorios/tabela/receitas-despesas?de=2026-06-01&ate=2026-11-30&conta=3&centro=5',
+    )
+    const filtros = {
+      dataInicio: '2026-06-01T00:00:00',
+      dataFim: '2026-11-30T23:59:59',
+      idContaFinanceira: 3,
+      idCentroCusto: 5,
+    }
+    await waitFor(() =>
+      expect(api.obterReceitasDespesas).toHaveBeenCalledWith(filtros),
+    )
+    expect(api.obterRelatorioPorProjeto).toHaveBeenCalledWith(filtros)
+    expect(
+      await screen.findByText('Caixa da sede · Projeto Despertai'),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/^Só os lançamentos de/)).toBeInTheDocument()
+    expect(await axe(container)).toHaveNoViolations()
+    await u.click(
+      screen.getByRole('button', { name: 'Ver por centro de custo' }),
+    )
+    await waitFor(() =>
+      expect(api.obterReceitasDespesasPorCentroCusto).toHaveBeenCalledWith(
+        filtros,
+      ),
+    )
+
+    // no Balancete, a faixa diz que o filtro não vale ali
+    await u.click(screen.getByRole('tab', { name: 'Balancete' }))
+    expect(
+      screen.getByText(/os outros relatórios mostram tudo/),
+    ).toBeInTheDocument()
+
+    await u.click(screen.getByRole('button', { name: 'Tirar o filtro' }))
+    expect(screen.getByTestId('endereco')).toHaveTextContent(
+      /\?de=2026-06-01&ate=2026-11-30$/,
+    )
+    await waitFor(() =>
+      expect(api.obterRelatorioPorProjeto).toHaveBeenLastCalledWith({
+        ...filtros,
+        idContaFinanceira: undefined,
+        idCentroCusto: undefined,
+      }),
+    )
+    expect(screen.queryByText('Caixa da sede · Projeto Despertai')).toBeNull()
   })
 
   it('relatório desconhecido ou data estragada no endereço: vale o balancete do ano, como antes', async () => {

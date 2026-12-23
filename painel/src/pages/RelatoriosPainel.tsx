@@ -53,6 +53,7 @@ import {
   porcento,
   usePainelPersonalizado,
 } from '@/lib/painel-de-graficos'
+import { mesDeHoje } from '@/lib/meses'
 import { useMe } from '@/lib/use-me'
 import { cn } from '@/lib/utils'
 
@@ -189,9 +190,10 @@ function PainelDosRelatorios() {
     } catch {
       // sem tela cheia (navegador antigo): a apresentação abre do mesmo jeito
     }
-    navegar(
-      `/financeiro/relatorios/apresentar${conta ? `?conta=${encodeURIComponent(conta)}` : ''}`,
-    )
+    // com os mesmos filtros; o mês é o último do período (no "Ano passado", dezembro)
+    const query = new URLSearchParams(filtrosAtuais)
+    if (meses.ate !== mesDeHoje()) query.set('mes', meses.ate)
+    navegar(`/financeiro/relatorios/apresentar${query.size ? `?${query}` : ''}`)
   }
 
   return (
@@ -258,7 +260,7 @@ function PainelDosRelatorios() {
             >
               {/* no celular, "Tabelas" (cabe ao lado dos filtros); o nome lido é sempre o mesmo */}
               <Link
-                to={enderecoDaTabela('balancete', meses, conta)}
+                to={enderecoDaTabela('balancete', meses, { conta, centro })}
                 aria-label="Ver as tabelas"
               >
                 <Table2 aria-hidden="true" />
@@ -331,7 +333,7 @@ function PainelDosRelatorios() {
                 id={g.id}
                 dados={data}
                 frase={fraseDoPeriodo(periodo.valor)}
-                conta={conta}
+                filtros={filtrosAtuais}
                 sanfona={
                   celular
                     ? {
@@ -444,13 +446,13 @@ function Grafico({
   id,
   dados,
   frase,
-  conta,
+  filtros,
   sanfona,
 }: {
   id: IdDoGraficoDoFinanceiro
   dados: PainelFinanceiro
   frase: string
-  conta: string
+  filtros: FiltrosDoFinanceiro
   sanfona?: { aberto: boolean; aoAlternar: () => void }
 }) {
   const doCatalogo = CATALOGO_DO_FINANCEIRO.find((g) => g.id === id)!
@@ -458,7 +460,7 @@ function Grafico({
   const n = dados.numeros
   const verATabela = (
     <Link
-      to={enderecoDaTabela(TABELA_DO_GRAFICO[id], dados.periodo, conta)}
+      to={enderecoDaTabela(TABELA_DO_GRAFICO[id], dados.periodo, filtros)}
       className={linkDaAcao}
     >
       Ver a tabela<span className="sr-only">: {titulo}</span>

@@ -5,6 +5,7 @@ import { useId, useState } from 'react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
 import { formatarVigencia } from '@/lib/datas'
+import { mesDeHoje } from '@/lib/meses'
 import { useMe } from '@/lib/use-me'
 import {
   gerarPrestacaoDeContas,
@@ -13,6 +14,7 @@ import {
   obterBalancete,
   obterExtratoContaFinanceira,
   obterPadroesSuspeitos,
+  obterPainelFinanceiro,
   obterReceitasDespesas,
   obterReceitasDespesasPorCentroCusto,
   obterRelatorioInadimplencia,
@@ -28,7 +30,8 @@ import { Abas } from '@/components/ui/abas'
 // pública em /transparencia/ é a FASE 5/12.7, ainda não existe - por ora só a gestão interna.
 // v9.6c: os Relatórios viraram um painel de gráficos (RelatoriosPainel.tsx); estas são as tabelas completas, uma por aba, no endereço
 // /financeiro/relatorios/tabela/<relatório>. O "Ver a tabela" de cada gráfico chega aqui com o mesmo período (`?de=AAAA-MM-DD&ate=AAAA-MM-DD`) e a
-// conta (`?conta=`), que viram o período e a conta de partida de cada tabela (dali em diante, a pessoa muda como antes).
+// conta (`?conta=`), que viram o período e a conta de partida de cada tabela (dali em diante, a pessoa muda como antes). A conta e a destinação
+// (`?centro=`) também filtram "Receitas x despesas" e "Por projeto" (os números são os do gráfico); a faixa no alto diz isso e tira os filtros.
 function formatarReais(valor: number): string {
   return new Intl.NumberFormat('pt-BR', {
     style: 'currency',
@@ -58,6 +61,97 @@ function useFiltroPeriodo() {
   )
   const [dataFim, setDataFim] = useState(ate ? `${ate}T23:59:59` : hojeIso())
   return { dataInicio, setDataInicio, dataFim, setDataFim }
+}
+
+function idDoEndereco(valor: string | null): number | undefined {
+  const id = Number(valor)
+  return valor && Number.isInteger(id) && id > 0 ? id : undefined
+}
+
+// a conta financeira e a destinação escolhidas nos gráficos
+function useFiltrosDoPainel() {
+  const [parametros] = useSearchParams()
+  return {
+    idContaFinanceira: idDoEndereco(parametros.get('conta')),
+    idCentroCusto: idDoEndereco(parametros.get('centro')),
+  }
+}
+
+// o painel do mês de hoje: daqui saem o atraso por tempo (os números do gráfico) e os nomes dos filtros escolhidos
+function usePainelDeHoje() {
+  const { idContaFinanceira, idCentroCusto } = useFiltrosDoPainel()
+  const mes = mesDeHoje()
+  return useQuery({
+    queryKey: [
+      'financeiro',
+      'painel',
+      mes,
+      mes,
+      String(idContaFinanceira ?? ''),
+      String(idCentroCusto ?? ''),
+    ],
+    queryFn: () =>
+      obterPainelFinanceiro({
+        de: mes,
+        ate: mes,
+        idContaFinanceira,
+        idCentroCusto,
+      }),
+  })
+}
+
+// v9.6c: quem chega de um gráfico filtrado lê, em cada tabela, se os filtros valem nela
+const TABELAS_COM_OS_FILTROS = ['receitas-despesas', 'por-projeto']
+
+function FaixaDosFiltros({ aba }: { aba: string }) {
+  const { idContaFinanceira, idCentroCusto } = useFiltrosDoPainel()
+  const [, setParametros] = useSearchParams()
+  const { data } = usePainelDeHoje()
+  if (!idContaFinanceira && !idCentroCusto) return null
+  const disponiveis = data?.filtros_disponiveis
+  const nomes = [
+    idContaFinanceira &&
+      (disponiveis?.contas_financeiras.find((c) => c.id === idContaFinanceira)
+        ?.nome ??
+        'a conta escolhida'),
+    idCentroCusto &&
+      (disponiveis?.centros_de_custo.find((c) => c.id === idCentroCusto)
+        ?.nome ??
+        'a destinação escolhida'),
+  ].filter(Boolean)
+  return (
+    <p className="mb-4 rounded-lg border border-border bg-card px-4 py-2 text-sm">
+      {TABELAS_COM_OS_FILTROS.includes(aba) ? (
+        <>
+          Só os lançamentos de <strong>{nomes.join(' · ')}</strong>, como no
+          gráfico.
+        </>
+      ) : (
+        <>
+          O filtro dos gráficos (<strong>{nomes.join(' · ')}</strong>) vale em
+          "Receitas x despesas" e em "Por projeto" (e a conta, no "Extrato por
+          conta"); os outros relatórios mostram tudo.
+        </>
+      )}{' '}
+      <button
+        type="button"
+        className="inline-flex min-h-11 items-center font-semibold text-azul-texto underline-offset-2 hover:underline sm:min-h-8"
+        onClick={() =>
+          setParametros(
+            (antes) => {
+              const proximo = new URLSearchParams(antes)
+              proximo.delete('conta')
+              proximo.delete('centro')
+              return proximo
+            },
+            { replace: true },
+          )
+        }
+      >
+        Tirar o filtro
+      </button>
+    </p>
+  )
 }
 
 // A consulta que falhou (período invertido, mês inválido...) aparece onde o relatório estaria, em vez de uma lista vazia que parece "sem movimento".
@@ -231,14 +325,15 @@ function SecaoBalancete() {
 
 function SecaoReceitasDespesas() {
   const { dataInicio, setDataInicio, dataFim, setDataFim } = useFiltroPeriodo()
+  const filtros = { dataInicio, dataFim, ...useFiltrosDoPainel() }
   const [agruparPorCentroCusto, setAgruparPorCentroCusto] = useState(false)
   const {
     data: porConta,
     isLoading: carregandoPorConta,
     error: erroPorConta,
   } = useQuery({
-    queryKey: ['relatorio-receitas-despesas', dataInicio, dataFim],
-    queryFn: () => obterReceitasDespesas({ dataInicio, dataFim }),
+    queryKey: ['relatorio-receitas-despesas', filtros],
+    queryFn: () => obterReceitasDespesas(filtros),
     enabled: !agruparPorCentroCusto,
   })
   const {
@@ -246,8 +341,8 @@ function SecaoReceitasDespesas() {
     isLoading: carregandoPorCentro,
     error: erroPorCentro,
   } = useQuery({
-    queryKey: ['relatorio-receitas-despesas-centro-custo', dataInicio, dataFim],
-    queryFn: () => obterReceitasDespesasPorCentroCusto({ dataInicio, dataFim }),
+    queryKey: ['relatorio-receitas-despesas-centro-custo', filtros],
+    queryFn: () => obterReceitasDespesasPorCentroCusto(filtros),
     enabled: agruparPorCentroCusto,
   })
 
@@ -455,13 +550,14 @@ function SecaoExtratoContaFinanceira() {
 
 function SecaoPorProjeto() {
   const { dataInicio, setDataInicio, dataFim, setDataFim } = useFiltroPeriodo()
+  const filtros = { dataInicio, dataFim, ...useFiltrosDoPainel() }
   const {
     data: relatorio,
     isLoading,
     error,
   } = useQuery({
-    queryKey: ['relatorio-por-projeto', dataInicio, dataFim],
-    queryFn: () => obterRelatorioPorProjeto({ dataInicio, dataFim }),
+    queryKey: ['relatorio-por-projeto', filtros],
+    queryFn: () => obterRelatorioPorProjeto(filtros),
   })
 
   return (
@@ -700,6 +796,7 @@ export function RelatoriosPage() {
       />
       {/* v9.3o (a tela tinha 16 alturas de notebook): um relatório por aba, com a aba no endereço (`?relatorio=inadimplencia`). As abas ficam todas
           montadas (cada relatório já carrega ao abrir a tela, como antes) e só a escolhida aparece */}
+      <FaixaDosFiltros aba={aba} />
       <Abas
         rotulo="Relatórios"
         atual={aba}

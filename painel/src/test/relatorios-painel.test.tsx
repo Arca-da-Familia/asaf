@@ -246,13 +246,13 @@ describe('Relatórios do Financeiro: o painel de gráficos (v9.6c)', () => {
     )
   })
 
-  it('"Ver a tabela" de cada gráfico leva ao relatório completo com o mesmo período e a conta', async () => {
-    desenhar('/financeiro/relatorios?conta=3')
+  it('"Ver a tabela" de cada gráfico leva ao relatório completo com o mesmo período, a conta e a destinação', async () => {
+    desenhar('/financeiro/relatorios?conta=3&centro=5')
     await screen.findByRole('region', { name: 'Números principais' })
     const de = limitesDoMes(somarMeses(HOJE, -5)).inicio
     const ate = limitesDoMes(HOJE).fim
     const esperado = (relatorio: string) =>
-      `/financeiro/relatorios/tabela/${relatorio}?de=${de}&ate=${ate}&conta=3`
+      `/financeiro/relatorios/tabela/${relatorio}?de=${de}&ate=${ate}&conta=3&centro=5`
     expect(
       screen.getByRole('link', {
         name: 'Ver a tabela: Entradas e saídas por mês',
@@ -395,13 +395,13 @@ describe('Relatórios do Financeiro: o painel de gráficos (v9.6c)', () => {
     ).toBeInTheDocument()
   })
 
-  it('"Apresentar" abre o Modo apresentação com a conta escolhida', async () => {
+  it('"Apresentar" abre o Modo apresentação com os mesmos filtros, no último mês do período', async () => {
     const u = userEvent.setup()
-    desenhar('/financeiro/relatorios?conta=2')
+    desenhar('/financeiro/relatorios?periodo=ano-passado&conta=2&centro=5')
     await screen.findByRole('region', { name: 'Números principais' })
     await u.click(screen.getByRole('button', { name: 'Apresentar' }))
     expect(screen.getByTestId('endereco')).toHaveTextContent(
-      '/financeiro/relatorios/apresentar?conta=2',
+      `/financeiro/relatorios/apresentar?periodo=ano-passado&conta=2&centro=5&mes=${Number(HOJE.slice(0, 4)) - 1}-12`,
     )
   })
 

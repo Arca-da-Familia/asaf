@@ -4191,12 +4191,27 @@ export type LinhaReceitaDespesa = {
   valor_periodo: number
 }
 
-export function obterReceitasDespesas(periodo: {
+// v9.6c: a conta financeira e a destinação do painel de gráficos valem também nestas tabelas (os números são os do gráfico)
+export type FiltrosDaTabela = {
   dataInicio: string
   dataFim: string
-}): Promise<LinhaReceitaDespesa[]> {
+  idContaFinanceira?: number
+  idCentroCusto?: number
+}
+
+function consultaDaTabela(f: FiltrosDaTabela): string {
+  return (
+    `data_inicio=${f.dataInicio}&data_fim=${f.dataFim}` +
+    (f.idContaFinanceira ? `&id_conta_financeira=${f.idContaFinanceira}` : '') +
+    (f.idCentroCusto ? `&id_centro_custo=${f.idCentroCusto}` : '')
+  )
+}
+
+export function obterReceitasDespesas(
+  filtros: FiltrosDaTabela,
+): Promise<LinhaReceitaDespesa[]> {
   return apiFetch(
-    `/api/relatorios/receitas-despesas?data_inicio=${periodo.dataInicio}&data_fim=${periodo.dataFim}`,
+    `/api/relatorios/receitas-despesas?${consultaDaTabela(filtros)}`,
   )
 }
 
@@ -4208,12 +4223,11 @@ export type LinhaReceitaDespesaCentroCusto = {
   resultado: number
 }
 
-export function obterReceitasDespesasPorCentroCusto(periodo: {
-  dataInicio: string
-  dataFim: string
-}): Promise<LinhaReceitaDespesaCentroCusto[]> {
+export function obterReceitasDespesasPorCentroCusto(
+  filtros: FiltrosDaTabela,
+): Promise<LinhaReceitaDespesaCentroCusto[]> {
   return apiFetch(
-    `/api/relatorios/receitas-despesas-por-centro-custo?data_inicio=${periodo.dataInicio}&data_fim=${periodo.dataFim}`,
+    `/api/relatorios/receitas-despesas-por-centro-custo?${consultaDaTabela(filtros)}`,
   )
 }
 
@@ -4257,13 +4271,10 @@ export type LinhaRelatorioProjeto = {
   resultado: number
 }
 
-export function obterRelatorioPorProjeto(periodo: {
-  dataInicio: string
-  dataFim: string
-}): Promise<LinhaRelatorioProjeto[]> {
-  return apiFetch(
-    `/api/relatorios/por-projeto?data_inicio=${periodo.dataInicio}&data_fim=${periodo.dataFim}`,
-  )
+export function obterRelatorioPorProjeto(
+  filtros: FiltrosDaTabela,
+): Promise<LinhaRelatorioProjeto[]> {
+  return apiFetch(`/api/relatorios/por-projeto?${consultaDaTabela(filtros)}`)
 }
 
 export type PrestacaoDeContas = {
