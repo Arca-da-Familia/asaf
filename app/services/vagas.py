@@ -263,6 +263,13 @@ def _avisar_quem_foi_chamado(db: Session, proximo: Optional[Inscricao]) -> None:
         pessoa = db.query(Pessoa).filter(Pessoa.id_pessoa == proximo.id_pessoa).first()
         cobranca = _titulo_da_cobranca(db, proximo)
         linha_do_valor = f"O valor da inscrição é {reais(cobranca.saldo_devedor)}.\n\n" if cobranca is not None and cobranca.saldo_devedor > 0 else ""
+        if proximo.token_cancelamento:
+            como_responder = (
+                f"Para confirmar, acesse: {link_para_confirmar_inscricao(db, proximo.token_cancelamento)}\n"
+                f"Se não puder ir, cancele em: {link_para_cancelar_inscricao(db, proximo.token_cancelamento)}"
+            )
+        else:  # inscrito pelo sistema ou pela secretaria: não tem link
+            como_responder = "Para confirmar, ou para avisar que não pode ir, fale com a secretaria da ASAF."
         if pessoa and pessoa.email_contato:
             notificacoes.enviar_email(
                 pessoa.email_contato, assunto="Uma vaga abriu para você!",
@@ -270,8 +277,7 @@ def _avisar_quem_foi_chamado(db: Session, proximo: Optional[Inscricao]) -> None:
                     f"Uma vaga abriu na inscrição em que você estava na lista de espera.\n\n"
                     f"Você tem até {dia_e_hora_em_belem(proximo.prazo_confirmacao)} ({ROTULO_DO_FUSO}) para confirmar - depois disso a vaga passa para o próximo da fila.\n\n"
                     f"{linha_do_valor}"
-                    f"Para confirmar, acesse: {link_para_confirmar_inscricao(db, proximo.token_cancelamento)}\n"
-                    f"Se não puder ir, cancele em: {link_para_cancelar_inscricao(db, proximo.token_cancelamento)}"
+                    f"{como_responder}"
                 ),
             )
     except Exception:

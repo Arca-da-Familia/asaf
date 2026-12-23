@@ -422,6 +422,76 @@ def test_e05d_reembolso_que_a_asaf_demora_a_pagar_nao_torna_o_associado_inadimpl
     assert depois == EM_DIA, "quem deve é a ASAF (título A Pagar): o associado não pode virar inadimplente"
 
 
+def test_e06a_evento_cancelado_nao_manda_usar_um_link_que_a_pessoa_nao_tem(client, auth_headers, db, monkeypatch, exercicio_financeiro_aberto):
+    from app.services import notificacoes
+
+    enviados = []
+    monkeypatch.setattr(notificacoes, "enviar_email", lambda destinatario, assunto, corpo_texto, cabecalhos=None: enviados.append((destinatario, assunto, corpo_texto)))
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=80, visibilidade="Interna")
+    cabecalhos, _id_associado, _cpf = _associado_com_acesso(client, auth_headers, db)
+    r = client.post(f"/api/eventos/{id_evento}/inscricao", headers=cabecalhos)
+    assert r.status_code == 200, r.text
+    insc = _insc(db, r.json()["id_inscricao"])
+    _baixar(client, auth_headers, insc.id_titulo, 80, caixa)
+    emails_ate_aqui = len(enviados)
+    r = client.post(f"/api/eventos/{id_evento}/status", json={"status": "Cancelado", "motivo": "Cancelado pela ASAF"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    avisos = [corpo for (_d, _a, corpo) in enviados[emails_ate_aqui:]]
+    promete_o_link = any("cancele-a pelo link do e-mail de confirmação" in corpo for corpo in avisos)
+    assert avisos, "controle: o aviso de cancelamento saiu"
+    assert insc.token is None and not promete_o_link, "o aviso manda a pessoa usar um link que ela nunca recebeu"
+    assert all("fale com a secretaria" in corpo for corpo in avisos)
+
+
+def test_e06_a_familia_com_inscricao_pelo_site_e_pelo_painel_le_as_duas_instrucoes(db):
+    from app.services.status_do_evento import _texto_do_aviso
+
+    evento = Evento(titulo="Encontro", visibilidade="Interna", valor_base=80, data_hora_inicio=datetime(2099, 1, 2, 12))
+    def corpo(**quem):
+        return _texto_do_aviso(db, evento, situacao_nova="Cancelado", motivo="Salão indisponível", inicio_anterior=None, **quem)[1]
+    link, secretaria = "cancele-a pelo link do e-mail de confirmação", "fale com a secretaria"
+    assert link in corpo(tem_com_link=True, tem_sem_link=False) and secretaria not in corpo(tem_com_link=True, tem_sem_link=False)
+    assert link in corpo(tem_com_link=True, tem_sem_link=True) and secretaria in corpo(tem_com_link=True, tem_sem_link=True)
+
+
+def test_e06_quem_nao_tem_link_e_chamado_da_fila_com_a_orientacao_certa(client, auth_headers, db, monkeypatch, exercicio_financeiro_aberto):
+    from app.services import notificacoes
+
+    enviados = []
+    monkeypatch.setattr(notificacoes, "enviar_email", lambda destinatario, assunto, corpo_texto, cabecalhos=None: enviados.append((assunto, corpo_texto)))
+    id_evento = _criar_evento(client, auth_headers, visibilidade="Pública", vagas=1)
+    primeiro = _inscrever(client, id_evento).json()
+    cabecalhos, _id, _cpf = _associado_com_acesso(client, auth_headers, db)
+    assert client.post(f"/api/eventos/{id_evento}/inscricao", headers=cabecalhos).json()["status"] == LISTA_DE_ESPERA
+    _cancelar_pelo_link(client, primeiro["token_cancelamento"])
+    chamada = [corpo for assunto, corpo in enviados if assunto == "Uma vaga abriu para você!"]
+    assert len(chamada) == 1 and "fale com a secretaria" in chamada[0] and "http" not in chamada[0]
+
+
+def test_e06_cancelar_pelo_painel_quem_pagou_avisa_a_secretaria(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=1000)
+    pagou, nao_pagou = _inscrever(client, id_evento).json(), _inscrever(client, id_evento).json()
+    _baixar(client, auth_headers, _insc(db, pagou["id_inscricao"]).id_titulo, 1000, caixa)
+    assert "R$ 1.000,00" in _mudar_status(client, auth_headers, pagou["id_inscricao"], CANCELADO)["aviso"]
+    assert _mudar_status(client, auth_headers, nao_pagou["id_inscricao"], CANCELADO)["aviso"] is None
+
+
+def test_e06c_evento_cancelado_devolve_o_que_foi_pago_tambem_no_pagamento_parcial(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    insc = _inscrever(client, id_evento).json()
+    id_titulo = _insc(db, insc["id_inscricao"]).id_titulo
+    _baixar(client, auth_headers, id_titulo, 60, caixa)  # pagou R$ 60 dos R$ 100
+    r = client.post(f"/api/eventos/{id_evento}/status", json={"status": "Cancelado", "motivo": "Cancelado pela ASAF"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    cancelamento = _cancelar_pelo_link(client, insc["token_cancelamento"])
+    titulo = _titulo(db, id_titulo)
+    assert cancelamento.json().get("reembolso") is not None and float(cancelamento.json()["reembolso"]["valor"]) == 60.0
+    assert (titulo.status, float(titulo.saldo)) == ("Cancelado", 0)  # e os R$ 40 que faltavam não são mais cobrados
+
+
 def test_e07a_um_pagamento_gera_no_maximo_um_reembolso(client, auth_headers, db, exercicio_financeiro_aberto):
     receita, caixa = _contas(client, auth_headers)
     id_evento, _t = _evento_pago(client, auth_headers, receita, valor=80)

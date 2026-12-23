@@ -113,6 +113,14 @@ def reabrir_cobranca_da_inscricao(db: Session, *, evento: Evento, inscricao: Ins
     titulo.data_vencimento = evento.data_hora_inicio
 
 
+def valor_pago_sem_devolucao(db: Session, inscricao: Inscricao) -> Decimal:
+    """O que já entrou por esta inscrição e ainda não tem devolução registrada."""
+    titulo = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == inscricao.id_titulo_cobranca).first() if inscricao.id_titulo_cobranca else None
+    if titulo is None or reembolso_cancelamento.devolucao_de(db, titulo) is not None:
+        return Decimal("0")
+    return reembolso_cancelamento.valor_pago(db, titulo)
+
+
 def atualizar_situacao_dos_associados(db: Session, inscricoes: list[Inscricao]) -> None:
     """Depois de gravar: a cobrança que foi encerrada (ou voltou) pode mudar a situação do associado (em dia ou inadimplente)."""
     ids_titulos = [i.id_titulo_cobranca for i in inscricoes if i.id_titulo_cobranca is not None]

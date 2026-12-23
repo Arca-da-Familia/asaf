@@ -2,9 +2,8 @@
 paga). Nunca estorna o título original (o dinheiro realmente entrou - ver o comentário de
 `TituloFinanceiro.id_titulo_reembolso_de`, app/models/financeiro.py): gera um título "A Pagar"
 novo, devolvendo o percentual aplicável, pago pelo mesmo `POST /baixar-titulo/` de sempre - nunca
-uma devolução "por fora". Só processa reembolso de título que já foi de fato PAGO - título ainda
-pendente no cancelamento simplesmente deixa de ser cobrado (fora do escopo desta versão decidir o
-que fazer com dívida não paga cancelada - isso já é outro problema, pré-existente)."""
+uma devolução "por fora". Devolve só o que de fato entrou (o título pago em parte devolve a parte);
+o que faltava pagar é encerrado por quem cancela (app/services/cobranca_evento.py)."""
 from datetime import datetime
 from decimal import Decimal
 from typing import Optional
@@ -41,8 +40,8 @@ def travar_titulo(db: Session, id_titulo: Optional[int]) -> Optional[TituloFinan
 
 
 def valor_pago(db: Session, titulo: TituloFinanceiro) -> Decimal:
-    """Quanto já entrou de um título a receber. O cancelado tem saldo zero sem ter sido pago: nele, quem responde é o razão (o que foi creditado, menos o que foi estornado)."""
-    if titulo.status != "Cancelado":
+    """Quanto já entrou de um título a receber. O cancelado tem saldo zero sem ter sido pago, e a dívida do renegociado passou para as parcelas: neles, quem responde é o razão (o que foi creditado, menos o que foi estornado)."""
+    if titulo.status not in ("Cancelado", "Renegociado"):
         return titulo.valor_original - titulo.saldo_devedor
     partidas = (
         db.query(PartidaContabil.tipo_partida, PartidaContabil.valor)
@@ -63,9 +62,9 @@ def gerar_reembolso(
 ) -> Optional[TituloFinanceiro]:
     """Um pagamento gera no máximo uma devolução: com o título seguro, a segunda tentativa (clique duplo, inscrição reativada e cancelada outra vez) não registra nada."""
     titulo_original = travar_titulo(db, titulo_original.id_titulo)
-    if percentual <= 0 or titulo_original.status != "Pago" or devolucao_de(db, titulo_original) is not None:
+    if percentual <= 0 or devolucao_de(db, titulo_original) is not None:
         return None
-    valor_reembolso = (titulo_original.valor_original * percentual / Decimal("100")).quantize(Decimal("0.01"))
+    valor_reembolso = (valor_pago(db, titulo_original) * percentual / Decimal("100")).quantize(Decimal("0.01"))
     if valor_reembolso <= 0:
         return None
 

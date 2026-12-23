@@ -128,17 +128,27 @@ def _formatar(momento: datetime) -> str:
     return f"{dia_e_hora_em_belem(momento)} ({ROTULO_DO_FUSO})"
 
 
-def _texto_do_aviso(db: Session, evento: Evento, *, situacao_nova: str, motivo: Optional[str], inicio_anterior: Optional[datetime]) -> tuple:
+def _pelo_link_ou_pela_secretaria(*, tem_com_link: bool, tem_sem_link: bool, com_link: str, sem_link: str) -> str:
+    """Só quem se inscreveu pelo site recebeu o link: quem se inscreveu pelo sistema ou pela secretaria é mandado à secretaria. O endereço que recebe por duas pessoas (uma de cada
+    jeito) lê as duas frases."""
+    if tem_com_link and tem_sem_link:
+        return f"Inscrição feita pelo site: {com_link}\nInscrição feita pelo sistema ou pela secretaria: {sem_link}"
+    return com_link if tem_com_link else sem_link
+
+
+def _texto_do_aviso(
+    db: Session, evento: Evento, *, situacao_nova: str, motivo: Optional[str], inicio_anterior: Optional[datetime], tem_com_link: bool = True, tem_sem_link: bool = False,
+) -> tuple:
     """(assunto, corpo) do e-mail de quem estava inscrito. Só afirma o que o sistema faz: a inscrição NÃO é cancelada pelo sistema."""
     pagina = f"\n\nA página do evento: {url_base_do_site(db)}/eventos/{evento.id_evento}/" if evento.visibilidade == "Pública" else ""
     linha_do_motivo = f"\nMotivo: {motivo}" if motivo else ""
     if situacao_nova == STATUS_EVENTO_CANCELADO:
         # evento com cobrança: quem pagou e cancela a inscrição pelo link do e-mail de confirmação recebe o valor INTEIRO (o sistema registra a devolução; a secretaria faz o pagamento)
-        devolucao = (
-            "\n\nSe você pagou a inscrição, cancele-a pelo link do e-mail de confirmação: o sistema registra a devolução do valor inteiro e a secretaria faz o pagamento."
-            if evento.valor_base is not None
-            else ""
-        )
+        devolucao = "\n\n" + _pelo_link_ou_pela_secretaria(
+            tem_com_link=tem_com_link, tem_sem_link=tem_sem_link,
+            com_link="Se você pagou a inscrição, cancele-a pelo link do e-mail de confirmação: o sistema registra a devolução do valor inteiro e a secretaria faz o pagamento.",
+            sem_link="Se você pagou a inscrição, fale com a secretaria da ASAF para receber de volta o valor inteiro.",
+        ) if evento.valor_base is not None else ""
         return (
             f"Evento cancelado - {evento.titulo}",
             f"Aviso importante sobre o evento \"{evento.titulo}\":\n\nO evento foi CANCELADO.{linha_do_motivo}{devolucao}{pagina}",
@@ -150,10 +160,15 @@ def _texto_do_aviso(db: Session, evento: Evento, *, situacao_nova: str, motivo: 
             f"Sua inscrição (ou o seu lugar na lista de espera) continua registrada. Quando a nova data for definida, a ASAF enviará um novo aviso por e-mail (a menos que você desligue esses avisos).{pagina}",
         )
     if inicio_anterior is not None and inicio_anterior != evento.data_hora_inicio:
+        desistencia = _pelo_link_ou_pela_secretaria(
+            tem_com_link=tem_com_link, tem_sem_link=tem_sem_link,
+            com_link="Se você não puder ir na nova data, cancele pelo link do e-mail de confirmação da inscrição.",
+            sem_link="Se você não puder ir na nova data, avise a secretaria da ASAF.",
+        )
         return (
             f"Evento remarcado - {evento.titulo}",
             f"Aviso importante sobre o evento \"{evento.titulo}\":\n\nO evento foi REMARCADO para {_formatar(evento.data_hora_inicio)} (a data anterior era {_formatar(inicio_anterior)}).{linha_do_motivo}\n\n"
-            f"Sua inscrição (ou o seu lugar na lista de espera) continua registrada. Se você não puder ir na nova data, cancele pelo link do e-mail de confirmação da inscrição.{pagina}",
+            f"Sua inscrição (ou o seu lugar na lista de espera) continua registrada.\n\n{desistencia}{pagina}",
         )
     return (
         f"Evento mantido - {evento.titulo}",
@@ -183,9 +198,14 @@ def _avisar_inscritos(db: Session, evento: Evento, *, situacao_nova: str, motivo
         if email not in enderecos_desligados:
             pessoa_do_endereco.setdefault(email, id_pessoa)
     destinatarios = sorted(pessoa_do_endereco)
-    assunto, corpo = _texto_do_aviso(db, evento, situacao_nova=situacao_nova, motivo=motivo, inicio_anterior=inicio_anterior)
+    com_link = {emails_por_pessoa.get(i.id_pessoa) for i in inscricoes if i.token_cancelamento}
+    sem_link = {emails_por_pessoa.get(i.id_pessoa) for i in inscricoes if not i.token_cancelamento}
     enviados = 0
     for destinatario in destinatarios:
+        assunto, corpo = _texto_do_aviso(
+            db, evento, situacao_nova=situacao_nova, motivo=motivo, inicio_anterior=inicio_anterior,
+            tem_com_link=destinatario in com_link, tem_sem_link=destinatario in sem_link,
+        )
         rodape, cabecalhos = preferencias_de_comunicacao.rodape(db, pessoa_do_endereco[destinatario], EVENTOS)
         try:
             notificacoes.enviar_email(destinatario, assunto=assunto, corpo_texto=corpo + rodape, cabecalhos=cabecalhos)
