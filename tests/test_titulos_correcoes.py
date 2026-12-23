@@ -80,3 +80,14 @@ def test_o_valor_com_zeros_no_fim_continua_aceito(client, auth_headers, cadastro
     for nome, (rota, campo, pedido) in _pedidos(client, auth_headers, cadastros).items():
         r = client.post(rota, json={**pedido, campo: "30.0000"}, headers=auth_headers)
         assert r.status_code == 200, (nome, r.text)
+
+
+def test_a_baixa_repetida_responde_com_o_titulo_que_foi_baixado(client, auth_headers, cadastros):
+    pago, outro = _titulo(client, auth_headers, cadastros), _titulo(client, auth_headers, cadastros)
+    chave = str(uuid.uuid4())
+    primeira = client.post("/baixar-titulo/", json=_baixa(pago, cadastros, chave_idempotencia=chave), headers=auth_headers)
+    assert primeira.status_code == 200, primeira.text
+    repetida = client.post("/baixar-titulo/", json=_baixa(outro, cadastros, chave_idempotencia=chave), headers=auth_headers)
+    assert repetida.status_code == 409, repetida.text
+    assert repetida.json()["detail"]["id_titulo"] == pago and repetida.json()["detail"]["id_lancamento"] == primeira.json()["id_lancamento"]
+    assert float(client.get(f"/api/titulos/{outro}", headers=auth_headers).json()["saldo_devedor"]) == 300

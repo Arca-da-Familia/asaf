@@ -896,7 +896,7 @@ def registrar_saida(dados: SaidaRegistrarComChave, request: Request, db: Session
 def baixar_titulo(dados: BaixarTituloComChave, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
     # v9.6d: a regra da baixa mora em app/services/titulos.py::aplicar_baixa (a mesma de quem lança e dá a baixa de uma vez); a entrada da Auditoria
     # grava na mesma transação do lançamento; com a chave de envio, a mesma baixa que chega duas vezes não paga em dobro. Mesmas respostas de antes.
-    with titulos_service.baixa_unica(db, usuario, dados.chave_idempotencia, dados.id_titulo):
+    with titulos_service.baixa_unica(db, usuario, dados.chave_idempotencia):
         contabilidade.exigir_exercicio_aberto(db, dados.data_competencia)
         titulo = titulos_service.titulo_travado(db, dados.id_titulo)
         if not titulo:

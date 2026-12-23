@@ -256,7 +256,7 @@ def envio_unico(db: Session, usuario: Usuario, chave: Optional[str]) -> Iterator
 
 
 @contextmanager
-def baixa_unica(db: Session, usuario: Usuario, chave: Optional[str], id_titulo: int) -> Iterator[None]:
+def baixa_unica(db: Session, usuario: Usuario, chave: Optional[str]) -> Iterator[None]:
     """O mesmo para a baixa: a baixa parcial enviada duas vezes pagaria em dobro. Com a mesma chave, a segunda é recusada (409)."""
     if not chave:
         yield
@@ -264,6 +264,7 @@ def baixa_unica(db: Session, usuario: Usuario, chave: Optional[str], id_titulo: 
     with _envio_travado(db, chave):
         anterior = registro_do_envio(db, usuario, chave, tabela=TABELA_DOS_LANCAMENTOS, acoes=(ACAO_BAIXA,))
         if anterior is not None:
+            id_titulo = db.query(LancamentoContabil.id_titulo).filter(LancamentoContabil.id_lancamento == anterior).scalar()
             raise HTTPException(
                 status_code=409,
                 detail={
