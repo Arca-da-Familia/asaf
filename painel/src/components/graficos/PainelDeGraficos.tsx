@@ -312,7 +312,8 @@ export function CartaoDoGrafico({
       )}
     >
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-        <div className="min-w-0">
+        {/* a frase quebra ao lado da ação, que fica no canto do título (só desce quando o cartão é muito estreito) */}
+        <div className="min-w-0 flex-1 basis-40">
           <h2 id={id} className="font-titulo text-base font-extrabold">
             {titulo}
           </h2>

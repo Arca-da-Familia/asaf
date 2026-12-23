@@ -741,7 +741,7 @@ function ConteudoDoAssunto({
               {itens.map((x) => (
                 <li
                   key={x.nome}
-                  className="grid grid-cols-[minmax(0,15rem)_1fr_auto] items-center gap-4 text-lg"
+                  className="grid grid-cols-[minmax(0,15rem)_1fr_13rem] items-center gap-4 text-lg"
                 >
                   <span className="min-w-0 break-words">{x.nome}</span>
                   <span
