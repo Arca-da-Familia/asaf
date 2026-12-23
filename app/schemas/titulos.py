@@ -7,14 +7,27 @@ painel trava enquanto espera. A chave é opcional: quem chama as rotas antigas (
 import re
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Optional
+from typing import Annotated, Optional
 
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, field_validator, model_validator
 
 from app.schemas.financeiro import BaixarTitulo, SaidaRegistrar, TituloCriar
 
 # letras, números e hífen (o `crypto.randomUUID()` do navegador): sem `%` nem `_`, que a busca na Auditoria trataria como curinga
 _FORMATO_DA_CHAVE = re.compile(r"[A-Za-z0-9-]{16,64}")
+
+
+_MAIOR_VALOR = Decimal("999999999999.99")  # o que cabe em Numeric(14, 2), a coluna do dinheiro
+
+
+def _em_reais_e_centavos(v: Decimal) -> Decimal:
+    """O valor que chega é o que fica no título, no lançamento e na Auditoria: sem arredondar e sem passar do que a coluna guarda."""
+    if abs(v) > _MAIOR_VALOR or v != v.quantize(Decimal("0.01")):
+        raise ValueError("Informe o valor em reais e centavos, com no máximo duas casas depois da vírgula e até R$ 999.999.999.999,99.")
+    return v
+
+
+ValorEmReais = Annotated[Decimal, AfterValidator(_em_reais_e_centavos)]
 
 
 class ComChaveDeEnvio(BaseModel):
@@ -33,6 +46,7 @@ class ComChaveDeEnvio(BaseModel):
 class TituloNovo(ComChaveDeEnvio, TituloCriar):
     """`POST /api/titulos/`: o par, com `/api`, da rota antiga `POST /titulos/` (que continua: o painel publicado ainda a chama). Um título que ainda vai
     vencer, sem lançamento contábil (o lançamento nasce na baixa)."""
+    valor_original: ValorEmReais
 
     @field_validator("descricao")
     @classmethod
@@ -54,7 +68,7 @@ class EntradaRegistrar(ComChaveDeEnvio):
     e chega já enviado por `POST /api/comprovantes/`."""
     id_conta_contabil: int  # a categoria (conta de Receita)
     descricao: str
-    valor: Decimal
+    valor: ValorEmReais
     data_vencimento: date
     data_recebimento: date
     forma_pagamento: str
@@ -109,7 +123,9 @@ class EntradaRegistrar(ComChaveDeEnvio):
 
 class SaidaRegistrarComChave(ComChaveDeEnvio, SaidaRegistrar):
     """`POST /api/saidas/registrar` com a chave de envio (opcional): o mesmo contrato de sempre, mais a trava do envio repetido."""
+    valor: ValorEmReais
 
 
 class BaixarTituloComChave(ComChaveDeEnvio, BaixarTitulo):
     """`POST /baixar-titulo/` com a chave de envio (opcional): a baixa parcial enviada duas vezes pagaria em dobro; com a chave, a segunda é recusada."""
+    valor_pago: ValorEmReais

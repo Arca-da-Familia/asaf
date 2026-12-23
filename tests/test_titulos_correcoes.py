@@ -65,3 +65,18 @@ def test_a_chave_de_envio_so_aceita_letras_numeros_e_hifen_ate_o_ultimo_caracter
     for nome, (rota, _campo, pedido) in _pedidos(client, auth_headers, cadastros).items():
         r = client.post(rota, json={**pedido, "chave_idempotencia": f"{uuid.uuid4()}\n"}, headers=auth_headers)
         assert r.status_code == 422 and "Chave de envio" in r.text, (nome, r.text)
+
+
+@pytest.mark.parametrize("valor", ["10.999", "10.005", "1000000000000.00"])
+def test_o_valor_tem_no_maximo_dois_centavos_e_cabe_no_sistema(client, auth_headers, cadastros, db, valor):
+    for nome, (rota, campo, pedido) in _pedidos(client, auth_headers, cadastros).items():
+        r = client.post(rota, json={**pedido, campo: valor}, headers=auth_headers)
+        assert r.status_code == 422 and "valor em reais" in r.text, (nome, r.text)
+        if "descricao" in pedido:
+            assert db.query(TituloFinanceiro).filter(TituloFinanceiro.descricao == pedido["descricao"]).count() == 0, nome
+
+
+def test_o_valor_com_zeros_no_fim_continua_aceito(client, auth_headers, cadastros):
+    for nome, (rota, campo, pedido) in _pedidos(client, auth_headers, cadastros).items():
+        r = client.post(rota, json={**pedido, campo: "30.0000"}, headers=auth_headers)
+        assert r.status_code == 200, (nome, r.text)
