@@ -15,7 +15,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   listarAssociadosParaSelecao: vi.fn(),
   listarCentrosCusto: vi.fn(),
   enviarComprovante: vi.fn(),
-  registrarSaida: vi.fn(),
+  registrarSaidaComChave: vi.fn(),
 }))
 
 function desenhar() {
@@ -87,7 +87,7 @@ beforeEach(() => {
   vi.mocked(api.enviarComprovante).mockImplementation(async (arquivo) => ({
     comprovante: `/uploads/comprovantes/${arquivo.name}`,
   }))
-  vi.mocked(api.registrarSaida).mockResolvedValue({
+  vi.mocked(api.registrarSaidaComChave).mockResolvedValue({
     mensagem: 'Saída registrada.',
     id_titulo: 50,
     id_lancamento: 60,
@@ -122,7 +122,67 @@ async function preencher(u: ReturnType<typeof userEvent.setup>) {
   )
 }
 
+async function preencherComAnexos(u: ReturnType<typeof userEvent.setup>) {
+  await preencher(u)
+  await u.upload(screen.getByLabelText('Nota fiscal'), pdf('nota.pdf'))
+  await u.upload(
+    screen.getByLabelText('Comprovante do pagamento'),
+    pdf('pix.pdf'),
+  )
+  await screen.findByText('Comprovante do pagamento: anexado.')
+}
+
+const chaveDoEnvio = (n: number) =>
+  vi.mocked(api.registrarSaidaComChave).mock.calls[n]![0].chave_idempotencia
+
 describe('Registrar saída', () => {
+  it('a chave de envio: a mesma quando a pessoa tenta de novo depois de a rede cair, outra na próxima saída', async () => {
+    const u = userEvent.setup()
+    vi.mocked(api.registrarSaidaComChave).mockRejectedValueOnce(
+      new Error('Sem conexão com o servidor.'),
+    )
+    desenhar()
+    await preencherComAnexos(u)
+    const enviar = screen.getByRole('button', { name: 'Registrar saída' })
+    await u.click(enviar)
+    await screen.findByRole('alert')
+    await u.click(enviar)
+    await screen.findByText(/^Saída registrada/)
+    expect(chaveDoEnvio(0)).toMatch(/^[A-Za-z0-9-]{16,64}$/)
+    expect(chaveDoEnvio(1)).toBe(chaveDoEnvio(0))
+    await preencherComAnexos(u)
+    await u.click(screen.getByRole('button', { name: 'Registrar saída' }))
+    await waitFor(() =>
+      expect(api.registrarSaidaComChave).toHaveBeenCalledTimes(3),
+    )
+    expect(chaveDoEnvio(2)).not.toBe(chaveDoEnvio(0))
+  }, 60_000)
+
+  it('o servidor já tinha gravado esta saída: a tela diz que nada foi lançado de novo e leva a ela', async () => {
+    const u = userEvent.setup()
+    vi.mocked(api.registrarSaidaComChave).mockRejectedValue(
+      new api.ApiError(
+        409,
+        'Este envio já foi registrado (título nº 50).',
+        [],
+        undefined,
+        { id_titulo: 50 },
+      ),
+    )
+    desenhar()
+    await preencherComAnexos(u)
+    await u.click(screen.getByRole('button', { name: 'Registrar saída' }))
+    const resultado = await screen.findByRole('status')
+    expect(resultado).toHaveTextContent(
+      'Esta saída já estava registrada: “Material de limpeza da sede” (título #50). O mesmo pedido chegou duas vezes e nada foi lançado de novo.',
+    )
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(
+      screen.getByRole('link', { name: 'Ver em Saídas' }),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Descrição')).toHaveValue('')
+  }, 20_000)
+
   it('só oferece categorias de despesa analíticas e contas de banco ou caixa; passa no axe', async () => {
     const { container } = desenhar()
     await screen.findByRole('option', { name: /Material de limpeza/ })
@@ -166,7 +226,7 @@ describe('Registrar saída', () => {
     expect(
       screen.getByText('Anexe o comprovante do pagamento.'),
     ).toBeInTheDocument()
-    expect(api.registrarSaida).not.toHaveBeenCalled()
+    expect(api.registrarSaidaComChave).not.toHaveBeenCalled()
   })
 
   it('anexa a nota e o comprovante, registra a saída e mostra o resultado com o atalho para a lista', async () => {
@@ -180,8 +240,8 @@ describe('Registrar saída', () => {
     )
     expect(await screen.findByText('Nota fiscal: anexado.')).toBeInTheDocument()
     await u.click(screen.getByRole('button', { name: 'Registrar saída' }))
-    await waitFor(() => expect(api.registrarSaida).toHaveBeenCalledTimes(1))
-    expect(vi.mocked(api.registrarSaida).mock.calls[0]![0]).toEqual({
+    await waitFor(() => expect(api.registrarSaidaComChave).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(api.registrarSaidaComChave).mock.calls[0]![0]).toEqual({
       id_conta_contabil: 31,
       descricao: 'Material de limpeza da sede',
       valor: 123.45,
@@ -194,6 +254,7 @@ describe('Registrar saída', () => {
       id_centro_custo: undefined,
       nota_fiscal: '/uploads/comprovantes/nota.pdf',
       comprovante: '/uploads/comprovantes/pix.pdf',
+      chave_idempotencia: expect.any(String),
     })
     const resultado = await screen.findByRole('status')
     expect(resultado).toHaveTextContent(
@@ -221,15 +282,15 @@ describe('Registrar saída', () => {
     )
     await screen.findByText('Comprovante do pagamento: anexado.')
     await u.click(screen.getByRole('button', { name: 'Registrar saída' }))
-    await waitFor(() => expect(api.registrarSaida).toHaveBeenCalledTimes(1))
-    const enviado = vi.mocked(api.registrarSaida).mock.calls[0]![0]
+    await waitFor(() => expect(api.registrarSaidaComChave).toHaveBeenCalledTimes(1))
+    const enviado = vi.mocked(api.registrarSaidaComChave).mock.calls[0]![0]
     expect(enviado.id_associado).toBe(12)
     expect(enviado.id_fornecedor).toBeUndefined()
   })
 
   it('saída lançada muito depois do pagamento avisa que ficou marcada como lançamento tardio', async () => {
     const u = userEvent.setup()
-    vi.mocked(api.registrarSaida).mockResolvedValue({
+    vi.mocked(api.registrarSaidaComChave).mockResolvedValue({
       mensagem: 'Saída registrada.',
       id_titulo: 51,
       id_lancamento: 61,
@@ -253,7 +314,7 @@ describe('Registrar saída', () => {
 
   it('a recusa do servidor aparece no formulário, em português', async () => {
     const u = userEvent.setup()
-    vi.mocked(api.registrarSaida).mockRejectedValue(
+    vi.mocked(api.registrarSaidaComChave).mockRejectedValue(
       new Error(
         'Nenhum exercício contábil aberto. Abra um exercício antes de lançar.',
       ),

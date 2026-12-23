@@ -12,10 +12,12 @@ import {
   listarCentrosCusto,
   listarFornecedores,
   listarPlanoContas,
-  registrarSaida,
+  registrarSaidaComChave,
   type SaidaRegistrada,
+  tituloDoEnvioRepetido,
 } from '@/lib/api'
 import { registrarSaidaSchema } from '@/lib/schemas'
+import { novaChaveDeEnvio } from '@/lib/titulos'
 
 const FORMAS_DE_PAGAMENTO = [
   'Pix',
@@ -97,9 +99,11 @@ function Anexo({
 // comprovante, e o Conselho Fiscal confere depois, na Auditoria financeira. O reembolso é uma categoria, com o associado como quem recebeu.
 export function RegistrarSaidaPage() {
   const queryClient = useQueryClient()
-  const [rodada, setRodada] = useState(0)
+  // a chave do envio: a mesma quando a pessoa tenta de novo, outra (com o formulário limpo) depois que a saída está registrada
+  const [chave, setChave] = useState(novaChaveDeEnvio)
   const [registrada, setRegistrada] = useState<{
-    saida: SaidaRegistrada
+    idTitulo: number
+    saida: SaidaRegistrada | null // null: este envio já tinha sido registrado antes
     descricao: string
     mes: string
   } | null>(null)
@@ -125,9 +129,24 @@ export function RegistrarSaidaPage() {
   )
   const origens = (contas ?? []).filter((c) => c.tipo === 'Ativo')
 
+  function concluir(
+    v: z.infer<typeof registrarSaidaSchema>,
+    idTitulo: number,
+    saida: SaidaRegistrada | null,
+  ) {
+    setRegistrada({
+      idTitulo,
+      saida,
+      descricao: v.descricao,
+      mes: v.data_despesa.slice(0, 7),
+    })
+    setChave(novaChaveDeEnvio())
+    queryClient.invalidateQueries({ queryKey: ['titulos'] })
+  }
+
   const registrar = useMutation({
     mutationFn: (v: z.infer<typeof registrarSaidaSchema>) =>
-      registrarSaida({
+      registrarSaidaComChave({
         id_conta_contabil: v.id_conta_contabil,
         descricao: v.descricao,
         valor: v.valor,
@@ -144,17 +163,20 @@ export function RegistrarSaidaPage() {
           : undefined,
         nota_fiscal: v.nota_fiscal,
         comprovante: v.comprovante,
+        chave_idempotencia: chave,
       }),
-    onSuccess: (saida, v) => {
-      setRegistrada({
-        saida,
-        descricao: v.descricao,
-        mes: v.data_despesa.slice(0, 7),
-      })
-      setRodada((n) => n + 1)
-      queryClient.invalidateQueries({ queryKey: ['titulos'] })
-    },
+    onSuccess: (saida, v) => concluir(v, saida.id_titulo, saida),
   })
+
+  async function enviar(v: z.infer<typeof registrarSaidaSchema>) {
+    try {
+      await registrar.mutateAsync(v)
+    } catch (erro) {
+      const anterior = tituloDoEnvioRepetido(erro)
+      if (anterior === null) throw erro
+      concluir(v, anterior, null)
+    }
+  }
 
   return (
     <>
@@ -173,11 +195,11 @@ export function RegistrarSaidaPage() {
           className="mb-4 rounded-xl border border-green-600/40 bg-green-50 p-4 text-sm text-green-900"
         >
           <p className="font-medium">
-            Saída registrada: “{registrada.descricao}” (título #
-            {registrada.saida.id_titulo}, lançamento nº{' '}
-            {registrada.saida.numero_sequencial}).
+            {registrada.saida
+              ? `Saída registrada: “${registrada.descricao}” (título #${registrada.idTitulo}, lançamento nº ${registrada.saida.numero_sequencial}).`
+              : `Esta saída já estava registrada: “${registrada.descricao}” (título #${registrada.idTitulo}). O mesmo pedido chegou duas vezes e nada foi lançado de novo.`}
           </p>
-          {registrada.saida.lancamento_tardio && (
+          {registrada.saida?.lancamento_tardio && (
             <p className="mt-1 text-amber-800">
               Atenção: esta saída foi lançada{' '}
               {registrada.saida.dias_ate_o_lancamento} dias depois do pagamento.
@@ -197,7 +219,7 @@ export function RegistrarSaidaPage() {
 
       <section className="rounded-xl border border-border bg-card p-6">
         <FormShell<z.infer<typeof registrarSaidaSchema>>
-          key={rodada}
+          key={chave}
           schema={registrarSaidaSchema}
           defaultValues={{
             id_conta_contabil: 0,
@@ -210,7 +232,7 @@ export function RegistrarSaidaPage() {
             nota_fiscal: '',
             comprovante: '',
           }}
-          onSubmit={(v) => registrar.mutateAsync(v).then(() => undefined)}
+          onSubmit={enviar}
           className="grid gap-3 sm:grid-cols-2"
         >
           {(form) => {

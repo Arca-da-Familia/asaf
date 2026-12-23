@@ -6965,12 +6965,6 @@ export type SaidaRegistrada = {
   lancamento_tardio: boolean
 }
 
-export function registrarSaida(dados: DadosDaSaida): Promise<SaidaRegistrada> {
-  return apiFetch('/api/saidas/registrar', {
-    method: 'POST',
-    body: JSON.stringify(dados),
-  })
-}
 
 // ---- Filiação proposta por 3 sócios (v5.4h, Estatuto Art. 12, par. único VI) e o sino do painel.
 export type PedidoParaPropor = {
@@ -7437,7 +7431,7 @@ export function registrarEntrada(
 
 export function registrarSaidaComChave(
   dados: Omit<DadosDaSaida, 'valor'> & {
-    valor: string
+    valor: number | string
     chave_idempotencia: string
   },
 ): Promise<SaidaRegistrada> {
