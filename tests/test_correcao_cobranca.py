@@ -476,3 +476,70 @@ def test_c4_familia_em_que_ninguem_foi_cobrado_vira_aviso_com_a_lista(client, au
         assert da_categoria == {*casal, filho_do_isento, neto_do_isento}
         assert [a for a in resultado["avisos"] if "ninguém da família foi cobrado em 01/2076" in a]
     assert [len(_titulos(db, a)) for a in (titular, dependente, neto)] == [1, 0, 0]
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# C8 - regras de dinheiro da cobrança que não tinham teste (a Auditoria do lote está no C7)
+# ---------------------------------------------------------------------------------------------------------------------------------------
+def test_c8_o_ultimo_mes_do_semestre_absorve_o_arredondamento(client, auth_headers, db, exercicios):
+    cenario = _semestre_pago(client, auth_headers, db, exercicios, "88", "2075-01", valor_semestre=542)  # 542 / 6 não é exato
+    reconhecidos = _reconhecidos(_gerar(client, auth_headers, "2075-06"), cenario["id_titulo"])
+    assert [valor for _, valor in reconhecidos] == [Decimal("90.33")] * 5 + [Decimal("90.35")]
+    assert (_credito_menos_debito(db, cenario["receita"]), _credito_menos_debito(db, cenario["passivo"])) == (542, 0)
+
+
+def test_c8_o_titulo_do_semestre_para_antes_de_um_mes_ja_cobrado(client, auth_headers, db):
+    cenario = _mensal_e_semestral(client, auth_headers, "89")
+    associado = _associado(client, auth_headers, cenario["categoria"])
+    _gerar(client, auth_headers, "2074-04")  # abril já cobrado, no plano mensal
+    _escolher(client, auth_headers, associado, "Semestral")
+    assert [(d["valor"], d["periodo"]) for d in _do(_gerar(client, auth_headers, "2074-02"), associado)] == [(180.0, "02/2074 a 03/2074")]
+
+
+@pytest.mark.parametrize("situacao", ["Desligado", "Licenciado", "Suspenso (Estatuto)"])
+def test_c8_desligado_licenciado_e_suspenso_nao_sao_cobrados_nem_no_lote_nem_adiantado(client, auth_headers, db, situacao):
+    from app.models.associados import Associado
+
+    cenario = _mensal_e_semestral(client, auth_headers, {"Desligado": "91", "Licenciado": "92", "Suspenso (Estatuto)": "93"}[situacao])
+    _campanha(client, auth_headers, cenario["passivo"])
+    associado, ativo = _associado(client, auth_headers, cenario["categoria"]), _associado(client, auth_headers, cenario["categoria"])
+    db.query(Associado).filter(Associado.id_associado == associado).update({"status_arrolamento": situacao})
+    db.commit()
+    previa = _gerar(client, auth_headers, "2073-01", confirmar=False)
+    assert (_do(previa, associado), len(_do(previa, ativo))) == ([], 1)
+    r = client.post(ROTA_BLOCO, json={"id_associado": associado, "id_plano_contribuicao": cenario["id_mensal"], "competencia_inicio": "2073-01"}, headers=auth_headers)
+    assert r.status_code == 400 and "não é elegível para cobrança" in r.json()["detail"], r.text
+    assert _titulos(db, associado) == []
+
+
+def test_c8_o_pagamento_antecipado_gerado_deixa_linha_na_auditoria(client, auth_headers, db):
+    from app.models.core import AuditLog
+
+    cenario = _mensal_e_semestral(client, auth_headers, "94")
+    _campanha(client, auth_headers, cenario["passivo"])
+    associado = _associado(client, auth_headers, cenario["categoria"])
+    r = client.post(ROTA_BLOCO, json={"id_associado": associado, "id_plano_contribuicao": cenario["id_mensal"], "competencia_inicio": "2072-01"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    linhas = db.query(AuditLog).filter(AuditLog.acao == "GERACAO_COBRANCA_BLOCO", AuditLog.id_registro_afetado == r.json()["id_titulo"]).count()
+    db.rollback()
+    assert linhas == 1
+
+
+def test_c8_so_a_tesouraria_gera_cobranca_e_mexe_em_plano_isencao_e_campanha(client, auth_headers, db):
+    cenario = _mensal_e_semestral(client, auth_headers, "95")
+    associado = _associado(client, auth_headers, cenario["categoria"])
+    plano = f"/api/planos-contribuicao/{cenario['id_mensal']}"
+    escritas = [
+        ("POST", "/api/planos-contribuicao/", {"categoria": "X", "descricao": "Plano", "periodicidade": "Mensal", "dia_vencimento": 10, "id_conta_contabil": cenario["receita"], "valor_inicial": 1}),
+        ("PUT", f"{plano}/ativo?ativo=false", None),
+        ("POST", f"{plano}/reajustar", {"valor": 1, "data_vigencia_inicio": "2098-01-01T00:00:00", "motivo": "Reajuste"}),
+        ("POST", "/api/isencoes-contribuicao/", {"id_associado": associado, "motivo": "Isenção", "percentual_desconto": 100}),
+        ("POST", "/api/campanhas-desconto-antecipado/", {"percentual_desconto": 99, "quantidade_meses": 6, "meses_gatilho": [1, 7], "id_conta_contabil_receita_diferida": cenario["passivo"]}),
+        ("POST", ROTA_BLOCO, {"id_associado": associado, "id_plano_contribuicao": cenario["id_mensal"], "competencia_inicio": "2072-01"}),
+        ("POST", ROTA_LOTE, {"competencia": "2072-01", "confirmar": True}),
+        ("POST", "/api/negociacoes-divida/", {"id_associado": associado, "ids_titulos_originais": [1], "quantidade_parcelas": 2, "termo": "Termo de teste"}),
+    ]
+    for permissao in ("financeiro_auditar", "associados", "documentos"):
+        cabecalho = _headers(_criar_usuario_com_permissao(db, permissao))
+        assert [client.request(metodo, rota, json=corpo, headers=cabecalho).status_code for metodo, rota, corpo in escritas] == [403] * len(escritas), permissao
+    assert [client.request(metodo, rota, json=corpo).status_code for metodo, rota, corpo in escritas] == [401] * len(escritas)
