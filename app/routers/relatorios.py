@@ -2,9 +2,9 @@
 padrão de autenticação/auditoria de todo o financeiro (`exigir_permissao("financeiro")`,
 `registrar_auditoria` na geração da prestação de contas - os demais relatórios são só leitura)."""
 from datetime import datetime
-from typing import Optional
+from typing import Annotated, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -15,6 +15,8 @@ from app.security import exigir_alguma_permissao, exigir_permissao
 from app.services import contas_publicas, documentos_institucionais, relatorio_anual, relatorios
 
 router = APIRouter()
+# os mesmos limites de quem abre um exercício: um ano fora disso não existe no sistema, e é recusado com 422 antes de virar data
+_AnoNoEndereco = Annotated[int, Path(ge=2000, le=2200)]
 _permissao_financeiro = exigir_permissao("financeiro")
 # v5.7e: quem audita (Conselho Fiscal) LÊ os relatórios; gerar a prestação de contas continua só de quem opera
 _permissao_leitura_financeira = exigir_alguma_permissao("financeiro", "financeiro_auditar")
@@ -98,12 +100,12 @@ def gerar_prestacao_endpoint(dados: PrestacaoDeContasCriar, request: Request, db
 # v6.3b - AS CONTAS DO EXERCÍCIO NO SITE (depois da aprovação em Assembleia)
 # ==========================================
 @router.get("/api/prestacoes-de-contas/{ano}/no-site", summary="As contas do exercício no site: aprovadas pela Assembleia? há documento em preparo ou publicado?")
-def contas_no_site(ano: int, db: Session = Depends(get_db), _usuario=Depends(_permissao_contas_no_site)):
+def contas_no_site(ano: _AnoNoEndereco, db: Session = Depends(get_db), _usuario=Depends(_permissao_contas_no_site)):
     return contas_publicas.situacao_no_site(db, ano)
 
 
 @router.post("/api/prestacoes-de-contas/{ano}/publicar-no-site", summary="Preparar as contas do exercício para o site (gerado dos lançamentos; só depois da aprovação em Assembleia)")
-def preparar_contas_no_site(ano: int, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_contas_no_site)):
+def preparar_contas_no_site(ano: _AnoNoEndereco, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_contas_no_site)):
     doc, acao = contas_publicas.preparar(db, usuario, ano)
     if acao != "JA_EM_REVISAO":
         registrar_auditoria(
@@ -121,12 +123,12 @@ class ApresentacaoDoRelatorio(BaseModel):
 
 
 @router.get("/api/relatorios-anuais/{ano}/no-site", summary="O relatório anual no site: o ano já acabou? há documento em preparo ou publicado?")
-def relatorio_anual_no_site(ano: int, db: Session = Depends(get_db), _usuario=Depends(_permissao_contas_no_site)):
+def relatorio_anual_no_site(ano: _AnoNoEndereco, db: Session = Depends(get_db), _usuario=Depends(_permissao_contas_no_site)):
     return relatorio_anual.situacao_no_site(db, ano)
 
 
 @router.post("/api/relatorios-anuais/{ano}/preparar", summary="Montar o relatório anual de atividades (números do sistema; só de ano encerrado)")
-def preparar_relatorio_anual(ano: int, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_contas_no_site)):
+def preparar_relatorio_anual(ano: _AnoNoEndereco, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_contas_no_site)):
     doc, acao = relatorio_anual.preparar(db, usuario, ano)
     if acao != "JA_EM_REVISAO":
         registrar_auditoria(
@@ -137,7 +139,7 @@ def preparar_relatorio_anual(ano: int, request: Request, db: Session = Depends(g
 
 
 @router.put("/api/relatorios-anuais/{ano}/apresentacao", summary="Escrever a apresentação da diretoria no relatório anual em rascunho (conferida como o resto)")
-def escrever_apresentacao(ano: int, dados: ApresentacaoDoRelatorio, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_contas_no_site)):
+def escrever_apresentacao(ano: _AnoNoEndereco, dados: ApresentacaoDoRelatorio, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_contas_no_site)):
     doc, novos, corpo, sha256 = relatorio_anual.conferir_apresentacao(db, ano, dados.apresentacao)
     # quem escreveu esta apresentação fica na Auditoria ANTES do texto ser gravado (e por isso não aprova a publicação desta versão); o SHA-256 diz o
     # que foi escrito. Se a Auditoria falhar, o texto não é gravado.
