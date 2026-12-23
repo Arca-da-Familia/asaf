@@ -21,6 +21,7 @@ concurrency:
 
 jobs:
   lembretes-de-mensalidade:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -89,8 +90,15 @@ jobs:
           echo "SMTP_SENHA=$SMTP_SENHA" >> "$GITHUB_ENV"
           echo "SMTP_REMETENTE=$SMTP_REMETENTE" >> "$GITHUB_ENV"
 
+      # O link "não quero mais receber" de cada e-mail é assinado com o JWT_SECRET, a mesma chave das sessões do sistema: ela é lida SÓ aqui, mascarada antes de
+      # qualquer uso, e nunca vai para o $GITHUB_ENV, para outro passo nem para um argumento. Sem ela nada é enviado. Teste: tests/test_tarefas_segredos_dos_pipelines.py.
       - name: Enviar os lembretes de mensalidade do dia
-        run: PYTHONPATH=. python scripts/enviar_lembretes_de_mensalidade.py
+        run: |
+          JWT_SECRET=$(az keyvault secret show --vault-name kv-asaf-arca --name JWT-SECRET --query value -o tsv) || JWT_SECRET=""
+          if [ -z "$JWT_SECRET" ]; then echo "::error::O segredo JWT-SECRET não veio do cofre: nenhum e-mail foi enviado."; exit 1; fi
+          echo "::add-mask::$JWT_SECRET"
+          export JWT_SECRET
+          PYTHONPATH=. python scripts/enviar_lembretes_de_mensalidade.py
 
       - name: Fechar o banco para esta máquina (apaga a regra temporária)
         if: always()

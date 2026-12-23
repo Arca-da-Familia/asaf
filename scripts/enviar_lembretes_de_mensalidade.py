@@ -4,14 +4,19 @@
 Sai com 1 se a rodada parou por falha da conta ou da conexão de e-mail (quem roda precisa saber); a pausa pedida pelo servidor para a rodada sem alarme (a de amanhã
 recupera); recusa de um endereço só conta como falha e o lote segue.
 
-Uso: `python scripts/enviar_lembretes_de_mensalidade.py` a partir da raiz do repositório, com `DATABASE_URL` e as variáveis `SMTP_*` no ambiente."""
+Uso: `python scripts/enviar_lembretes_de_mensalidade.py` a partir da raiz do repositório, com `DATABASE_URL`, `SMTP_*` e `JWT_SECRET` no ambiente (o link de
+descadastro de cada e-mail é assinado com ele: sem ele o roteiro sai com 1 antes do primeiro e-mail)."""
 import sys
 
+from app import security
 from app.database import SessaoLocal
 from app.services import lembretes
 
 
 def main() -> int:
+    if not security.JWT_SECRET:
+        print("[lembretes] JWT_SECRET ausente no ambiente: nada foi enviado")
+        return 1
     db = SessaoLocal()
     try:
         resultado = lembretes.rodada_de_lembretes(db)

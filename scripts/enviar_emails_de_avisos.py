@@ -5,14 +5,19 @@ contra o banco, com os segredos SMTP_* no ambiente.
 Sai com 1 quando não consegue conectar ao servidor de e-mail ou quando ele recusa o REMETENTE (configuração: quem roda precisa saber); recusa de um endereço é registrada no
 aviso e não derruba a rodada.
 
-Uso: `python scripts/enviar_emails_de_avisos.py` a partir da raiz do repositório, com `DATABASE_URL` e `SMTP_*` no ambiente."""
+Uso: `python scripts/enviar_emails_de_avisos.py` a partir da raiz do repositório, com `DATABASE_URL`, `SMTP_*` e `JWT_SECRET` no ambiente (o link de descadastro de cada
+e-mail é assinado com ele: sem ele o roteiro sai com 1 antes de pegar qualquer entrega)."""
 import sys
 
+from app import security
 from app.database import SessaoLocal
 from app.services import envio_de_avisos
 
 
 def main() -> int:
+    if not security.JWT_SECRET:
+        print("[enviar-emails-de-avisos] JWT_SECRET ausente no ambiente: nada foi enviado")
+        return 1
     db = SessaoLocal()
     try:
         resultado = envio_de_avisos.enviar_pendentes(db)
