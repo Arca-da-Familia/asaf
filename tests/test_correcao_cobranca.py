@@ -52,6 +52,15 @@ def _associado(client, auth_headers, categoria, forma="Mensal"):
     return id_associado
 
 
+def _campanha(client, auth_headers, passivo):
+    """10% de desconto em 6 meses adiantados, a partir de janeiro ou julho."""
+    r = client.post("/api/campanhas-desconto-antecipado/", json={
+        "percentual_desconto": 10, "quantidade_meses": 6, "meses_gatilho": [1, 7], "id_conta_contabil_receita_diferida": passivo,
+        "motivo": "Campanha de teste",
+    }, headers=auth_headers)
+    assert r.status_code == 200, r.text
+
+
 def _contar_auditoria(db, acao, trecho):
     from app.models.core import AuditLog
 
@@ -254,3 +263,71 @@ def test_c6_recusa_da_contabilidade_vira_aviso_e_nao_derruba_a_cobranca(client, 
     from app.models.financeiro import PlanoDeContas
     db.query(PlanoDeContas).filter(PlanoDeContas.codigo_contabil == "3.2.9677.1").delete()
     db.commit()
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# C3 - o título cancelado não cobre mês nenhum: quem foi desligado e voltou é cobrado de novo, uma vez só
+# ---------------------------------------------------------------------------------------------------------------------------------------
+def _desligar_e_readmitir(client, auth_headers, id_associado, cancelados):
+    r = client.post(f"/api/associados/{id_associado}/desligar", json={"motivo": "PEDIDO_VOLUNTARIO", "data_efetiva": str(date.today())}, headers=auth_headers)
+    assert r.status_code == 200 and r.json()["titulos_cancelados"] == cancelados, r.text
+    r = client.post(f"/api/associados/{id_associado}/readmitir", json={}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+
+
+def _resumo(db, id_associado):
+    return [(t.competencia, t.competencia_fim, t.valor_original, t.saldo_devedor, t.status) for t in _titulos(db, id_associado)]
+
+
+def test_c3_quem_volta_paga_o_resto_do_semestre(client, auth_headers, db):
+    cenario = _mensal_e_semestral(client, auth_headers, "78")
+    associado = _associado(client, auth_headers, cenario["categoria"], "Semestral")
+    _gerar(client, auth_headers, "2088-01")
+    _desligar_e_readmitir(client, auth_headers, associado, cancelados=1)
+
+    marco = _gerar(client, auth_headers, "2088-03")
+    assert [(d["valor"], d["periodo"]) for d in _do(marco, associado)] == [(360.0, "03/2088 a 06/2088")]
+    assert _do(_gerar(client, auth_headers, "2088-03"), associado) == [], "rodar de novo não cobra outra vez"
+    assert _do(_gerar(client, auth_headers, "2088-04"), associado) == [], "abril está no título do resto do semestre"
+    assert _resumo(db, associado) == [("2088-01", "2088-06", 540, 540, "Cancelado"), ("2088-03", "2088-06", 360, 360, "Pendente")]
+
+
+@pytest.mark.parametrize("forma,competencia,fim,valor", [("Mensal", "2088-08", None, 100), ("Semestral", "2088-07", "2088-12", 540)])
+def test_c3_quem_volta_no_mesmo_mes_tem_a_cobranca_cancelada_de_volta(client, auth_headers, db, forma, competencia, fim, valor):
+    """Há um só título por associado, plano e mês: a cobrança do mesmo mês é a mesma, que volta a valer (nunca erro para o lote todo)."""
+    cenario = _mensal_e_semestral(client, auth_headers, "79" if forma == "Mensal" else "80")
+    associado = _associado(client, auth_headers, cenario["categoria"], forma)
+    vizinho = _associado(client, auth_headers, cenario["categoria"])
+    _gerar(client, auth_headers, competencia)
+    [antes] = [t.id_titulo for t in _titulos(db, associado)]
+    _desligar_e_readmitir(client, auth_headers, associado, cancelados=1)
+
+    assert [d["valor"] for d in _do(_gerar(client, auth_headers, competencia), associado)] == [valor]
+    assert _resumo(db, associado) == [(competencia, fim, valor, valor, "Pendente")]
+    assert [t.id_titulo for t in _titulos(db, associado)] == [antes]
+    assert len(_titulos(db, vizinho)) == 1
+
+
+def test_c3_o_que_ja_tinha_sido_pago_continua_abatido_quando_a_cobranca_volta(client, auth_headers, db, exercicios):
+    exercicios.abrir(date.today().year)
+    cenario = _mensal_e_semestral(client, auth_headers, "81")
+    caixa = _criar_conta(client, auth_headers, "1.1.9681", "Caixa da correção 81", tipo="Ativo")
+    associado = _associado(client, auth_headers, cenario["categoria"])
+    _gerar(client, auth_headers, "2088-09")
+    [titulo] = _titulos(db, associado)
+    _baixar(client, auth_headers, titulo.id_titulo, 30, caixa)
+    _desligar_e_readmitir(client, auth_headers, associado, cancelados=1)
+    _gerar(client, auth_headers, "2088-09")
+    assert _resumo(db, associado) == [("2088-09", None, 100, 70, "Pendente")]
+
+
+def test_c3_pagamento_antecipado_volta_a_ser_possivel_depois_do_desligamento(client, auth_headers, db):
+    cenario = _mensal_e_semestral(client, auth_headers, "82")
+    _campanha(client, auth_headers, cenario["passivo"])
+    associado = _associado(client, auth_headers, cenario["categoria"])
+    pedido = {"id_associado": associado, "id_plano_contribuicao": cenario["id_mensal"], "competencia_inicio": "2085-07"}
+    assert client.post(ROTA_BLOCO, json=pedido, headers=auth_headers).status_code == 200
+    _desligar_e_readmitir(client, auth_headers, associado, cancelados=1)
+    r = client.post(ROTA_BLOCO, json=pedido, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert _resumo(db, associado) == [("2085-07", "2085-12", 540, 540, "Pendente")]

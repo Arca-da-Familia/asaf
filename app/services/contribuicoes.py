@@ -27,6 +27,10 @@ from app.services import contabilidade
 # de geração).
 STATUS_ELEGIVEIS_PARA_COBRANCA = {"Ativo - Em Dia", "Ativo - Inadimplente", "Em Experiência"}
 
+# Título que já cobre os meses dele para a contribuição: qualquer um de um plano, menos o cancelado (o desligamento cancela o que não venceu; quem volta
+# é cobrado de novo). O renegociado cobre: a dívida passou para as parcelas, que ficam sem plano e por isso não contam aqui.
+COBRE_A_CONTRIBUICAO = (TituloFinanceiro.id_plano_contribuicao.isnot(None), TituloFinanceiro.status.is_distinct_from("Cancelado"))
+
 
 def _mes_ano(competencia: str) -> tuple[int, int]:
     try:
@@ -139,6 +143,22 @@ def _meses_gatilho(campanha: CampanhaDescontoAntecipado) -> set[int]:
     return {int(m) for m in campanha.meses_gatilho.split(",") if m.strip()}
 
 
+def _gravar_titulo_de_contribuicao(db: Session, cancelado: Optional[TituloFinanceiro], **campos) -> TituloFinanceiro:
+    """Grava a cobrança. Se já existe uma CANCELADA do mesmo associado, plano e mês (`cancelado`), é ela que volta a valer, com os dados de agora: há
+    um só título por associado, plano e mês (`uq_titulo_cobranca_por_competencia`). O que já tinha sido pago nela continua abatido."""
+    if cancelado is None:
+        titulo = TituloFinanceiro(**campos, saldo_devedor=campos["valor_original"], status="Pendente")
+        db.add(titulo)
+        return titulo
+    pago = cancelado.valor_original - cancelado.saldo_devedor
+    for campo, valor in campos.items():
+        setattr(cancelado, campo, valor)
+    cancelado.valor_original = max(campos["valor_original"], pago)
+    cancelado.saldo_devedor = cancelado.valor_original - pago
+    cancelado.status = "Pendente" if cancelado.saldo_devedor > 0 else "Pago"
+    return cancelado
+
+
 def gerar_cobranca_bloco(
     db: Session, *, id_associado: int, id_plano_contribuicao: int, competencia_inicio: str, id_usuario: Optional[int] = None,
 ) -> TituloFinanceiro:
@@ -171,6 +191,7 @@ def gerar_cobranca_bloco(
         .filter(
             TituloFinanceiro.id_associado == id_associado,
             TituloFinanceiro.id_plano_contribuicao == id_plano_contribuicao,
+            *COBRE_A_CONTRIBUICAO,
             TituloFinanceiro.competencia <= competencia_fim,
             (TituloFinanceiro.competencia_fim.is_(None) & (TituloFinanceiro.competencia >= competencia_inicio))
             | (TituloFinanceiro.competencia_fim.isnot(None) & (TituloFinanceiro.competencia_fim >= competencia_inicio)),
@@ -191,17 +212,21 @@ def gerar_cobranca_bloco(
     if valor_final <= 0:
         raise HTTPException(status_code=400, detail="Valor do bloco ficaria zero ou negativo (isenção + desconto somados excedem 100%).")
 
-    titulo = TituloFinanceiro(
+    cancelado = db.query(TituloFinanceiro).filter(
+        TituloFinanceiro.id_associado == id_associado, TituloFinanceiro.id_plano_contribuicao == plano.id_plano,
+        TituloFinanceiro.competencia == competencia_inicio, TituloFinanceiro.status == "Cancelado",
+    ).first()
+    titulo = _gravar_titulo_de_contribuicao(
+        db, cancelado,
         tipo_titulo="A Receber", id_conta_contabil=campanha.id_conta_contabil_receita_diferida,
         id_associado=id_associado,
         descricao=f"{plano.descricao} — bloco de {campanha.quantidade_meses} meses ({competencia_inicio} a {competencia_fim}), desconto de {campanha.percentual_desconto}% por pagamento antecipado",
-        valor_original=valor_final, saldo_devedor=valor_final,
+        valor_original=valor_final,
         data_vencimento=data_vencimento_da_competencia(competencia_inicio, plano.dia_vencimento),
-        status="Pendente", id_plano_contribuicao=plano.id_plano,
+        id_plano_contribuicao=plano.id_plano,
         competencia=competencia_inicio, competencia_fim=competencia_fim,
         id_campanha_desconto_antecipado=campanha.id_campanha,
     )
-    db.add(titulo)
     db.commit()
     db.refresh(titulo)
     return titulo
@@ -354,7 +379,7 @@ def _meses_cobertos(db: Session, id_associado: int, inicio: str, fim: str) -> se
         db.query(TituloFinanceiro)
         .filter(
             TituloFinanceiro.id_associado == id_associado,
-            TituloFinanceiro.id_plano_contribuicao.isnot(None),
+            *COBRE_A_CONTRIBUICAO,
             TituloFinanceiro.competencia.isnot(None),
             TituloFinanceiro.competencia <= fim,
         )
@@ -438,8 +463,12 @@ def gerar_cobrancas(
     # do mês não ganha um segundo título do mesmo mês).
     chaves_existentes = {
         t.id_associado
+        for t in db.query(TituloFinanceiro).filter(TituloFinanceiro.competencia == competencia, *COBRE_A_CONTRIBUICAO).all()
+    }
+    cancelados = {
+        (t.id_associado, t.id_plano_contribuicao): t
         for t in db.query(TituloFinanceiro).filter(
-            TituloFinanceiro.competencia == competencia, TituloFinanceiro.id_plano_contribuicao.isnot(None),
+            TituloFinanceiro.competencia == competencia, TituloFinanceiro.id_plano_contribuicao.isnot(None), TituloFinanceiro.status == "Cancelado",
         ).all()
     }
     # v3.2.3 - associado com um título-bloco (pagamento antecipado, ver `gerar_cobranca_bloco`, ou o título do semestre, v9.6a) cuja janela
@@ -448,6 +477,7 @@ def gerar_cobrancas(
     cobertos_por_bloco = {
         t.id_associado
         for t in db.query(TituloFinanceiro).filter(
+            *COBRE_A_CONTRIBUICAO,
             TituloFinanceiro.competencia_fim.isnot(None),
             TituloFinanceiro.competencia <= competencia,
             TituloFinanceiro.competencia_fim >= competencia,
@@ -524,15 +554,16 @@ def gerar_cobrancas(
         total_gerados += 1
 
         if confirmar:
-            db.add(TituloFinanceiro(
+            _gravar_titulo_de_contribuicao(
+                db, cancelados.get((associado.id_associado, plano.id_plano)),
                 tipo_titulo="A Receber",
                 id_conta_contabil=plano.id_conta_contabil if competencia_fim is None else plano.id_conta_contabil_receita_diferida,
                 id_associado=associado.id_associado,
                 descricao=descricao,
-                valor_original=valor_final, saldo_devedor=valor_final,
-                data_vencimento=data_vencimento, status="Pendente",
+                valor_original=valor_final, data_vencimento=data_vencimento,
                 id_plano_contribuicao=plano.id_plano, competencia=competencia_inicio, competencia_fim=competencia_fim,
-            ))
+                id_campanha_desconto_antecipado=None,
+            )
 
     # o aviso não leva nome (a rotina do dia 1 o grava no log); quem são vai em `associados_sem_plano`, para a tela
     associados_sem_plano: list[dict] = []
