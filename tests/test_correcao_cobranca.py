@@ -418,3 +418,31 @@ def test_c9_competencia_longe_de_hoje_e_recusada(client, auth_headers, monkeypat
         for outra in (rota, "/api/contas-a-pagar-recorrentes/gerar/"):
             r = client.post(outra, json={"competencia": "0000-01", campo: "0000-01", "confirmar": confirmar, **resto}, headers=auth_headers)
             assert r.status_code == 400 and "Competência inválida" in r.json()["detail"], (outra, r.text)
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# C2 - o pagamento antecipado com desconto: só o plano mensal da categoria do associado, e nunca um mês já cobrado (em qualquer plano)
+# ---------------------------------------------------------------------------------------------------------------------------------------
+def test_c2_pagamento_antecipado_so_com_o_plano_mensal_da_categoria_e_sem_mes_repetido(client, auth_headers, db):
+    cenario = _mensal_e_semestral(client, auth_headers, "86")
+    _campanha(client, auth_headers, cenario["passivo"])
+    outra = _plano(client, auth_headers, categoria=f"Outra{cenario['categoria']}", periodicidade="Mensal", valor=30, conta_receita=cenario["receita"])
+    associado = _associado(client, auth_headers, cenario["categoria"], "Semestral")
+
+    def bloco(id_plano, competencia):
+        return client.post(ROTA_BLOCO, json={"id_associado": associado, "id_plano_contribuicao": id_plano, "competencia_inicio": competencia}, headers=auth_headers)
+
+    r = bloco(cenario["id_semestral"], "2077-01")
+    assert r.status_code == 400 and "escolha o plano mensal" in r.json()["detail"], r.text
+    r = bloco(outra, "2077-01")
+    assert r.status_code == 400 and "é da categoria" in r.json()["detail"], r.text
+
+    _gerar(client, auth_headers, "2077-01")  # o título do semestre, no plano semestral
+    r = bloco(cenario["id_mensal"], "2077-01")
+    assert r.status_code == 400 and "Já existe título" in r.json()["detail"], r.text
+    assert _resumo(db, associado) == [("2077-01", "2077-06", 540, 540, "Pendente")]
+
+    # e o contrário: depois do bloco, nem a cobrança do mês nem a do semestre repetem o que ele cobre
+    assert bloco(cenario["id_mensal"], "2077-07").status_code == 200
+    assert _do(_gerar(client, auth_headers, "2077-07"), associado) == []
+    assert _resumo(db, associado)[1] == ("2077-07", "2077-12", 540, 540, "Pendente")

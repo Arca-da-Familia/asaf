@@ -192,6 +192,11 @@ def gerar_cobranca_bloco(
         raise HTTPException(status_code=404, detail="Associado não encontrado.")
     if associado.status_arrolamento not in STATUS_ELEGIVEIS_PARA_COBRANCA:
         raise HTTPException(status_code=400, detail=f"Associado com status '{associado.status_arrolamento}' não é elegível para cobrança.")
+    if plano.categoria != associado.categoria:
+        raise HTTPException(status_code=400, detail=f"O plano {plano.descricao} é da categoria {plano.categoria}, e este associado é da categoria {associado.categoria}.")
+    if meses_da_periodicidade(plano.periodicidade) != 1:
+        # a conta abaixo é o valor do MÊS vezes os meses da campanha: o plano de vários meses já tem o valor próprio do período
+        raise HTTPException(status_code=400, detail="O pagamento antecipado com desconto parte do valor mensal: escolha o plano mensal da categoria do associado.")
 
     data_referencia = data_vencimento_da_competencia(competencia_inicio, 1)
     campanha = campanha_vigente(db, data_referencia)
@@ -206,8 +211,7 @@ def gerar_cobranca_bloco(
         db.query(TituloFinanceiro)
         .filter(
             TituloFinanceiro.id_associado == id_associado,
-            TituloFinanceiro.id_plano_contribuicao == id_plano_contribuicao,
-            *COBRE_A_CONTRIBUICAO,
+            *COBRE_A_CONTRIBUICAO,  # em qualquer plano: o mesmo mês nunca é cobrado duas vezes
             TituloFinanceiro.competencia <= competencia_fim,
             (TituloFinanceiro.competencia_fim.is_(None) & (TituloFinanceiro.competencia >= competencia_inicio))
             | (TituloFinanceiro.competencia_fim.isnot(None) & (TituloFinanceiro.competencia_fim >= competencia_inicio)),
