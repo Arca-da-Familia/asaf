@@ -16,8 +16,9 @@ import {
 // "Painel de gráficos com filtros e 'Personalizar'", no celular "Assuntos que abrem e fecham"; `fin-apresentar` "Um gráfico por vez, como slides").
 // Pelas telas da homologação:
 //  1. o Tesoureiro: o painel (os 4 números batendo com GET /api/financeiro/painel, os 4 gráficos do padrão), os filtros pedindo ao servidor só aquela
-//     parte, "Ver a tabela" levando ao relatório completo com o mesmo período, o "Personalizar" (só desta vez) e o Modo apresentação: um assunto por
-//     tela, setas do teclado, os pontos, o atraso só em números por tempo de atraso e o Esc saindo;
+//     parte, "Ver a tabela" levando ao relatório completo com o mesmo período e os mesmos filtros (e os mesmos números), o "Personalizar" (só desta
+//     vez) e o Modo apresentação: um assunto por tela, setas do teclado, os pontos, o atraso só em números por tempo de atraso e o Esc saindo. No
+//     tamanho do notebook (1280x800 e 1366x768), nada rola de lado e os quatro assuntos cabem na janela; no papel não vão o menu nem a barra do alto;
 //  2. o Conselho Fiscal (só audita): o mesmo painel, as tabelas e a apresentação; quem não tem o Financeiro (a Secretária) é recusado na tela e na rota;
 //  3. no celular: os assuntos abrem e fecham, nada rola de lado e a apresentação explica que é para o notebook.
 // Nada é gravado: o robô só lê e navega (a leitura dos relatórios não vai para a Auditoria; quem abre a Auditoria geral é só o Presidente).
@@ -112,6 +113,29 @@ async function semRolagemLateral(page: Page, onde: string) {
   ).toBeLessThanOrEqual(larguras.tela)
 }
 
+/** Na apresentação, a página não rola e "Anterior", os pontos e "Próximo" ficam dentro da janela. */
+async function cabeNaJanela(page: Page, onde: string) {
+  const medidas = await page.evaluate(() => {
+    const assunto = document.querySelector('[aria-roledescription="assunto"]')!
+    return {
+      pagina: document.documentElement.scrollHeight,
+      janela: window.innerHeight,
+      sobraNoCartao: assunto.scrollHeight - assunto.clientHeight,
+    }
+  })
+  expect(medidas.pagina, `${onde}: a página não rola`).toBeLessThanOrEqual(
+    medidas.janela,
+  )
+  expect(
+    medidas.sobraNoCartao,
+    `${onde}: o assunto cabe inteiro no cartão`,
+  ).toBeLessThanOrEqual(1)
+  await expect(
+    page.getByRole('navigation', { name: 'Assuntos da apresentação' }),
+    onde,
+  ).toBeInViewport({ ratio: 1 })
+}
+
 async function semViolacoesDoAxe(page: Page, onde: string) {
   // as cores do menu mudam com uma transição curta (150 ms) ao trocar de tela: o contraste é medido depois dela
   await page.waitForTimeout(400)
@@ -203,7 +227,35 @@ test('1. o Tesoureiro: o painel, os filtros, "Ver a tabela", o Personalizar e o 
       (u) => u.searchParams.get('id_centro_custo') === String(centro.id),
     )
     await page.getByLabel('Destinação').selectOption(String(centro.id))
-    await conferirNumeros(page, await lerPainel(await doCentro))
+    const soDoCentro = await lerPainel(await doCentro)
+    await conferirNumeros(page, soDoCentro)
+    // a tabela do gráfico leva os mesmos filtros e soma o mesmo que ele
+    const daTabela = page.waitForResponse(
+      (r) =>
+        new URL(r.url()).pathname === '/api/relatorios/receitas-despesas' &&
+        r.status() === 200,
+    )
+    await page
+      .getByRole('link', { name: 'Ver a tabela: Entradas e saídas por mês' })
+      .click()
+    const resposta = await daTabela
+    expect(new URL(resposta.url()).searchParams.get('id_centro_custo')).toBe(
+      String(centro.id),
+    )
+    const linhas = (await resposta.json()) as {
+      tipo: string
+      valor_periodo: number
+    }[]
+    const somar = (tipo: string) =>
+      linhas
+        .filter((l) => l.tipo === tipo)
+        .reduce((s, l) => s + l.valor_periodo, 0)
+    expect(somar('Receita')).toBeCloseTo(soDoCentro.numeros.entrou, 2)
+    expect(somar('Despesa')).toBeCloseTo(soDoCentro.numeros.saiu, 2)
+    await expect(page.getByText(/^Só os lançamentos de/)).toBeVisible()
+    await ver(page, info, 'relatorios: a tabela com os filtros do grafico')
+    await page.goBack()
+    await conferirNumeros(page, soDoCentro)
   }
   await page.getByRole('button', { name: 'Limpar filtros' }).first().click()
   await expect(page).toHaveURL(/\/financeiro\/relatorios$/)
@@ -222,6 +274,13 @@ test('1. o Tesoureiro: o painel, os filtros, "Ver a tabela", o Personalizar e o 
   await expect(
     page.getByRole('tab', { name: 'Inadimplência', selected: true }),
   ).toBeVisible()
+  // no alto, os mesmos números do gráfico
+  const porTempo = page.getByRole('table', { name: /^Atraso por tempo, hoje/ })
+  await expect(porTempo).toContainText(emReais(dados.numeros.em_atraso.valor))
+  for (const f of dados.atraso_por_faixa)
+    await expect(
+      porTempo.getByRole('row').filter({ hasText: f.faixa }),
+    ).toContainText(emReais(f.valor))
   await ver(page, info, 'relatorios: a tabela da inadimplencia')
   await page.goBack()
   await expect(
@@ -253,7 +312,7 @@ test('1. o Tesoureiro: o painel, os filtros, "Ver a tabela", o Personalizar e o 
   const mes = await lerPainel(await doMes)
   semDadoPessoal(mes)
   await expect(
-    page.getByRole('heading', { name: 'O mês em números', level: 1 }),
+    page.getByRole('heading', { name: 'O mês em quatro números', level: 1 }),
   ).toBeVisible()
   await expect(page.getByText('1 de 4', { exact: true })).toBeVisible()
   await expect(page.getByText(/^Financeiro · /)).toBeVisible()
@@ -262,15 +321,19 @@ test('1. o Tesoureiro: o painel, os filtros, "Ver a tabela", o Personalizar e o 
   ).toBeVisible()
   await expect(menuDoModulo(page)).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Abrir menu' })).toHaveCount(0)
-  await expect(page.getByRole('main')).toContainText(
-    emReais(mes.numeros.entrou),
-  )
+  for (const valor of [
+    mes.numeros.saldo,
+    mes.numeros.entrou,
+    mes.numeros.saiu,
+    mes.numeros.em_atraso.valor,
+  ])
+    await expect(page.getByRole('main')).toContainText(emReais(valor))
   await semViolacoesDoAxe(page, 'Modo apresentação')
   await ver(page, info, 'apresentacao: o mes em numeros')
   await page.keyboard.press('ArrowRight')
   await expect(
     page.getByRole('heading', {
-      name: 'Entradas e saídas nos últimos 6 meses',
+      name: 'Entradas e saídas, mês a mês',
       level: 1,
     }),
   ).toBeVisible()
@@ -285,18 +348,23 @@ test('1. o Tesoureiro: o painel, os filtros, "Ver a tabela", o Personalizar e o 
   await ver(page, info, 'apresentacao: para onde foi o dinheiro')
   await page.keyboard.press('End')
   await expect(
-    page.getByRole('heading', { name: 'Mensalidades em atraso', level: 1 }),
+    page.getByRole('heading', {
+      name: 'Quem está em atraso (só números)',
+      level: 1,
+    }),
   ).toBeVisible()
   // o atraso só em números, por tempo de atraso
-  for (const f of mes.atraso_por_faixa) {
-    const cartao = page
-      .getByRole('listitem')
-      .filter({ hasText: f.faixa === '1 mês' ? 'Há 1 mês' : `Há ${f.faixa}` })
-    await expect(cartao).toContainText(
-      `${f.associados} ${f.associados === 1 ? 'associado' : 'associados'}`,
-    )
-    await expect(cartao).toContainText(emReais(f.valor))
-  }
+  if (mes.numeros.em_atraso.associados > 0)
+    for (const f of mes.atraso_por_faixa) {
+      const linha = page
+        .getByRole('main')
+        .getByRole('listitem')
+        .filter({ hasText: f.faixa })
+      await expect(linha).toContainText(
+        `${f.associados} ${f.associados === 1 ? 'associado' : 'associados'}`,
+      )
+      await expect(linha).toContainText(emReais(f.valor))
+    }
   await expect(page.getByText('4 de 4', { exact: true })).toBeVisible()
   await ver(page, info, 'apresentacao: mensalidades em atraso')
   // os pontos levam a cada assunto
@@ -310,6 +378,43 @@ test('1. o Tesoureiro: o painel, os filtros, "Ver a tabela", o Personalizar e o 
   await expect(
     page.getByRole('heading', { name: 'Relatórios', level: 1 }),
   ).toBeVisible()
+
+  // no tamanho do notebook: nada rola de lado e os quatro assuntos cabem na janela
+  for (const [width, height] of [
+    [1280, 800],
+    [1366, 768],
+  ] as const) {
+    const tamanho = `${width}x${height}`
+    await page.setViewportSize({ width, height })
+    await page.goto('/financeiro/relatorios')
+    await expect(
+      page.getByRole('region', { name: 'Números principais' }),
+    ).toBeVisible()
+    await semRolagemLateral(page, `Relatórios em ${tamanho}`)
+    await page.goto('/financeiro/relatorios/apresentar')
+    for (const assunto of [1, 2, 3, 4]) {
+      await expect(
+        page.getByText(`${assunto} de 4`, { exact: true }),
+      ).toBeVisible()
+      await expect(page.getByText('Carregando…')).toHaveCount(0)
+      await cabeNaJanela(page, `assunto ${assunto} em ${tamanho}`)
+      await page.keyboard.press('ArrowRight')
+    }
+  }
+
+  // no papel, só a tela: sem a barra do alto (com o nome de quem está logado) e sem o menu
+  await page.goto('/financeiro/relatorios')
+  await expect(
+    page.getByRole('region', { name: 'Números principais' }),
+  ).toBeVisible()
+  await expect(menuDoModulo(page)).toBeVisible()
+  await page.emulateMedia({ media: 'print' })
+  await expect(menuDoModulo(page)).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Sair' })).toBeHidden()
+  await expect(
+    page.getByRole('region', { name: 'Números principais' }),
+  ).toBeVisible()
+  await page.emulateMedia({ media: 'screen' })
   expect(vigia.problemas()).toEqual([])
 })
 
@@ -337,7 +442,7 @@ test('2. o Conselho Fiscal lê o mesmo painel, as tabelas e a apresentação; qu
   ).toHaveCount(0)
   await page.goto('/financeiro/relatorios/apresentar')
   await expect(
-    page.getByRole('heading', { name: 'O mês em números', level: 1 }),
+    page.getByRole('heading', { name: 'O mês em quatro números', level: 1 }),
   ).toBeVisible()
   await ver(page, info, 'apresentacao do Conselho Fiscal')
 
@@ -406,6 +511,14 @@ test.describe('no celular', () => {
         name: 'Ver a tabela: Para onde foi o dinheiro',
       }),
     ).toBeVisible()
+    // altura de toque
+    expect(
+      (
+        await page
+          .getByRole('link', { name: 'Ver a tabela: Para onde foi o dinheiro' })
+          .boundingBox()
+      )?.height,
+    ).toBeGreaterThanOrEqual(44)
     // no celular, a apresentação não é oferecida
     await expect(page.getByRole('button', { name: 'Apresentar' })).toBeHidden()
     await semRolagemLateral(page, 'Relatórios no celular')

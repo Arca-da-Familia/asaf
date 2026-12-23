@@ -231,7 +231,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'O retrato do dinheiro da associação em gráficos: quanto entrou, quanto saiu, o que sobrou, as mensalidades em atraso, para onde foi o dinheiro e o saldo de cada projeto.',
     passos: [
       'Escolha o "Período", a "Conta financeira" e a "Destinação" no alto; os números e os gráficos mudam na hora.',
-      '"Ver a tabela", em cada gráfico, abre o relatório completo com o mesmo período; "Ver as tabelas" abre todos.',
+      '"Ver a tabela", em cada gráfico, abre o relatório completo com o mesmo período e os mesmos filtros; "Ver as tabelas" abre todos.',
       '"Personalizar" escolhe o que aparece e em que ordem; "Guardar" deixa assim para você, neste navegador.',
       'No notebook, "Apresentar" mostra um assunto por tela, como slides, para a reunião: as setas do teclado trocam o assunto e o Esc sai.',
     ],
@@ -244,7 +244,9 @@ export const AJUDA: Record<string, AjudaDaTela> = {
     passos: [
       'Clique na aba do relatório que quer ver.',
       'Em "Balancete", "Receitas x despesas" e "Por projeto", ajuste o período em "De" e "Até".',
+      'Quem chega de um gráfico filtrado vê no alto a conta e a destinação escolhidas; "Tirar o filtro" volta a mostrar tudo.',
       'Em "Receitas x despesas", "Ver por centro de custo" troca o agrupamento.',
+      'Em "Inadimplência", o quadro do alto traz as mensalidades vencidas por tempo de atraso; a lista de baixo, quem está na situação "Inadimplente", com tudo o que deve.',
       'Em "Prestação de contas", informe o "Ano do exercício" e clique em "Gerar nova versão"; "Ver" abre cada versão.',
     ],
     atencao:
