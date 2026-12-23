@@ -24,6 +24,7 @@ ARQUIVOS = {"ARMAZENAMENTO_BLOB_URL"}
 EXIGE = {
     "enviar_lembretes_de_mensalidade.py": BANCO | EMAIL | {"JWT_SECRET"},
     "enviar_emails_de_avisos.py": BANCO | EMAIL | {"JWT_SECRET"},
+    "conferir_cobranca_do_mes.py": BANCO,
     "expirar_promocoes_vagas.py": BANCO | EMAIL,  # avisa por e-mail quem saiu da lista de espera; os links dele levam o código da própria inscrição
     "avisar_prazos_de_atendimento.py": BANCO,
     "apagar_fotos_da_diretoria_vencidas.py": BANCO | ARQUIVOS,

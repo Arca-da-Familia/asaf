@@ -174,7 +174,7 @@ def test_uma_rodada_perdida_e_recuperada_no_dia_seguinte_com_os_dias_de_verdade(
     hoje = datetime(2095, 1, 20)
     atrasado_8 = _titulo(client, auth_headers, conta, hoje - timedelta(days=8))  # o degrau é 7: a rodada de ontem não aconteceu
     vence_em_4 = _titulo(client, auth_headers, conta, hoje + timedelta(days=4))  # o "5 dias antes" era ontem
-    venceu_ontem = _titulo(client, auth_headers, conta, hoje - timedelta(days=1))  # o "vence hoje" perdido não sai atrasado (o texto ficaria errado)
+    venceu_ontem = _titulo(client, auth_headers, conta, hoje - timedelta(days=1))  # o aviso do vencimento perdido sai com o texto certo
     corpos = {}
     monkeypatch.setattr(lembretes.notificacoes, "enviar_email", lambda destinatario, assunto, corpo_texto, cabecalhos=None: corpos.setdefault(destinatario, corpo_texto))
 
@@ -182,7 +182,7 @@ def test_uma_rodada_perdida_e_recuperada_no_dia_seguinte_com_os_dias_de_verdade(
     tipos = {r["id_titulo"]: r["tipo_lembrete"] for r in resultado["enviados"]}
     assert tipos.get(atrasado_8) == "ATRASO_7"
     assert tipos.get(vence_em_4) == "ANTES_VENCIMENTO"
-    assert venceu_ontem not in tipos
+    assert tipos.get(venceu_ontem) == "NO_VENCIMENTO"
     assert resultado["falhas"] == 0 and resultado["parou"] is None
     email_do_atrasado = next(r["email"] for r in resultado["enviados"] if r["id_titulo"] == atrasado_8)
     assert "em atraso há 8 dia(s)" in corpos[email_do_atrasado]

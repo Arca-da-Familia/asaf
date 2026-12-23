@@ -138,7 +138,7 @@ Para atualizar a tabela: `az keyvault secret list --vault-name kv-asaf-arca --qu
 | Fluxo (nome em Actions) | Quando (hora UTC) | O que faz |
 |---|---|---|
 | Monitorar o site (está no ar?) | a cada 15 min | confere site, painel, API e `/health`; abre e fecha o aviso |
-| Tarefa Diária (lembretes de mensalidade por e-mail) | todo dia, 12:00 | lembretes de mensalidade |
+| Tarefa Diária (lembretes de mensalidade por e-mail) | todo dia, 12:00 | lembretes de mensalidade; do dia 2 em diante, confere se a cobrança do mês saiu |
 | Tarefa Periódica (expira promoções de lista de espera vencidas) | a cada 15 min | vagas, prazos de atendimento, retenção de dados, avisos agendados e por e-mail |
 | Tarefa Periódica (fecha financeiramente eventos encerrados) | todo dia, 06:00 | fecha os eventos encerrados |
 | Tarefa Mensal (cobrança do mês + contas a pagar recorrentes) | dia 1, 09:00 | rotina financeira do mês |
@@ -146,6 +146,17 @@ Para atualizar a tabela: `az keyvault secret list --vault-name kv-asaf-arca --qu
 | Sincronizar site com o sistema | a cada 15 min | republica o site quando o conteúdo muda |
 | Voltar a API a uma versão anterior | só à mão | seção 5 |
 | Revisão de desempenho (gatilhos de escala) | dia 15 de jan., abr., jul. e out., 12:00 | mede 90 dias e abre aviso se um gatilho for atingido (seção 11) |
+
+A hora da tabela é a marcada, não a garantida: o agendador do GitHub já começou rotinas mais de 20 horas depois e já pulou dias. Os lembretes toleram até
+2 dias sem rodada (o aviso do vencimento sai depois, com o texto certo).
+
+O que cada passo vermelho da **Tarefa Diária** pede:
+
+- **Enviar os lembretes**, com `parou: login`: o servidor de e-mail recusou a senha (ou houve tentativas demais): confira o segredo `SMTP-SENHA` no cofre;
+  `parou: configuracao`: falta a chave Pix em Instituição; `parou: conexao`, `limite` ou `remetente`: o servidor de e-mail; "JWT-SECRET não veio do cofre": o
+  segredo que assina o link de descadastro. Nada se perde se for resolvido em até 2 dias: a rodada seguinte manda o que faltou.
+- **Conferir se a cobrança do mês saiu**: a rotina do dia 1 não rodou ou não cobrou ninguém. Rode a **Tarefa Mensal** à mão (Run workflow) ou gere a cobrança
+  pela tela do Financeiro; repetir não cobra em dobro. O passo fica vermelho todo dia até a cobrança sair.
 
 Uma rotina vermelha não para o sistema: abra a execução, leia o erro e, se não for passageiro (rede, Azure), corrija pelo caminho normal (homologação
 primeiro).
