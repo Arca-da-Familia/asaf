@@ -1,0 +1,263 @@
+"""Dinheiro dos eventos: a cobrança, o cupom, o preço, a isenção, a devolução e o fechamento (correções de 12/2026). Cada teste cria o próprio evento, as contas e as
+pessoas (dados inventados). Quando precisa que o tempo passe, o teste muda a data no banco e diz isso no comentário."""
+import uuid
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from app.models.associados import Associado
+from app.models.core import AuditLog
+from app.models.eventos import Evento
+from app.models.financeiro import TituloFinanceiro
+from app.models.motores import CANCELADO, CONFIRMADO, LISTA_DE_ESPERA, PRE_INSCRITO, Inscricao
+from app.models.pessoas import Pessoa
+from app.services.categoria_associado import calcular_categoria
+from app.textos_de_privacidade import versao_atual
+from tests.test_catalogos_permissao import _criar_usuario_com_permissao, _headers
+from tests.test_eventos import _criar_associado_com_acesso, _criar_evento
+from tests.test_financeiro import _criar_conta
+from tests.test_pessoas import _cpf_unico
+from tests.test_situacao import _criar_associado
+
+_ISO = "%Y-%m-%dT%H:%M:%S"
+EM_DIA = "Ativo - Em Dia"
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# Ajudantes
+# ---------------------------------------------------------------------------------------------------------------------------------------
+def _ip() -> dict:
+    return {"X-Forwarded-For": f"203.0.113.{uuid.uuid4().hex}"}
+
+
+def _payload(**outros) -> dict:
+    cpf = outros.pop("cpf", None) or _cpf_unico()
+    return {
+        "nome_completo": "Participante Teste", "cpf": cpf, "email": f"{cpf}@x.com", "telefone": "11988887777",
+        "consentimento_lgpd": True, "versao_texto_consentimento": versao_atual("INSCRICAO_EVENTO"), **outros,
+    }
+
+
+def _contas(client, auth_headers):
+    receita = _criar_conta(client, auth_headers, f"3.8.{uuid.uuid4().hex[:6]}", "Receita de evento", "Receita")
+    caixa = _criar_conta(client, auth_headers, f"1.8.{uuid.uuid4().hex[:6]}", "Caixa", "Ativo")
+    return receita, caixa
+
+
+def _evento_pago(client, auth_headers, receita, *, valor=100, inicio=None, centro=None, visibilidade="Pública", **outros):
+    """Evento com cobrança de inscrição. Devolve (id_evento, título): o título é único e aparece na descrição de todo título financeiro do evento."""
+    titulo = f"Evento {uuid.uuid4().hex[:10]}"
+    inicio = inicio or (datetime.utcnow() + timedelta(days=30))
+    id_evento = _criar_evento(client, auth_headers, titulo=titulo, visibilidade=visibilidade, data_hora_inicio=inicio.strftime(_ISO), **outros)
+    corpo = {"valor_base": str(valor), "id_conta_contabil_receita": receita}
+    if centro is not None:
+        corpo["id_centro_custo"] = centro
+    r = client.put(f"/api/eventos/{id_evento}/cobranca-config", json=corpo, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    return id_evento, titulo
+
+
+def _inscrever(client, id_evento, **outros):
+    return client.post(f"/api/publico/eventos/{id_evento}/inscrever-se", json=_payload(**outros), headers=_ip())
+
+
+def _insc(db, id_inscricao):
+    db.rollback()
+    i = db.query(Inscricao).filter(Inscricao.id_inscricao == id_inscricao).first()
+    dados = SimpleNamespace(
+        id=i.id_inscricao, status=i.status, id_titulo=i.id_titulo_cobranca, token=i.token_cancelamento, id_pessoa=i.id_pessoa,
+        contexto=(i.contexto_tipo, i.id_contexto),
+    )
+    db.rollback()
+    return dados
+
+
+def _insc_do_cpf(db, cpf, contexto_tipo, id_contexto):
+    db.rollback()
+    i = (
+        db.query(Inscricao).join(Pessoa, Pessoa.id_pessoa == Inscricao.id_pessoa)
+        .filter(Pessoa.cpf == cpf, Inscricao.contexto_tipo == contexto_tipo, Inscricao.id_contexto == id_contexto).first()
+    )
+    dados = None if i is None else SimpleNamespace(id=i.id_inscricao, status=i.status, id_titulo=i.id_titulo_cobranca, token=i.token_cancelamento)
+    db.rollback()
+    return dados
+
+
+def _titulo(db, id_titulo):
+    db.rollback()
+    t = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == id_titulo).first()
+    dados = SimpleNamespace(
+        id=t.id_titulo, tipo=t.tipo_titulo, status=t.status, valor=str(t.valor_original), saldo=str(t.saldo_devedor), id_associado=t.id_associado,
+        reembolso_de=t.id_titulo_reembolso_de, vencimento=t.data_vencimento,
+    )
+    db.rollback()
+    return dados
+
+
+def _titulos_do_evento(db, titulo_evento):
+    """Todos os títulos financeiros cuja descrição cita o evento (a cobrança da inscrição e o reembolso)."""
+    db.rollback()
+    linhas = [
+        (t.id_titulo, t.tipo_titulo, t.status, str(t.valor_original), str(t.saldo_devedor))
+        for t in db.query(TituloFinanceiro).filter(TituloFinanceiro.descricao.like(f"%{titulo_evento}%")).order_by(TituloFinanceiro.id_titulo).all()
+    ]
+    db.rollback()
+    return linhas
+
+
+def _reembolsos_de(db, id_titulo_original):
+    db.rollback()
+    linhas = [
+        (t.id_titulo, t.tipo_titulo, t.status, str(t.valor_original))
+        for t in db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo_reembolso_de == id_titulo_original).order_by(TituloFinanceiro.id_titulo).all()
+    ]
+    db.rollback()
+    return linhas
+
+
+def _baixar(client, auth_headers, id_titulo, valor, caixa, centro=None):
+    corpo = {"id_titulo": id_titulo, "valor_pago": valor, "forma_pagamento": "Pix", "id_conta_contabil_contrapartida": caixa}
+    if centro is not None:
+        corpo["id_centro_custo"] = centro
+    r = client.post("/baixar-titulo/", json=corpo, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _passaram_31_dias_do_vencimento(db, id_titulo):
+    """Simula o tempo: o vencimento do título passa a ser 31 dias atrás (a tolerância da inadimplência é de 30 dias)."""
+    db.rollback()
+    db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == id_titulo).update({TituloFinanceiro.data_vencimento: datetime.utcnow() - timedelta(days=31)})
+    db.commit()
+
+
+def _categoria(db, id_associado):
+    db.rollback()
+    valor = calcular_categoria(db, id_associado)
+    db.rollback()
+    return valor
+
+
+def _associado_com_acesso(client, auth_headers, db):
+    """(cabeçalhos do associado, id_associado, cpf)."""
+    cabecalhos = _criar_associado_com_acesso(client, auth_headers)
+    id_associado = client.get("/auth/me", headers=cabecalhos).json()["id_associado"]
+    db.rollback()
+    cpf = db.query(Pessoa.cpf).join(Associado, Associado.id_pessoa == Pessoa.id_pessoa).filter(Associado.id_associado == id_associado).scalar()
+    db.rollback()
+    return cabecalhos, id_associado, cpf
+
+
+def _cancelar_pelo_link(client, token):
+    return client.post(f"/api/publico/inscricoes/{token}/cancelar", headers=_ip())
+
+
+def test_e01_inscricao_publica_nao_aceita_sessao_de_outro_evento(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, _ = _contas(client, auth_headers)
+    id_gratuito = _criar_evento(client, auth_headers, titulo=f"Evento gratuito {uuid.uuid4().hex[:8]}", visibilidade="Pública")
+    inicio = datetime.utcnow() + timedelta(days=30)
+    id_pago, _titulo_pago = _evento_pago(client, auth_headers, receita, valor=100, inicio=inicio, visibilidade="Interna")  # INTERNO e PAGO
+    r = client.post(f"/api/eventos/{id_pago}/sessoes", json={"titulo": "Oficina do evento pago", "data_hora_inicio": (inicio + timedelta(hours=1)).strftime(_ISO)}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    id_sessao = r.json()["id_sessao"]
+
+    cpf = _cpf_unico()
+    r = _inscrever(client, id_gratuito, cpf=cpf, id_sessao=id_sessao)  # sem login: o evento da URL é o gratuito; a sessão é do evento pago e interno
+    gravada = _insc_do_cpf(db, cpf, "SessaoEvento", id_sessao)
+    assert r.status_code in (400, 404, 422), "a sessão é de outro evento (interno e pago): a inscrição pública tem de ser recusada"
+    assert gravada is None
+
+
+def _centro(client, auth_headers, nome, id_evento=None):
+    corpo = {"codigo": f"P1D-{uuid.uuid4().hex[:6]}", "nome": nome}
+    if id_evento is not None:
+        corpo["id_evento"] = id_evento
+    r = client.post("/api/centros-custo/", json=corpo, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    return r.json()["id_centro_custo"]
+
+
+def test_certo_ator_errado_nas_escritas_de_dinheiro_do_evento(client, auth_headers, db):
+    id_evento = _criar_evento(client, auth_headers)
+    escritas = [
+        ("put", f"/api/eventos/{id_evento}/cobranca-config", {"valor_base": None}),
+        ("put", f"/api/eventos/{id_evento}/reembolso-config", {"prazo_cancelamento_horas": 24, "percentual_reembolso_cancelamento": 100}),
+        ("post", f"/api/eventos/{id_evento}/faixas-preco", {"categoria": "ASSOCIADO", "valor": "0.00"}),
+        ("post", f"/api/eventos/{id_evento}/cupons", {"codigo": f"ATOR{uuid.uuid4().hex[:6]}", "tipo_desconto": "percentual", "valor_desconto": "100"}),
+        ("post", f"/api/eventos/{id_evento}/isencoes", {"id_pessoa": 1, "motivo": "OUTRO", "percentual_isencao": "100"}),
+        ("post", f"/api/eventos/{id_evento}/fechamento", None),
+        ("put", "/api/inscricoes/1/cobranca", {"id_titulo": 1}),
+        ("put", "/api/inscricoes/1/status", {"status": CANCELADO}),
+    ]
+    leituras = [f"/api/eventos/{id_evento}/faixas-preco", f"/api/eventos/{id_evento}/cupons", f"/api/eventos/{id_evento}/isencoes", f"/api/eventos/{id_evento}/fechamento"]
+    atores = {permissao: _headers(_criar_usuario_com_permissao(db, permissao)) for permissao in ("financeiro", "financeiro_auditar", "associados", "gerenciar_checkin_evento")}
+    atores["associado sem permissão"] = _criar_associado_com_acesso(client, auth_headers)
+    quadro = {}
+    for nome, cabecalhos in atores.items():
+        codigos = {getattr(client, metodo)(rota, json=corpo, headers=cabecalhos).status_code for metodo, rota, corpo in escritas}
+        codigos |= {client.get(rota, headers=cabecalhos).status_code for rota in leituras}
+        quadro[nome] = sorted(codigos)
+    sem_login = sorted({getattr(client, metodo)(rota, json=corpo).status_code for metodo, rota, corpo in escritas} | {client.get(rota).status_code for rota in leituras})
+    assert all(codigos == [403] for codigos in quadro.values()), quadro
+    assert sem_login == [401]
+
+
+def test_certo_preco_vem_do_servidor_cupom_de_100_por_cento_validade_e_evento_errado(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    outro_evento, _t2 = _evento_pago(client, auth_headers, receita, valor=100)
+    sufixo = uuid.uuid4().hex[:6].upper()
+    for codigo, corpo in {
+        f"TOTAL{sufixo}": {"tipo_desconto": "percentual", "valor_desconto": "100", "limite_uso": 1},
+        f"VENCIDO{sufixo}": {"tipo_desconto": "percentual", "valor_desconto": "50", "data_vigencia_fim": (datetime.utcnow() - timedelta(days=1)).strftime(_ISO)},
+        f"FUTURO{sufixo}": {"tipo_desconto": "percentual", "valor_desconto": "50", "data_vigencia_inicio": (datetime.utcnow() + timedelta(days=1)).strftime(_ISO)},
+        f"FIXO{sufixo}": {"tipo_desconto": "valor_fixo", "valor_desconto": "250"},
+    }.items():
+        r = client.post(f"/api/eventos/{id_evento}/cupons", json={"codigo": codigo, **corpo}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+    # o corpo da inscrição pública não escolhe o valor: campos de preço a mais são ignorados
+    com_preco_no_corpo = _inscrever(client, id_evento, valor=1, valor_cobrado=1, valor_final="0.01", categoria_preco="ASSOCIADO", percentual_isencao=100)
+    total = _inscrever(client, id_evento, codigo_cupom=f"total{sufixo.lower()}")
+    total_de_novo = _inscrever(client, id_evento, codigo_cupom=f"TOTAL{sufixo}")
+    vencido = _inscrever(client, id_evento, codigo_cupom=f"VENCIDO{sufixo}")
+    futuro = _inscrever(client, id_evento, codigo_cupom=f"FUTURO{sufixo}")
+    fixo_maior_que_o_preco = _inscrever(client, id_evento, codigo_cupom=f"FIXO{sufixo}")
+    de_outro_evento = _inscrever(client, outro_evento, codigo_cupom=f"FIXO{sufixo}")
+    assert float(com_preco_no_corpo.json()["valor_cobrado"]) == 100.0
+    assert total.status_code == 200 and total.json()["valor_cobrado"] is None
+    assert (total_de_novo.status_code, vencido.status_code, futuro.status_code, de_outro_evento.status_code) == (400, 400, 400, 404)
+    assert fixo_maior_que_o_preco.status_code == 200 and fixo_maior_que_o_preco.json()["valor_cobrado"] is None
+
+
+def test_certo_devolucao_e_titulo_novo_o_original_nao_muda_so_devolve_o_que_foi_pago_e_a_tesouraria_consegue_pagar(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, caixa = _contas(client, auth_headers)
+    centro = _centro(client, auth_headers, "Centro do evento")
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=80, centro=centro)
+    # quem NÃO pagou e desiste pelo link: nenhuma devolução
+    nao_pagou = _inscrever(client, id_evento).json()
+    id_titulo_nao_pago = _insc(db, nao_pagou["id_inscricao"]).id_titulo
+    sem_pagar = _cancelar_pelo_link(client, nao_pagou["token_cancelamento"])
+    # quem pagou e desiste no prazo: UM título novo "A Pagar", ligado ao original; o original continua como estava
+    fica = _inscrever(client, id_evento).json()
+    _baixar(client, auth_headers, _insc(db, fica["id_inscricao"]).id_titulo, 80, caixa, centro=centro)
+    pagou = _inscrever(client, id_evento).json()
+    id_titulo = _insc(db, pagou["id_inscricao"]).id_titulo
+    _baixar(client, auth_headers, id_titulo, 80, caixa, centro=centro)
+    antes = _titulo(db, id_titulo)
+    cancelamento = _cancelar_pelo_link(client, pagou["token_cancelamento"])
+    depois = _titulo(db, id_titulo)
+    reembolsos = _reembolsos_de(db, id_titulo)
+    assert len(reembolsos) == 1, reembolsos
+    # a tesouraria paga a devolução (com o centro de custo do evento) e o fechamento mostra o líquido
+    paga = client.post(
+        "/baixar-titulo/",
+        json={"id_titulo": reembolsos[0][0], "valor_pago": 80, "forma_pagamento": "Pix", "id_conta_contabil_contrapartida": caixa, "id_centro_custo": centro}, headers=auth_headers,
+    )
+    f = client.post(f"/api/eventos/{id_evento}/fechamento", headers=auth_headers).json()
+    assert sem_pagar.status_code == 200 and sem_pagar.json()["reembolso"] is None and _reembolsos_de(db, id_titulo_nao_pago) == []
+    assert cancelamento.status_code == 200 and cancelamento.json()["reembolso"] == {"id_titulo": reembolsos[0][0], "valor": 80.0}
+    assert reembolsos[0][1:] == ("A Pagar", "Pendente", "80.00")
+    assert (antes.status, antes.valor, float(antes.saldo)) == (depois.status, depois.valor, float(depois.saldo)) == ("Pago", "80.00", 0.0)
+    assert paga.status_code == 200, paga.text
+    assert (float(f["total_arrecadado"]), float(f["total_custos"]), float(f["resultado"])) == (80.0, 0.0, 80.0)

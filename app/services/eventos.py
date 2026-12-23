@@ -581,8 +581,9 @@ def inscrever_publicamente(
 
     contexto_tipo = CONTEXTO_SESSAO_EVENTO if id_sessao is not None else CONTEXTO_EVENTO
     id_contexto = id_sessao if id_sessao is not None else id_evento
-    if id_sessao is not None:
-        obter_sessao(db, id_sessao)
+    if id_sessao is not None and obter_sessao(db, id_sessao).id_evento != id_evento:
+        # a visibilidade, a situação e a data conferidas acima são as do evento do endereço: a sessão tem de ser dele (a mesma resposta de sessão que não existe)
+        raise HTTPException(status_code=404, detail="Sessão de evento não encontrada.")
 
     participantes_adicionais = participantes_adicionais or []
     identificador_grupo = str(uuid.uuid4()) if participantes_adicionais else None
