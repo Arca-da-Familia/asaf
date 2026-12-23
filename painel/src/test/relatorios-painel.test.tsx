@@ -158,8 +158,13 @@ describe('Relatórios do Financeiro: o painel de gráficos (v9.6c)', () => {
     const numeros = await screen.findByRole('region', {
       name: 'Números principais',
     })
-    expect(within(numeros).getByText('R$ 8.000,00')).toBeInTheDocument()
+    expect(within(numeros).getByText('R$ 8.000,00')).toHaveClass(
+      'text-verde-texto',
+    )
     expect(within(numeros).getByText('R$ 5.500,50')).toBeInTheDocument()
+    expect(
+      screen.getByText(/^Entraram R\$\s8\.000,00 e saíram R\$\s5\.500,50 /),
+    ).toBeInTheDocument()
     expect(within(numeros).getByText('Sobrou')).toBeInTheDocument()
     expect(within(numeros).getByText('R$ 2.499,50')).toBeInTheDocument()
     expect(within(numeros).getByText('R$ 1.234,00')).toHaveClass(
@@ -199,6 +204,39 @@ describe('Relatórios do Financeiro: o painel de gráficos (v9.6c)', () => {
       expect(tabela).not.toHaveClass('sr-only')
       expect(tabela.parentElement).toHaveClass('sr-only')
     }
+  })
+
+  it('com mais estorno do que entrada, a frase diz isso e a lista fica sem porcentagem', async () => {
+    const base = painelFinanceiro()
+    vi.mocked(api.obterPainelFinanceiro).mockResolvedValue({
+      ...base,
+      numeros: { ...base.numeros, entrou: -500, saiu: 1000, resultado: -1500 },
+      despesas_por_categoria: [
+        { nome: 'Energia elétrica', valor: 1650 },
+        { nome: 'Material de limpeza', valor: -650 },
+      ],
+    })
+    desenhar()
+    expect(
+      await screen.findByText(
+        /^Os estornos passaram das entradas em R\$\s500,00 e saíram R\$\s1\.000,00 /,
+      ),
+    ).toBeInTheDocument()
+    const despesas = screen.getByRole('region', {
+      name: 'Para onde foi o dinheiro',
+    })
+    expect(despesas).toHaveTextContent('Material de limpeza')
+    expect(despesas).not.toHaveTextContent('%')
+  })
+
+  it('no celular, os links dos cartões têm altura de toque (44 px)', async () => {
+    simularCelular(true)
+    desenhar()
+    expect(
+      await screen.findByRole('link', {
+        name: 'Ver a tabela: Entradas e saídas por mês',
+      }),
+    ).toHaveClass('min-h-11')
   })
 
   it('os filtros (período, conta, destinação) pedem ao servidor só aquela parte, e "Limpar filtros" volta ao padrão', async () => {

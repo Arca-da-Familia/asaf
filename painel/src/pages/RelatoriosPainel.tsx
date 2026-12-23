@@ -31,9 +31,13 @@ import { Button } from '@/components/ui/button'
 import { obterPainelFinanceiro, type PainelFinanceiro } from '@/lib/api'
 import { useEhCelular } from '@/lib/celular'
 import {
+  cabePorcentagem,
   CATALOGO_DO_FINANCEIRO,
   COR_DA_FAIXA,
   enderecoDaTabela,
+  fraseDasEntradas,
+  fraseDasSaidas,
+  fraseDoMovimento,
   mesesDoPeriodo,
   PERIODO_PADRAO_DO_FINANCEIRO,
   periodoDoFinanceiro,
@@ -93,6 +97,8 @@ function fraseDoPeriodo(valor: string): string {
       return `em ${periodoDoFinanceiro(valor).curto}`
   }
 }
+
+const comMaiuscula = (texto: string) => texto[0]!.toUpperCase() + texto.slice(1)
 
 function PainelDosRelatorios() {
   const { data: eu } = useMe()
@@ -383,9 +389,14 @@ function Numeros({ dados, frase }: { dados: PainelFinanceiro; frase: string }) {
     rotulo: string
     valor: string
     detalhe: string
-    perigo?: boolean
+    cor?: string
   }[] = [
-    { rotulo: 'Entrou', valor: reais(n.entrou), detalhe: frase },
+    {
+      rotulo: 'Entrou',
+      valor: reais(n.entrou),
+      detalhe: frase,
+      cor: 'text-verde-texto',
+    },
     { rotulo: 'Saiu', valor: reais(n.saiu), detalhe: frase },
     n.resultado >= 0
       ? {
@@ -405,7 +416,7 @@ function Numeros({ dados, frase }: { dados: PainelFinanceiro; frase: string }) {
         atraso.associados === 0
           ? 'nenhum associado'
           : `${numero(atraso.associados)} ${atraso.associados === 1 ? 'associado' : 'associados'}`,
-      perigo: atraso.valor > 0,
+      cor: atraso.valor > 0 ? 'text-destructive' : undefined,
     },
   ]
   return (
@@ -422,7 +433,7 @@ function Numeros({ dados, frase }: { dados: PainelFinanceiro; frase: string }) {
             <span
               className={cn(
                 'font-titulo text-xl font-extrabold break-words tabular-nums sm:text-2xl',
-                c.perigo && 'text-destructive',
+                c.cor,
               )}
             >
               {c.valor}
@@ -479,7 +490,7 @@ function Grafico({
       return (
         <CartaoDoGrafico
           {...comum}
-          subtitulo={`Entrou ${reais(n.entrou)} e saiu ${reais(n.saiu)} ${frase}`}
+          subtitulo={`${comMaiuscula(fraseDoMovimento(n))} ${frase}`}
           tabela={{
             colunas: ['Mês', 'Entradas', 'Saídas', 'Saldo no fim do mês'],
             linhas: dados.por_mes.map((m) => [
@@ -555,21 +566,24 @@ function Grafico({
       const itens = despesas
         ? dados.despesas_por_categoria
         : dados.receitas_por_origem
-      const total = itens.reduce((s, x) => s + x.valor, 0)
+      const total = despesas ? n.saiu : n.entrou
+      const comPorcento = cabePorcentagem(itens)
       return (
         <CartaoDoGrafico
           {...comum}
-          subtitulo={`${despesas ? 'Saiu' : 'Entrou'} ${reais(total)} ${frase}`}
+          subtitulo={`${comMaiuscula(despesas ? fraseDasSaidas(total) : fraseDasEntradas(total))} ${frase}`}
           tabela={{
             colunas: [
               despesas ? 'Despesa' : 'Receita',
               'Valor',
-              despesas ? 'Parte do que saiu' : 'Parte do que entrou',
+              ...(comPorcento
+                ? [despesas ? 'Parte do que saiu' : 'Parte do que entrou']
+                : []),
             ],
             linhas: itens.map((x) => [
               x.nome,
               reais(x.valor),
-              porcento(x.valor, total),
+              ...(comPorcento ? [porcento(x.valor, total)] : []),
             ]),
           }}
         >
@@ -588,6 +602,7 @@ function Grafico({
                   cor: despesas ? 'var(--serie-2)' : 'var(--serie-1)',
                 }))}
                 total={total}
+                mostrarPorcento={comPorcento}
                 larguraDoNome="sm:w-40"
                 formatar={reais}
                 larguraDoValor="w-40"

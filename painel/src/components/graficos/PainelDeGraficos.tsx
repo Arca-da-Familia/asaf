@@ -257,7 +257,7 @@ export function CartaoDoGrafico({
           type="button"
           aria-pressed={emTabela}
           onClick={() => setEmTabela((t) => !t)}
-          className="inline-flex min-h-8 items-center font-semibold text-azul-texto underline-offset-2 hover:underline"
+          className={linkDaAcao}
         >
           {emTabela ? 'Ver o gráfico' : 'Ver em tabela'}
         </button>
@@ -327,8 +327,9 @@ export function CartaoDoGrafico({
   )
 }
 
+// 44 px de toque no celular; no computador, a altura do texto do cartão
 export const linkDaAcao =
-  'inline-flex min-h-8 items-center font-semibold text-azul-texto underline-offset-2 hover:underline'
+  'inline-flex min-h-11 items-center font-semibold text-azul-texto underline-offset-2 hover:underline sm:min-h-8'
 
 // barras deitadas com o nome, a barra (a maior enche o trilho) e o número com a porcentagem na ponta
 export function BarrasDeitadas({
