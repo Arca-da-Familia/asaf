@@ -91,3 +91,16 @@ def test_a_baixa_repetida_responde_com_o_titulo_que_foi_baixado(client, auth_hea
     assert repetida.status_code == 409, repetida.text
     assert repetida.json()["detail"]["id_titulo"] == pago and repetida.json()["detail"]["id_lancamento"] == primeira.json()["id_lancamento"]
     assert float(client.get(f"/api/titulos/{outro}", headers=auth_headers).json()["saldo_devedor"]) == 300
+
+
+def test_o_comprovante_da_entrada_tem_de_ser_um_arquivo_enviado(client, auth_headers, cadastros, db):
+    hoje = date.today().isoformat()
+    pedido = {
+        "id_conta_contabil": cadastros["receita"], "descricao": _descricao(), "valor": "30.00", "data_vencimento": hoje, "data_recebimento": hoje,
+        "forma_pagamento": "Pix", "id_conta_contabil_contrapartida": cadastros["banco"],
+    }
+    r = client.post("/api/entradas/registrar", json={**pedido, "comprovante": "/uploads/comprovantes/nao-existe.pdf"}, headers=auth_headers)
+    assert r.status_code == 400 and "comprovante do recebimento" in r.text, r.text
+    assert db.query(TituloFinanceiro).filter(TituloFinanceiro.descricao == pedido["descricao"]).count() == 0
+    r = client.post("/api/entradas/registrar", json={**pedido, "comprovante": _anexo(client, auth_headers)}, headers=auth_headers)
+    assert r.status_code == 200, r.text

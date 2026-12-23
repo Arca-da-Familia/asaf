@@ -661,6 +661,8 @@ def registrar_entrada(dados: EntradaRegistrar, request: Request, db: Session = D
             raise HTTPException(status_code=404, detail="Categoria (conta contábil) não encontrada.")
         contabilidade.exigir_tipo_conta(conta, ["Receita"], "A categoria de uma entrada")
         _conferir_associado_e_fornecedor(db, dados.id_associado, dados.id_fornecedor)
+        if dados.comprovante:
+            _exigir_anexo_enviado(dados.comprovante, "comprovante do recebimento")
         titulo = TituloFinanceiro(
             tipo_titulo="A Receber", id_conta_contabil=dados.id_conta_contabil, id_associado=dados.id_associado, id_fornecedor=dados.id_fornecedor,
             descricao=dados.descricao, valor_original=dados.valor, saldo_devedor=dados.valor,
