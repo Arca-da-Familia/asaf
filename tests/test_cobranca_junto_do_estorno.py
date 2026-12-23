@@ -27,7 +27,7 @@ def _estornar(client, auth_headers, id_lancamento):
     assert r.status_code == 200, r.text
 
 
-@pytest.mark.parametrize("sufixo,ano,parcelado", [("90", 2041, False), ("91", 2042, True)])
+@pytest.mark.parametrize("sufixo,ano,parcelado", [("901", 2041, False), ("902", 2042, True)])
 def test_o_pagamento_estornado_leva_a_receita_e_o_novo_pagamento_a_traz_de_volta(client, auth_headers, db, exercicios, sufixo, ano, parcelado):
     c = _semestre_em_aberto(client, auth_headers, db, exercicios, sufixo, ano)
     id_titulo = c["id_titulo"]
@@ -68,7 +68,7 @@ def _enviar(rota, corpo, cabecalho):
 
 @so_no_postgres
 def test_quem_renegocia_espera_o_pagamento_que_esta_entrando(client, auth_headers, db, exercicios):
-    c = _semestre_em_aberto(client, auth_headers, db, exercicios, "92", 2043)
+    c = _semestre_em_aberto(client, auth_headers, db, exercicios, "903", 2043)
 
     def pagar(sessao):
         titulo = sessao.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == c["id_titulo"]).with_for_update().one()
@@ -83,7 +83,7 @@ def test_quem_renegocia_espera_o_pagamento_que_esta_entrando(client, auth_header
 
 @so_no_postgres
 def test_quem_reconhece_a_receita_espera_o_estorno_do_pagamento(client, auth_headers, db, exercicios):
-    c = _semestre_em_aberto(client, auth_headers, db, exercicios, "93", 2044)
+    c = _semestre_em_aberto(client, auth_headers, db, exercicios, "904", 2044)
     baixa = _baixar(client, auth_headers, c["id_titulo"], 540, c["caixa"])
 
     r = _enquanto_outra_pessoa(

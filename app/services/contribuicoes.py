@@ -276,7 +276,7 @@ def _exercicio_do_reconhecimento(db: Session, mes: str, competencia: str) -> tup
     return None, mes
 
 
-def reconhecer_receita_diferida_do_mes(db: Session, *, competencia: str, avisos: list[str], id_usuario: Optional[int] = None) -> list[dict]:
+def reconhecer_receita_diferida_do_mes(db: Session, *, competencia: str, avisos: Optional[list[str]] = None, id_usuario: Optional[int] = None) -> list[dict]:
     """v3.2.3 - pra cada título-bloco já PAGO (o dinheiro só existe na conta de receita diferida
     depois de baixado - baixa parcial não reconhece nada até o bloco inteiro estar quitado) cuja
     janela já começou, reclassifica a fatia de cada mês de Passivo (receita diferida) pra
@@ -366,10 +366,11 @@ def reconhecer_receita_diferida_do_mes(db: Session, *, competencia: str, avisos:
             soma += valor_fatia
             resultado.append({"id_titulo": titulo.id_titulo, "competencia": mes, "valor": valor_fatia, "id_lancamento": lancamento.id_lancamento})
     db.commit()
-    for ano in sorted(anos_sem_exercicio):
-        avisos.append(
+    if avisos is not None:
+        avisos.extend(
             f"O exercício contábil de {ano} não está aberto: a receita dos períodos já pagos ainda não foi reconhecida. "
             "Abra o exercício; a próxima geração de cobranças reconhece o que faltou."
+            for ano in sorted(anos_sem_exercicio)
         )
     return resultado
 

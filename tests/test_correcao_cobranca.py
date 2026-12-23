@@ -200,7 +200,7 @@ def test_t5_a_rotina_acusa_quem_ficou_sem_cobranca_e_por_que_sem_nome(client, au
     from app.models.associados import Associado
     from app.models.financeiro import PlanoDeContribuicao
 
-    cenario = _mensal_e_semestral(client, auth_headers, "94")
+    cenario = _mensal_e_semestral(client, auth_headers, "905")
     cobrado, sem_plano, sem_valor, coberto, isento = [
         _associado(client, auth_headers, cenario["categoria"], forma) for forma in ("Mensal", "Mensal", "Semestral", "Semestral", "Semestral")
     ]
@@ -229,7 +229,7 @@ def test_t5_a_rotina_acusa_quem_ficou_sem_cobranca_e_por_que_sem_nome(client, au
 def test_t5_a_familia_sem_ninguem_cobrado_e_acusada_ate_o_dependente_ser_isento_tambem(client, auth_headers, db, rotina_do_dia_1, capsys):
     from app.models.associados import Associado
 
-    receita = _criar_conta(client, auth_headers, "3.2.9695", "Mensalidade por família 95", tipo="Receita")
+    receita = _criar_conta(client, auth_headers, "3.2.96906", "Mensalidade por família 906", tipo="Receita")
     categoria = f"CategoriaCorrecao{receita}"
     _criar_plano(client, auth_headers, receita, categoria=categoria, valor_inicial=90, cobranca_por_nucleo_familiar=True)
     titular, dependente = [_associado(client, auth_headers, categoria) for _ in range(2)]
