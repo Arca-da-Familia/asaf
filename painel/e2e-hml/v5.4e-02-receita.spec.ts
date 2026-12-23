@@ -1479,7 +1479,7 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     ).toHaveCount(1)
     await ver(page, info, 'competencia 2027-13: recusada pelo servidor')
 
-    // recusa 3: competência anterior à vigência do plano recém-criado (o plano só tem valor a partir de hoje)
+    // recusa 3: competência de um ano distante (só se cobra do ano passado ao ano que vem)
     await competencia.fill('1999-01')
     const antiga = await disparar(
       page,
@@ -1490,10 +1490,10 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     await expect(
       formulario.getByRole('alert').filter({
         hasText:
-          /Plano de contribuição #\d+ não tem valor vigente cadastrado para 1999-01-01\./,
+          /Competência 1999-01 fora do período aceito: use um mês de \d{4} a \d{4}\./,
       }),
     ).toHaveCount(1)
-    await ver(page, info, 'competencia anterior a vigencia do plano: recusada')
+    await ver(page, info, 'competencia de um ano distante: recusada')
 
     // prévia da competência C1 (antes do reajuste): nada é gravado
     await competencia.fill(C1)

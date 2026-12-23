@@ -150,6 +150,10 @@ Para atualizar a tabela: `az keyvault secret list --vault-name kv-asaf-arca --qu
 Uma rotina vermelha não para o sistema: abra a execução, leia o erro e, se não for passageiro (rede, Azure), corrija pelo caminho normal (homologação
 primeiro).
 
+A **Tarefa Mensal** também fica vermelha quando gerou as cobranças mas alguém ficou de fora ("FALTOU COBRAR") ou quando falta reconhecer receita. Quem são está
+no painel, na prévia de **Gerar cobranças** do mês. Acerte o plano, a forma de pagamento, a família ou o exercício contábil e rode a tarefa de novo: ela não
+cobra ninguém duas vezes.
+
 ## 11. Quando crescer (gatilhos de escala)
 
 Quando: a rotina **Revisão de desempenho** (a cada 3 meses) abriu um aviso no GitHub (Issues, rótulo `revisao-de-desempenho`), ou vem aí algo bem maior
