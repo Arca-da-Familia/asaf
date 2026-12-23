@@ -1010,9 +1010,11 @@ def cadastrar_plano_contribuicao(dados: PlanoDeContribuicaoCriar, request: Reque
     )
     db.add(novo_plano)
     db.flush()
+    # o valor inicial vale desde o dia 1 do mês do cadastro (no dia de Belém): a cobrança do mês usa o valor do dia 1, e o plano novo já entra nela
+    hoje = lancamento_tardio.hoje_da_associacao(db)
     db.add(ValorPlanoContribuicao(
         id_plano=novo_plano.id_plano, valor=dados.valor_inicial,
-        data_vigencia_inicio=datetime.utcnow(), id_usuario_registro=usuario.id_usuario,
+        data_vigencia_inicio=datetime(hoje.year, hoje.month, 1), id_usuario_registro=usuario.id_usuario,
     ))
     db.commit()
     registrar_auditoria(

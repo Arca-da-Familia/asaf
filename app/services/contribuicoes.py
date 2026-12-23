@@ -360,8 +360,8 @@ def gerar_cobrancas(db: Session, *, competencia: str, confirmar: bool, id_usuari
       ou julho (entrou depois, estava licenciado, passou a semestral no meio) paga o resto do período: do mês em que é cobrado até o fim,
       proporcional (meses/6 do valor) - igual ao mensal, que também nunca cobra mês em que a pessoa não era cobrada.
     O que não dá para cobrar vira AVISO na resposta (nunca some em silêncio): categoria com dois planos ativos da mesma periodicidade,
-    periodicidade que o sistema não sabe cobrar, plano não mensal sem a conta de receita a reconhecer, e quem escolheu uma forma de pagamento
-    que a categoria dele não tem."""
+    periodicidade que o sistema não sabe cobrar, plano não mensal sem a conta de receita a reconhecer, plano sem valor cadastrado para o mês, e
+    quem escolheu uma forma de pagamento que a categoria dele não tem. O problema de um plano nunca impede a cobrança dos outros."""
     data_referencia = data_vencimento_da_competencia(competencia, 1)  # só pra achar o valor vigente do mês
     planos = db.query(PlanoDeContribuicao).filter(PlanoDeContribuicao.ativo.is_(True)).order_by(PlanoDeContribuicao.id_plano).all()
 
@@ -370,6 +370,7 @@ def gerar_cobrancas(db: Session, *, competencia: str, confirmar: bool, id_usuari
     for plano in planos:
         por_chave.setdefault((plano.categoria, (plano.periodicidade or "").strip().lower()), []).append(plano)
     plano_da_chave: dict[tuple[str, str], PlanoDeContribuicao] = {}
+    valor_da_chave: dict[tuple[str, str], Decimal] = {}
     chaves_com_problema: set[tuple[str, str]] = set()
     categorias_com_plano = {plano.categoria for plano in planos}
     for chave, lista in por_chave.items():
@@ -393,6 +394,15 @@ def gerar_cobrancas(db: Session, *, competencia: str, confirmar: bool, id_usuari
             avisos.append(
                 f"O plano {plano.descricao} ({rotulo.lower()}) não tem a conta de receita a reconhecer: ninguém foi cobrado por ele. "
                 "Informe a conta em Planos de contribuição."
+            )
+            continue
+        try:
+            valor_da_chave[chave] = valor_vigente(db, plano.id_plano, data_referencia)
+        except HTTPException:
+            chaves_com_problema.add(chave)
+            avisos.append(
+                f"O plano {plano.descricao} ({rotulo.lower()}) não tem valor cadastrado para {_mes_ano_br(competencia)}: ninguém foi cobrado por ele "
+                "neste mês. Confira em Planos de contribuição a data em que o valor começa a valer."
             )
             continue
         plano_da_chave[chave] = plano
@@ -451,7 +461,7 @@ def gerar_cobrancas(db: Session, *, competencia: str, confirmar: bool, id_usuari
             continue
 
         data_vencimento = data_vencimento_da_competencia(competencia, plano.dia_vencimento)
-        valor_base = valor_vigente(db, plano.id_plano, data_referencia)
+        valor_base = valor_da_chave[chave]
         competencia_inicio, competencia_fim = competencia, None
         meses_cobrados = 1
         if meses > 1:

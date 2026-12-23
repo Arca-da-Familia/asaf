@@ -234,7 +234,7 @@ def povoar(client, db, escrever=print) -> dict:
         roteiro.area("Mensalidades (histórico pago e vencidas)", mensalidades)
 
     def cobranca_do_mes():
-        # o plano novo só tem valor a partir de hoje: o mês corrente (dia 1) ainda não tem valor vigente; a cobrança em lote é a do PRÓXIMO mês
+        # a cobrança em lote é a do PRÓXIMO mês: vence mais adiante e aparece em aberto, ao lado do histórico pago dos meses anteriores
         competencia = (hoje.replace(day=1) + timedelta(days=32)).strftime("%Y-%m")
         ok(client.post("/api/contribuicoes/gerar-cobrancas/", headers=adm, json={"competencia": competencia, "confirmar": True}))
         return f"cobrança em lote da competência {competencia}"

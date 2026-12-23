@@ -11,28 +11,44 @@ login humano é necessário.
 
 Uso: `python scripts/tarefa_mensal_financeiro.py` a partir da raiz do repositório, com
 `DATABASE_URL` já no ambiente."""
+import logging
 import sys
 from datetime import datetime
+
+from sqlalchemy.orm import Session
 
 from app.database import SessaoLocal
 from app.services import contas_a_pagar, contribuicoes
 
+LOG = logging.getLogger("tarefa-mensal")
+
+
+def _cobrancas_do_mes(db: Session, competencia: str) -> None:
+    resultado = contribuicoes.gerar_cobrancas(db, competencia=competencia, confirmar=True, id_usuario=None)
+    print(f"[tarefa-mensal] cobrancas geradas: {resultado['total_gerados']} (competencia {competencia})")
+    # v9.6a - o que não pôde ser cobrado (categoria sem plano da forma de pagamento escolhida, plano sem a conta de receita a reconhecer...)
+    for aviso in resultado.get("avisos", []):
+        print(f"[tarefa-mensal] AVISO: {aviso}")
+
+
+def _contas_a_pagar_do_mes(db: Session, competencia: str) -> None:
+    resultado = contas_a_pagar.gerar_contas_a_pagar(db, competencia=competencia, confirmar=True, id_usuario=None)
+    print(f"[tarefa-mensal] contas a pagar recorrentes geradas: {resultado['total_gerados']} (competencia {competencia})")
+
 
 def main() -> int:
-    db = SessaoLocal()
-    try:
-        competencia = datetime.utcnow().strftime("%Y-%m")
-        resultado_cobranca = contribuicoes.gerar_cobrancas(db, competencia=competencia, confirmar=True, id_usuario=None)
-        print(f"[tarefa-mensal] cobrancas geradas: {resultado_cobranca['total_gerados']} (competencia {competencia})")
-        # v9.6a - o que não pôde ser cobrado (categoria sem plano da forma de pagamento escolhida, plano sem a conta de receita a reconhecer...)
-        for aviso in resultado_cobranca.get("avisos", []):
-            print(f"[tarefa-mensal] AVISO: {aviso}")
-
-        resultado_contas_a_pagar = contas_a_pagar.gerar_contas_a_pagar(db, competencia=competencia, confirmar=True, id_usuario=None)
-        print(f"[tarefa-mensal] contas a pagar recorrentes geradas: {resultado_contas_a_pagar['total_gerados']} (competencia {competencia})")
-        return 0
-    finally:
-        db.close()
+    """Cada parte roda na própria sessão: a falha de uma não impede a outra, e o código de saída 1 faz a execução aparecer como falha no GitHub.
+    Rodar de novo no mesmo mês é seguro (as duas gerações pulam o que já existe)."""
+    competencia = datetime.utcnow().strftime("%Y-%m")
+    falhou = False
+    for nome, parte in (("cobrancas", _cobrancas_do_mes), ("contas a pagar recorrentes", _contas_a_pagar_do_mes)):
+        with SessaoLocal() as db:
+            try:
+                parte(db, competencia)
+            except Exception:
+                falhou = True
+                LOG.exception("%s: falhou (competencia %s)", nome, competencia)  # em produção, sem a mensagem do erro (app/registro_seguro.py)
+    return 1 if falhou else 0
 
 
 if __name__ == "__main__":

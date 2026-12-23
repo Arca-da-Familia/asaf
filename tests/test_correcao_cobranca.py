@@ -1,0 +1,157 @@
+"""Correção da cobrança recorrente nas bordas (revisão 1c, 25/11/2026): cada teste afirma uma regra de dinheiro que tem de valer sempre.
+
+As competências usam anos distantes, um por teste, para um lote confirmado aqui nunca se misturar com o de outro arquivo (o banco é um por execução)."""
+from datetime import date, datetime
+from decimal import Decimal
+
+import pytest
+
+from app.services import contabilidade, contribuicoes
+from tests.test_catalogos_permissao import _criar_usuario_com_permissao, _headers
+from tests.test_cobranca_periodicidade import _contas, _do, _escolher, _gerar, _plano, _titulos
+from tests.test_contribuicoes import _criar_conta, _criar_plano
+from tests.test_situacao import _criar_associado
+
+ROTA_LOTE = "/api/contribuicoes/gerar-cobrancas/"
+ROTA_BLOCO = "/api/titulos/gerar-cobranca-bloco"
+
+
+def _baixar(client, auth_headers, id_titulo, valor, caixa):
+    r = client.post("/baixar-titulo/", json={
+        "id_titulo": id_titulo, "valor_pago": valor, "forma_pagamento": "Pix", "id_conta_contabil_contrapartida": caixa,
+    }, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _credito_menos_debito(db, id_conta) -> Decimal:
+    """Saldo de uma conta pelo razão: créditos menos débitos (positivo = receita ou passivo em aberto)."""
+    from app.models.financeiro import PartidaContabil
+
+    total = Decimal("0")
+    for p in db.query(PartidaContabil).filter(PartidaContabil.id_conta == id_conta).all():
+        total += p.valor if p.tipo_partida == contabilidade.CREDITO else -p.valor
+    db.rollback()
+    return total
+
+
+def _mensal_e_semestral(client, auth_headers, sufixo, valor_semestre=540):
+    """Uma categoria nova com o plano mensal (R$ 100) e o semestral (R$ 540, a não ser que o teste peça outro valor)."""
+    receita, passivo = _contas(client, auth_headers, sufixo)
+    categoria = f"CategoriaCorrecao{receita}"
+    id_mensal = _plano(client, auth_headers, categoria=categoria, periodicidade="Mensal", valor=100, conta_receita=receita)
+    id_semestral = _plano(client, auth_headers, categoria=categoria, periodicidade="Semestral", valor=valor_semestre, conta_receita=receita, conta_diferida=passivo)
+    return {"receita": receita, "passivo": passivo, "categoria": categoria, "id_mensal": id_mensal, "id_semestral": id_semestral}
+
+
+def _associado(client, auth_headers, categoria, forma="Mensal"):
+    id_associado = _criar_associado(client, categoria=categoria)["id_associado"]
+    if forma != "Mensal":
+        _escolher(client, auth_headers, id_associado, forma)
+    return id_associado
+
+
+def _contar_auditoria(db, acao, trecho):
+    from app.models.core import AuditLog
+
+    total = db.query(AuditLog).filter(AuditLog.acao == acao, AuditLog.dados_depois.like(f"%{trecho}%")).count()
+    db.rollback()
+    return total
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# C1 - o problema de um plano nunca impede a cobrança dos outros, nem as contas a pagar do mês
+# ---------------------------------------------------------------------------------------------------------------------------------------
+def test_c1_plano_cadastrado_neste_mes_ja_entra_na_cobranca_do_mes(client, auth_headers, db):
+    from app.services.lancamento_tardio import hoje_da_associacao
+
+    competencia = hoje_da_associacao(db).strftime("%Y-%m")
+    db.rollback()
+    receita, _ = _contas(client, auth_headers, "71")
+    categoria = f"CategoriaCorrecao{receita}"
+    _plano(client, auth_headers, categoria=categoria, periodicidade="Mensal", valor=100, conta_receita=receita)
+    associado = _associado(client, auth_headers, categoria)
+    r = client.post(ROTA_LOTE, json={"competencia": competencia, "confirmar": False}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert [d["valor"] for d in _do(r.json(), associado)] == [100.0]
+
+
+def test_c1_plano_sem_valor_no_mes_vira_aviso_e_os_outros_seguem_cobrados(client, auth_headers, db):
+    from app.models.financeiro import PlanoDeContribuicao, ValorPlanoContribuicao
+
+    receita, _ = _contas(client, auth_headers, "72")
+    com_valor, sem_valor = f"CategoriaComValor{receita}", f"CategoriaSemValor{receita}"
+    _plano(client, auth_headers, categoria=com_valor, periodicidade="Mensal", valor=80, conta_receita=receita)
+    futuro = PlanoDeContribuicao(categoria=sem_valor, descricao=f"Plano que só vale em 2090 {receita}", periodicidade="Mensal", dia_vencimento=10, id_conta_contabil=receita)
+    db.add(futuro)
+    db.flush()
+    db.add(ValorPlanoContribuicao(id_plano=futuro.id_plano, valor=30, data_vigencia_inicio=datetime(2090, 1, 1)))
+    db.commit()
+    cobrado, de_fora = _associado(client, auth_headers, com_valor), _associado(client, auth_headers, sem_valor)
+
+    previa = _gerar(client, auth_headers, "2089-02", confirmar=False)
+    assert [d["valor"] for d in _do(previa, cobrado)] == [80.0]
+    assert _do(previa, de_fora) == []
+    [aviso] = [a for a in previa["avisos"] if f"Plano que só vale em 2090 {receita}" in a]
+    assert "não tem valor cadastrado para 02/2089" in aviso
+    # quando o valor passa a valer, o plano entra na cobrança
+    assert [d["valor"] for d in _do(_gerar(client, auth_headers, "2090-01", confirmar=False), de_fora)] == [30.0]
+
+
+class _DiaPrimeiroDeJunhoDe2098(datetime):
+    """O relógio da rotina do dia 1, num mês que só estes testes usam."""
+
+    @classmethod
+    def utcnow(cls):
+        return cls(2098, 6, 1, 9, 0)
+
+
+@pytest.fixture()
+def rotina_do_dia_1(client, auth_headers, monkeypatch):
+    from scripts import tarefa_mensal_financeiro
+
+    monkeypatch.setattr(tarefa_mensal_financeiro, "datetime", _DiaPrimeiroDeJunhoDe2098)
+    return tarefa_mensal_financeiro
+
+
+def _conta_recorrente(client, auth_headers, sufixo):
+    despesa = _criar_conta(client, auth_headers, f"4.1.96{sufixo}", f"Aluguel da correção {sufixo}", tipo="Despesa")
+    r = client.post("/api/contas-a-pagar-recorrentes/", json={
+        "descricao": f"Aluguel da sede (teste {sufixo})", "valor": 1200, "id_conta_contabil": despesa, "dia_vencimento": 5,
+    }, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    return r.json()["id_conta_recorrente"]
+
+
+def _contas_a_pagar_de(db, id_conta_recorrente, competencia):
+    from app.models.financeiro import TituloFinanceiro
+
+    total = db.query(TituloFinanceiro).filter(
+        TituloFinanceiro.competencia == competencia, TituloFinanceiro.id_conta_a_pagar_recorrente == id_conta_recorrente,
+    ).count()
+    db.rollback()
+    return total
+
+
+def test_c1_a_rotina_gera_as_contas_a_pagar_mesmo_se_a_cobranca_falhar_e_acusa_a_falha(client, auth_headers, db, rotina_do_dia_1, monkeypatch):
+    recorrente = _conta_recorrente(client, auth_headers, "73")
+
+    def cobranca_que_falha(*_, **__):
+        raise RuntimeError("falha de teste")
+
+    with monkeypatch.context() as trecho:
+        trecho.setattr(contribuicoes, "gerar_cobrancas", cobranca_que_falha)
+        assert rotina_do_dia_1.main() == 1, "a falha tem de aparecer no resultado da rotina"
+    assert _contas_a_pagar_de(db, recorrente, "2098-06") == 1
+
+
+def test_c1_a_rotina_rodada_duas_vezes_nao_duplica_nada(client, auth_headers, db, rotina_do_dia_1):
+    recorrente = _conta_recorrente(client, auth_headers, "74")
+    cenario = _mensal_e_semestral(client, auth_headers, "74")
+    por_mes = _associado(client, auth_headers, cenario["categoria"])
+    por_semestre = _associado(client, auth_headers, cenario["categoria"], "Semestral")
+    assert rotina_do_dia_1.main() == 0
+    assert rotina_do_dia_1.main() == 0
+    assert [(t.competencia, t.competencia_fim, t.valor_original) for t in _titulos(db, por_mes)] == [("2098-06", None, 100)]
+    assert [(t.competencia, t.competencia_fim, t.valor_original) for t in _titulos(db, por_semestre)] == [("2098-06", "2098-06", 90)]
+    assert _contas_a_pagar_de(db, recorrente, "2098-06") == 1
