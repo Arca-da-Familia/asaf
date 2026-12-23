@@ -1596,7 +1596,9 @@ function SecaoFechamentoEvento({ idEvento }: { idEvento: number }) {
       <p className="mb-3 text-xs text-muted-foreground">
         Uma tarefa diária já gera este fechamento sozinha quando o evento
         termina — use o botão abaixo só pra gerar agora, sem esperar. Cada linha
-        abaixo é um retrato imutável (nunca editado depois).
+        abaixo é um retrato do dia em que foi gerado (nunca editado depois): se o
+        Financeiro registrar algo deste evento mais tarde, a tarefa diária gera
+        um retrato novo.
       </p>
       <Button
         size="sm"

@@ -1,25 +1,26 @@
 """v4.9 (FASE 4) - fechamento financeiro automático do evento: snapshot versionado (nunca
 editado - gerar de novo cria uma linha nova, mesmo raciocínio de `RelatorioFinalProjeto`, v3.6).
-`total_arrecadado`/`total_custos`/`resultado` vêm de
-`app/services/relatorios.py::receitas_e_despesas_por_centro_custo` - nenhuma soma paralela que
-pode divergir do razão contábil real."""
+`total_arrecadado`/`total_custos`/`resultado` são a soma das partidas do razão contábil que são
+deste evento (`_partidas_do_evento`): o que entrou e o que foi devolvido das inscrições dele, com ou sem
+centro de custo na baixa, mais o que foi lançado no centro de custo dele."""
 from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
 from fastapi import HTTPException
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
-from app.models.eventos import Evento, SessaoEvento
+from app.models.eventos import STATUS_EVENTO_ADIADO, STATUS_EVENTO_CANCELADO, Evento, SessaoEvento
+from app.models.financeiro import LancamentoContabil, PartidaContabil, PlanoDeContas, TituloFinanceiro
 from app.models.financeiro_evento import FechamentoEvento
 from app.models.motores import CANCELADO, Inscricao, RegistroPresenca
 from app.services import eventos as servico_eventos
 from app.services import pesquisa_satisfacao as servico_pesquisa_satisfacao
-from app.services import relatorios as servico_relatorios
+from app.services.contabilidade import DEBITO
 
 CONTEXTO_EVENTO = "Evento"
 CONTEXTO_SESSAO_EVENTO = "SessaoEvento"
-_DATA_MINIMA = datetime(2020, 1, 1)
 
 
 def _ids_contexto_do_evento(db: Session, id_evento: int) -> list[tuple[str, int]]:
@@ -27,6 +28,47 @@ def _ids_contexto_do_evento(db: Session, id_evento: int) -> list[tuple[str, int]
     for s in db.query(SessaoEvento).filter(SessaoEvento.id_evento == id_evento).all():
         contextos.append((CONTEXTO_SESSAO_EVENTO, s.id_sessao))
     return contextos
+
+
+def _titulos_de_inscricao(db: Session, contextos: list[tuple[str, int]]) -> set[int]:
+    """As cobranças das inscrições (também das canceladas: o que entrou, entrou) e as devoluções delas."""
+    cobrancas = {
+        id_titulo for contexto_tipo, id_contexto in contextos
+        for (id_titulo,) in db.query(Inscricao.id_titulo_cobranca).filter(
+            Inscricao.contexto_tipo == contexto_tipo, Inscricao.id_contexto == id_contexto, Inscricao.id_titulo_cobranca.isnot(None),
+        )
+    }
+    return cobrancas | {i for (i,) in db.query(TituloFinanceiro.id_titulo).filter(TituloFinanceiro.id_titulo_reembolso_de.in_(cobrancas))}
+
+
+def _titulos_de_outro_evento(db: Session, ids_titulos: set[int], do_evento: set[int]) -> set[int]:
+    """Dos títulos pedidos, os que são de inscrição (cobrança ou devolução) e não são deste evento."""
+    outros = ids_titulos - do_evento
+    if not outros:
+        return set()
+    devolucao_de = dict(db.query(TituloFinanceiro.id_titulo, TituloFinanceiro.id_titulo_reembolso_de).filter(TituloFinanceiro.id_titulo.in_(outros)).all())
+    cobranca_de = {i: devolucao_de.get(i) or i for i in outros}
+    de_inscricao = {i for (i,) in db.query(Inscricao.id_titulo_cobranca).filter(Inscricao.id_titulo_cobranca.in_(set(cobranca_de.values())))}
+    return {i for i, cobranca in cobranca_de.items() if cobranca in de_inscricao}
+
+
+def _partidas_do_evento(db: Session, evento: Evento) -> list[tuple]:
+    """(tipo da conta, tipo da partida, valor, registrado em) de tudo o que é deste evento no razão, em contas de receita e de despesa, até agora. O centro de custo pode ser o
+    mesmo de outra edição: o dinheiro das inscrições da outra não entra aqui."""
+    do_evento = _titulos_de_inscricao(db, _ids_contexto_do_evento(db, evento.id_evento))
+    linhas = (
+        db.query(PartidaContabil.id_centro_custo, LancamentoContabil.id_titulo, PlanoDeContas.tipo, PartidaContabil.tipo_partida, PartidaContabil.valor, LancamentoContabil.registrado_em)
+        .join(LancamentoContabil, LancamentoContabil.id_lancamento == PartidaContabil.id_lancamento)
+        .join(PlanoDeContas, PlanoDeContas.id_conta == PartidaContabil.id_conta)
+        .filter(
+            PlanoDeContas.tipo.in_(("Receita", "Despesa")),
+            func.coalesce(LancamentoContabil.data_competencia, LancamentoContabil.data_lancamento) <= datetime.utcnow(),
+            or_(LancamentoContabil.id_titulo.in_(do_evento), and_(PartidaContabil.id_centro_custo.isnot(None), PartidaContabil.id_centro_custo == evento.id_centro_custo)),
+        )
+        .all()
+    )
+    de_outro = _titulos_de_outro_evento(db, {l[1] for l in linhas if l[1] is not None}, do_evento)
+    return [l[2:] for l in linhas if l[1] not in de_outro]
 
 
 def gerar_fechamento_evento(db: Session, *, id_evento: int, id_usuario: Optional[int] = None) -> FechamentoEvento:
@@ -48,12 +90,11 @@ def gerar_fechamento_evento(db: Session, *, id_evento: int, id_usuario: Optional
 
     total_arrecadado = Decimal("0")
     total_custos = Decimal("0")
-    if evento.id_centro_custo:
-        linhas = servico_relatorios.receitas_e_despesas_por_centro_custo(db, data_inicio=_DATA_MINIMA, data_fim=datetime.utcnow())
-        linha = next((l for l in linhas if l["id_centro_custo"] == evento.id_centro_custo), None)
-        if linha:
-            total_arrecadado = linha["receitas"]
-            total_custos = linha["despesas"]
+    for tipo_conta, tipo_partida, valor, _registrado_em in _partidas_do_evento(db, evento):
+        if tipo_conta == "Receita":
+            total_arrecadado += -valor if tipo_partida == DEBITO else valor
+        else:
+            total_custos += valor if tipo_partida == DEBITO else -valor
 
     fechamento = FechamentoEvento(
         id_evento=id_evento, total_inscritos=total_inscritos, total_presentes=len(ids_pessoas_presentes),
@@ -79,7 +120,10 @@ def fechar_eventos_encerrados_sem_fechamento(db: Session) -> list[dict]:
     """v4.9 - varredura periódica (ver scripts/fechar_eventos_encerrados.py e o workflow agendado,
     mesmo padrão de app/services/vagas.py::expirar_promocoes_vencidas): todo evento com
     `data_hora_fim` (ou `data_hora_inicio`, quando o evento não declarou fim) no passado e que
-    ainda não tem nenhum `FechamentoEvento` ganha um, automaticamente."""
+    ainda não tem nenhum `FechamentoEvento` ganha um, automaticamente. Se a tesouraria registrar
+    alguma coisa do evento depois disso (o Pix que chegou, uma devolução, um estorno), a rodada
+    seguinte gera outro retrato: o último é sempre o que bate com o razão. Evento adiado ou cancelado
+    não aconteceu e não é fechado sozinho (o botão do painel continua gerando)."""
     agora = datetime.utcnow()
     candidatos = (
         db.query(Evento)
@@ -87,17 +131,19 @@ def fechar_eventos_encerrados_sem_fechamento(db: Session) -> list[dict]:
             ((Evento.data_hora_fim.isnot(None)) & (Evento.data_hora_fim < agora))
             | ((Evento.data_hora_fim.is_(None)) & (Evento.data_hora_inicio < agora))
         )
+        .filter(or_(Evento.status.is_(None), Evento.status.notin_((STATUS_EVENTO_ADIADO, STATUS_EVENTO_CANCELADO))))
         .all()
     )
     resultado = []
     for evento in candidatos:
-        ja_tem = db.query(FechamentoEvento).filter(FechamentoEvento.id_evento == evento.id_evento).first()
-        if ja_tem:
+        ultimos = listar_fechamentos_evento(db, id_evento=evento.id_evento)
+        if ultimos and not any(registrado_em and registrado_em > ultimos[0].gerado_em for *_, registrado_em in _partidas_do_evento(db, evento)):
             continue
         fechamento = gerar_fechamento_evento(db, id_evento=evento.id_evento, id_usuario=None)
         # v4.10 - o mesmo ciclo diário que fecha o financeiro do evento também convida quem
         # participou a responder a pesquisa de satisfação - nunca um agendamento próprio (é o
         # mesmo "evento encerrado" que dispara os dois).
-        servico_pesquisa_satisfacao.gerar_convites(db, id_evento=evento.id_evento)
+        if not ultimos:
+            servico_pesquisa_satisfacao.gerar_convites(db, id_evento=evento.id_evento)
         resultado.append({"id_evento": evento.id_evento, "id_fechamento": fechamento.id_fechamento, "resultado": fechamento.resultado})
     return resultado

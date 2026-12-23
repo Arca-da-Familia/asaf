@@ -648,6 +648,90 @@ def _centro(client, auth_headers, nome, id_evento=None):
     return r.json()["id_centro_custo"]
 
 
+def test_e09a_fechamento_conta_a_inscricao_paga_sem_o_tesoureiro_escolher_o_centro_de_custo(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, caixa = _contas(client, auth_headers)
+    centro = _centro(client, auth_headers, "Centro do evento")
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=40, centro=centro)
+    insc = _inscrever(client, id_evento).json()
+    _baixar(client, auth_headers, _insc(db, insc["id_inscricao"]).id_titulo, 40, caixa)  # a baixa como a tela manda por padrão: sem centro de custo
+    f = client.post(f"/api/eventos/{id_evento}/fechamento", headers=auth_headers).json()
+    assert float(f["total_arrecadado"]) == 40.0, "o dinheiro da inscrição entrou e o fechamento do evento diz que não arrecadou nada"
+
+
+def test_e09b_fechamento_de_um_evento_nao_soma_o_dinheiro_de_outro_do_mesmo_centro_de_custo(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, caixa = _contas(client, auth_headers)
+    centro = _centro(client, auth_headers, "Congresso anual")
+    edicao_1, _t1 = _evento_pago(client, auth_headers, receita, valor=40, centro=centro)
+    i1 = _inscrever(client, edicao_1).json()
+    _baixar(client, auth_headers, _insc(db, i1["id_inscricao"]).id_titulo, 40, caixa, centro=centro)
+    edicao_2, _t2 = _evento_pago(client, auth_headers, receita, valor=60, centro=centro)
+    i2 = _inscrever(client, edicao_2).json()
+    _baixar(client, auth_headers, _insc(db, i2["id_inscricao"]).id_titulo, 60, caixa, centro=centro)
+    f2 = client.post(f"/api/eventos/{edicao_2}/fechamento", headers=auth_headers).json()
+    assert float(f2["total_arrecadado"]) == 60.0, "o fechamento da 2ª edição somou o dinheiro da 1ª"
+
+
+def test_e09c_fechamento_automatico_nao_fica_parado_no_dia_seguinte_ao_evento(client, auth_headers, db, exercicio_financeiro_aberto):
+    from app.services import fechamento_evento
+
+    receita, caixa = _contas(client, auth_headers)
+    centro = _centro(client, auth_headers, "Centro do evento")
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=40, centro=centro)
+    insc = _inscrever(client, id_evento).json()
+    # simula o tempo: o evento foi ontem
+    db.rollback()
+    db.query(Evento).filter(Evento.id_evento == id_evento).update({Evento.data_hora_inicio: datetime.utcnow() - timedelta(days=1)})
+    db.commit()
+    rodada_1 = [f for f in fechamento_evento.fechar_eventos_encerrados_sem_fechamento(db) if f["id_evento"] == id_evento]  # a rotina das 06:00 do dia seguinte
+    db.rollback()
+    _baixar(client, auth_headers, _insc(db, insc["id_inscricao"]).id_titulo, 40, caixa, centro=centro)  # a tesouraria registra o Pix dias depois, com o centro de custo
+    rodada_2 = [f for f in fechamento_evento.fechar_eventos_encerrados_sem_fechamento(db) if f["id_evento"] == id_evento]  # as rodadas dos dias seguintes
+    db.rollback()
+    historico = client.get(f"/api/eventos/{id_evento}/fechamento", headers=auth_headers).json()
+    comparacao = client.get(f"/api/eventos/{id_evento}/comparacao-edicoes", headers=auth_headers).json()
+    assert float(comparacao[0]["total_arrecadado"]) == 40.0, "o número que o painel mostra é o do dia seguinte ao evento, de antes de a tesouraria registrar o que entrou"
+
+
+def test_e09d_fechamento_desconta_a_devolucao_que_a_tesouraria_paga_sem_escolher_o_centro_de_custo(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, caixa = _contas(client, auth_headers)
+    centro = _centro(client, auth_headers, "Centro do evento")
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=80, centro=centro)
+    fica = _inscrever(client, id_evento).json()
+    _baixar(client, auth_headers, _insc(db, fica["id_inscricao"]).id_titulo, 80, caixa, centro=centro)
+    sai = _inscrever(client, id_evento).json()
+    _baixar(client, auth_headers, _insc(db, sai["id_inscricao"]).id_titulo, 80, caixa, centro=centro)  # as duas entradas COM o centro de custo, para isolar a devolução
+    id_reembolso = _cancelar_pelo_link(client, sai["token_cancelamento"]).json()["reembolso"]["id_titulo"]
+    _baixar(client, auth_headers, id_reembolso, 80, caixa)  # a tesouraria paga a devolução como a tela manda por padrão: sem centro de custo
+    f = client.post(f"/api/eventos/{id_evento}/fechamento", headers=auth_headers).json()
+    assert float(f["resultado"]) == 80.0, "entraram R$ 160 e saíram R$ 80: o fechamento do evento continua dizendo R$ 160"
+
+
+def test_e09_a_rotina_so_refaz_o_fechamento_quando_entra_ou_sai_dinheiro_e_nao_fecha_evento_que_nao_aconteceu(client, auth_headers, db, exercicio_financeiro_aberto):
+    from app.services import fechamento_evento
+
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=40)
+    adiado, _t2 = _evento_pago(client, auth_headers, receita, valor=40)
+    insc = _inscrever(client, id_evento).json()
+    assert client.post(f"/api/eventos/{adiado}/status", json={"status": "Adiado", "motivo": "Aguardando o salão"}, headers=auth_headers).status_code == 200
+    db.query(Evento).filter(Evento.id_evento.in_([id_evento, adiado])).update({Evento.data_hora_inicio: datetime.utcnow() - timedelta(days=1)}, synchronize_session=False)  # foi ontem
+    db.commit()
+
+    def rodada():
+        fechados = [f["id_evento"] for f in fechamento_evento.fechar_eventos_encerrados_sem_fechamento(db)]
+        db.rollback()
+        return fechados.count(id_evento), fechados.count(adiado)
+
+    assert [rodada(), rodada()] == [(1, 0), (0, 0)], "sem dinheiro novo, um retrato só"
+    lancamento = _baixar(client, auth_headers, _insc(db, insc["id_inscricao"]).id_titulo, 40, caixa)["id_lancamento"]
+    assert [rodada(), rodada()] == [(1, 0), (0, 0)]
+    r = client.post(f"/api/lancamentos/{lancamento}/estornar", json={"motivo": "Pix devolvido pelo banco"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert rodada() == (1, 0)
+    ultimo = client.get(f"/api/eventos/{id_evento}/fechamento", headers=auth_headers).json()[0]
+    assert float(ultimo["total_arrecadado"]) == 0.0
+
+
 def test_e12_nova_edicao_de_evento_pago_nao_nasce_paga_no_site_e_gratuita_na_cobranca(client, auth_headers, db, exercicio_financeiro_aberto):
     receita, _ = _contas(client, auth_headers)
     id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
