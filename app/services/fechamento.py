@@ -2,7 +2,9 @@
 o mês se o saldo do sistema não bater com o saldo do extrato bancário informado por quem conferiu
 - divergência aberta bloqueia o fechamento, sempre. Não existe "forçar fechamento mesmo com
 divergência" - a saída correta é investigar a diferença (lançamento faltando, erro de digitação
-no extrato) antes de tentar de novo, nunca assinar embaixo de um número que não bate."""
+no extrato) antes de tentar de novo, nunca assinar embaixo de um número que não bate.
+
+Fechado o mês, a conta não recebe mais lançamento até ele (`contabilidade.exigir_mes_em_aberto`): o saldo assinado continua valendo."""
 import calendar
 from datetime import datetime
 from decimal import Decimal
@@ -12,9 +14,9 @@ from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models.financeiro import ContaFinanceira, LancamentoContabil, PartidaContabil
+from app.models.financeiro import ContaFinanceira, Exercicio, LancamentoContabil, PartidaContabil
 from app.models.fechamento import FechamentoMensal
-from app.services.contabilidade import DEBITO
+from app.services.contabilidade import DEBITO, data_de_competencia
 from app.services.formato import reais
 
 TOLERANCIA_CENTAVOS = Decimal("0.01")
@@ -55,6 +57,12 @@ def fechar_mes(
     conta_financeira = db.query(ContaFinanceira).filter(ContaFinanceira.id_conta_financeira == id_conta_financeira).first()
     if not conta_financeira:
         raise HTTPException(status_code=404, detail="Conta financeira não encontrada.")
+
+    hoje = data_de_competencia(db)
+    if competencia > f"{hoje.year:04d}-{hoje.month:02d}":
+        raise HTTPException(status_code=400, detail=f"A competência {competencia} ainda não começou: só se fecha o mês que já tem extrato.")
+    # quem está lançando segura o exercício (contabilidade.criar_lancamento): esperar aqui garante que o saldo conferido abaixo já tem tudo
+    db.query(Exercicio.id_exercicio).filter(Exercicio.status == "Aberto").order_by(Exercicio.id_exercicio).with_for_update(key_share=True).all()
 
     if db.query(FechamentoMensal).filter(
         FechamentoMensal.competencia == competencia, FechamentoMensal.id_conta_financeira == id_conta_financeira,

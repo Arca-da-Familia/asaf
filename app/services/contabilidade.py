@@ -14,7 +14,8 @@ from fastapi import HTTPException
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
-from app.models.financeiro import CentroDeCusto, Exercicio, LancamentoContabil, PartidaContabil, PlanoDeContas
+from app.models.fechamento import FechamentoMensal
+from app.models.financeiro import CentroDeCusto, ContaFinanceira, Exercicio, LancamentoContabil, PartidaContabil, PlanoDeContas
 from app.services.calendario import fuso_da_associacao, instante_local
 
 DEBITO = "Debito"
@@ -61,10 +62,14 @@ def _exercicio_aberto_do_ano(db: Session, ano: int):
     return db.query(Exercicio).filter(Exercicio.ano == ano, Exercicio.status == "Aberto")
 
 
-def exigir_exercicio_aberto(db: Session, data: Optional[datetime] = None) -> Exercicio:
-    """O exercício aberto do ano de `data` (sem data, o de hoje em Belém); recusa, dizendo o que fazer, quando não há."""
+def exigir_exercicio_aberto(db: Session, data: Optional[datetime] = None, *, travar: bool = False) -> Exercicio:
+    """O exercício aberto do ano de `data` (sem data, o de hoje em Belém); recusa, dizendo o que fazer, quando não há. `travar` segura a linha até o fim da
+    transação: os lançamentos do mesmo ano se numeram um de cada vez, e ninguém fecha o ano nem o mês no meio de um."""
     competencia = data_de_competencia(db, data)
-    exercicio = _exercicio_aberto_do_ano(db, competencia.year).first()
+    consulta = _exercicio_aberto_do_ano(db, competencia.year)
+    if travar:  # `key_share`: o Postgres só faz esperar quem também vai lançar ou fechar, não quem apenas aponta para o exercício
+        consulta = consulta.with_for_update(key_share=True).populate_existing()
+    exercicio = consulta.first()
     if exercicio:
         return exercicio
     quando = f"a data deste lançamento é {competencia.day:02d}/{competencia.month:02d}/{competencia.year:04d}"
@@ -77,6 +82,25 @@ def exigir_exercicio_aberto(db: Session, data: Optional[datetime] = None) -> Exe
         status_code=400,
         detail=f"Nenhum exercício contábil aberto para {competencia.year} ({quando}). Abra o exercício de {competencia.year} em Financeiro, Exercícios, antes de lançar.",
     )
+
+
+def exigir_mes_em_aberto(db: Session, ids_contas: Sequence[int], competencia: datetime) -> None:
+    """O mês conferido com o extrato e fechado (`FechamentoMensal`) não recebe mais lançamento naquela conta do caixa ou do banco, nem os meses antes dele:
+    o saldo assinado por quem conferiu deixaria de valer. É por conta: a receita e a despesa, e a conta que ninguém conferiu, seguem livres."""
+    fechado = (
+        db.query(FechamentoMensal.competencia, PlanoDeContas.descricao_conta)
+        .join(ContaFinanceira, ContaFinanceira.id_conta_financeira == FechamentoMensal.id_conta_financeira)
+        .join(PlanoDeContas, PlanoDeContas.id_conta == ContaFinanceira.id_conta)
+        .filter(ContaFinanceira.id_conta.in_(ids_contas), FechamentoMensal.competencia >= f"{competencia.year:04d}-{competencia.month:02d}")
+        .order_by(FechamentoMensal.competencia.desc()).first()
+    )
+    if fechado:
+        ano, mes = fechado[0].split("-")
+        raise HTTPException(
+            status_code=400,
+            detail=f"A conta {fechado[1]} já foi conferida e fechada até {int(mes):02d}/{ano}, e este lançamento é de {competencia.month:02d}/{competencia.year:04d}. "
+                   "Use a data de um mês ainda aberto.",
+        )
 
 
 def exigir_conta_analitica(db: Session, id_conta: int) -> PlanoDeContas:
@@ -157,13 +181,14 @@ def criar_lancamento(
             raise HTTPException(status_code=404, detail="Centro de custo não encontrado.")
 
     competencia = data_de_competencia(db, data_competencia or data_caixa)
-    do_ano = exigir_exercicio_aberto(db, competencia)
+    do_ano = exigir_exercicio_aberto(db, competencia, travar=True)
     if exercicio is not None and exercicio.id_exercicio != do_ano.id_exercicio:
         raise HTTPException(
             status_code=400,
             detail=f"Este lançamento tem a data de {competencia.year}, mas foi mandado para o exercício de {exercicio.ano}. O exercício de um lançamento é sempre o do ano da data dele.",
         )
-    maior_numero = db.query(LancamentoContabil).filter(LancamentoContabil.id_exercicio == do_ano.id_exercicio).count()
+    exigir_mes_em_aberto(db, [id_conta for id_conta, _, _, _ in partidas_norm], competencia)
+    maior_numero = db.query(func.max(LancamentoContabil.numero_sequencial)).filter(LancamentoContabil.id_exercicio == do_ano.id_exercicio).scalar() or 0
     lancamento = LancamentoContabil(
         id_exercicio=do_ano.id_exercicio, numero_sequencial=maior_numero + 1,
         historico=historico, tipo_origem=tipo_origem, id_titulo=id_titulo,

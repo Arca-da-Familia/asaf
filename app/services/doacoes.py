@@ -13,7 +13,7 @@ from decimal import Decimal
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config_cache import obter_configuracao
@@ -35,8 +35,10 @@ def doacao_estornada():
 
 
 def _proximo_numero_recibo(db: Session) -> int:
-    maior = db.query(Doacao).filter(Doacao.numero_recibo.isnot(None)).count()
-    return maior + 1
+    """O recibo é numerado de um em um, para sempre. No Postgres, quem registra uma doação ao mesmo tempo espera a outra terminar para pegar o número."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(select(func.pg_advisory_xact_lock(func.hashtext("doacoes.numero_recibo"))))
+    return (db.query(func.max(Doacao.numero_recibo)).scalar() or 0) + 1
 
 
 def registrar_doacao(
