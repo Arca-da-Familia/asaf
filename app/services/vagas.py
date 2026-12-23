@@ -156,6 +156,7 @@ def alterar_status_com_controle_de_vaga(db: Session, *, id_inscricao: int, novo_
     promovida = None
     with tudo_ou_nada(db):
         atualizada, promovida = _alterar_status_na_mesma_operacao(db, id_inscricao=id_inscricao, novo_status=novo_status)
+    _atualizar_situacao_do_associado(db, atualizada)
     _avisar_quem_foi_chamado(db, promovida)
     return atualizada
 
@@ -184,6 +185,8 @@ def _alterar_status_na_mesma_operacao(db: Session, *, id_inscricao: int, novo_st
     atualizada = servico_inscricao.alterar_status(db, id_inscricao=id_inscricao, novo_status=novo_status, gravar=False)
     if vai_ocupar and not ocupava:
         _cobrar_quem_ocupou_a_vaga(db, atualizada)
+    elif not vai_ocupar:
+        _encerrar_cobranca(db, atualizada, se_nada_foi_pago=novo_status == LISTA_DE_ESPERA)
 
     promovida = None
     if ocupava and not vai_ocupar:
@@ -198,6 +201,18 @@ def _cobrar_quem_ocupou_a_vaga(db: Session, inscricao: Inscricao) -> None:
     evento = servico_status_do_evento.evento_do_contexto(db, inscricao.contexto_tipo, inscricao.id_contexto)
     if evento is not None:
         cobranca_evento.cobrar_inscricao(db, evento=evento, inscricao=inscricao)
+
+
+def _encerrar_cobranca(db: Session, inscricao: Inscricao, *, se_nada_foi_pago: bool = False) -> None:
+    from app.services import cobranca_evento
+
+    cobranca_evento.encerrar_cobranca_da_inscricao(db, inscricao, se_nada_foi_pago=se_nada_foi_pago)
+
+
+def _atualizar_situacao_do_associado(db: Session, inscricao: Inscricao) -> None:
+    from app.services import cobranca_evento
+
+    cobranca_evento.atualizar_situacao_dos_associados(db, [inscricao])
 
 
 def _titulo_da_cobranca(db: Session, inscricao: Inscricao) -> Optional[TituloFinanceiro]:
@@ -322,6 +337,7 @@ def cancelar_e_promover_por_token(db: Session, *, token_cancelamento: str) -> tu
     promovida = None
     with tudo_ou_nada(db):
         cancelada, titulo_reembolso, promovida = _cancelar_na_mesma_operacao(db, token_cancelamento=token_cancelamento)
+    _atualizar_situacao_do_associado(db, cancelada)
     _avisar_quem_foi_chamado(db, promovida)
     return cancelada, titulo_reembolso
 
@@ -339,6 +355,7 @@ def _cancelar_na_mesma_operacao(db: Session, *, token_cancelamento: str) -> tupl
         titulo_reembolso = _reembolsar_inscricao_se_devido(db, inscricao=alvo, contexto_tipo=contexto_tipo, id_contexto=id_contexto)
 
     cancelada = servico_inscricao.cancelar_por_token(db, token_cancelamento=token_cancelamento, gravar=False)
+    _encerrar_cobranca(db, cancelada)
 
     promovida = None
     if status_anterior in (PRE_INSCRITO, CONFIRMADO):
@@ -370,8 +387,10 @@ def expirar_promocoes_vencidas(db: Session) -> list[dict]:
             if cobranca is not None and reembolso_cancelamento.valor_pago(db, cobranca) > 0 and reembolso_cancelamento.devolucao_de(db, cobranca) is None:
                 continue  # pagou a inscrição: a vaga é dele, mesmo sem ter aberto o link para confirmar
             servico_inscricao.alterar_status(db, id_inscricao=id_inscricao, novo_status=CANCELADO, gravar=False)
+            _encerrar_cobranca(db, insc)
             liberar_vaga(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
             promovido = promover_proximo_da_espera(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
+        _atualizar_situacao_do_associado(db, insc)
         _avisar_quem_foi_chamado(db, promovido)
         resultado.append({"id_inscricao": id_inscricao, "id_promovido": promovido.id_inscricao if promovido else None})
     return resultado

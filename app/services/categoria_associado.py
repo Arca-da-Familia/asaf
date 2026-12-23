@@ -52,6 +52,7 @@ def calcular_categoria(db: Session, id_associado: int) -> str:
         db.query(TituloFinanceiro)
         .filter(
             TituloFinanceiro.id_associado == id_associado,
+            TituloFinanceiro.tipo_titulo == "A Receber",  # no "A Pagar" (uma devolução, por exemplo) quem deve é a ASAF
             # v3.2.2 - "Renegociado" (ver NegociacaoDivida) é um título superado por parcelas
             # novas, nunca mais cobrável por si - contar ele aqui de novo penalizaria duas vezes
             # quem já regularizou via negociação (as parcelas novas, se vencerem, é que contam).
@@ -76,6 +77,7 @@ def calcular_categorias(db: Session, associados: list[Associado]) -> dict[int, s
         devedores |= {
             i for (i,) in db.query(TituloFinanceiro.id_associado).filter(
                 TituloFinanceiro.id_associado.in_(ids[inicio:inicio + 500]),
+                TituloFinanceiro.tipo_titulo == "A Receber",
                 TituloFinanceiro.status.notin_(["Pago", "Renegociado", "Cancelado"]),
                 TituloFinanceiro.data_vencimento < limite,
             ).distinct().all()

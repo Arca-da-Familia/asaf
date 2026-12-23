@@ -21,10 +21,11 @@ from app.models.eventos import (
     Evento,
     SessaoEvento,
 )
-from app.models.motores import CONFIRMADO, LISTA_DE_ESPERA, PRE_INSCRITO, Inscricao
+from app.models.financeiro import TituloFinanceiro
+from app.models.motores import AUSENTE, CONFIRMADO, LISTA_DE_ESPERA, PRE_INSCRITO, PRESENTE, Inscricao
 from app.models.pessoas import Pessoa
 from app.models.preferencias_de_comunicacao import EVENTOS
-from app.services import notificacoes, preferencias_de_comunicacao
+from app.services import notificacoes, preferencias_de_comunicacao, reembolso_cancelamento
 from app.services.fuso import ROTULO_DO_FUSO, dia_e_hora_em_belem
 from app.services.documentos_verificacao import exigir_texto_sem_dado_pessoal
 from app.services.site_publico import url_base_do_site
@@ -183,9 +184,15 @@ def _avisar_inscritos(db: Session, evento: Evento, *, situacao_nova: str, motivo
     }
 
 
-def _inscricoes_com_cobranca(db: Session, evento: Evento) -> int:
-    ativas = _inscricoes_do_evento(db, evento, (PRE_INSCRITO, CONFIRMADO, LISTA_DE_ESPERA, "Presente", "Ausente"))
-    return sum(1 for i in ativas if i.id_titulo_cobranca)
+def _todas_menos_as_canceladas(db: Session, evento: Evento) -> list:
+    return _inscricoes_do_evento(db, evento, (PRE_INSCRITO, CONFIRMADO, LISTA_DE_ESPERA, PRESENTE, AUSENTE))
+
+
+def _inscricoes_pagas(db: Session, evento: Evento) -> int:
+    """Quantas inscrições têm dinheiro a devolver: quem pagou tudo ou uma parte (quem não pagou nada só deixa de dever)."""
+    ids = [i.id_titulo_cobranca for i in _todas_menos_as_canceladas(db, evento) if i.id_titulo_cobranca]
+    titulos = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo.in_(ids)).all() if ids else []
+    return sum(1 for t in titulos if reembolso_cancelamento.valor_pago(db, t) > 0)
 
 
 def alterar_status(
@@ -194,8 +201,11 @@ def alterar_status(
 ) -> dict:
     """Muda a situação do evento e devolve `{"antes", "depois", "avisos", "inscricoes_com_cobranca", "sessoes_deslocadas"}` (a rota grava na Auditoria). Cancelar e adiar exigem
     motivo; realizado só depois de o evento começar; voltar a Programado (reativar, retomar ou remarcar) só pede data nova quando a data do evento já passou, e a programação (sessões)
-    acompanha a data nova."""
+    acompanha a data nova. Evento cancelado não deixa dívida: a cobrança de quem não pagou (ou pagou uma parte) é encerrada na mesma operação, e volta a valer se o evento voltar."""
+    from app.services import cobranca_evento  # import local: aquele módulo depende deste
+
     agora = agora or datetime.utcnow()
+    travar_evento(db, "Evento", evento.id_evento)  # nenhuma inscrição entra ou sai no meio da mudança
     if novo_status not in STATUS_DO_EVENTO:
         raise HTTPException(status_code=422, detail=f"Situação inválida: use uma de {', '.join(STATUS_DO_EVENTO)}.")
     atual = evento.status or STATUS_EVENTO_PROGRAMADO
@@ -267,8 +277,15 @@ def alterar_status(
     evento.status_alterado_em = agora
     if novo_status == STATUS_EVENTO_PROGRAMADO and nova_inicio is None:
         evento.data_hora_inicio_anterior = None  # reativado na mesma data: não é remarcação
+    com_cobranca_alterada = _todas_menos_as_canceladas(db, evento) if STATUS_EVENTO_CANCELADO in (atual, novo_status) else []
+    for inscricao in com_cobranca_alterada:
+        if novo_status == STATUS_EVENTO_CANCELADO:
+            cobranca_evento.encerrar_cobranca_da_inscricao(db, inscricao)
+        elif inscricao.status != LISTA_DE_ESPERA:
+            cobranca_evento.reabrir_cobranca_da_inscricao(db, evento=evento, inscricao=inscricao)
     db.commit()
     db.refresh(evento)
+    cobranca_evento.atualizar_situacao_dos_associados(db, com_cobranca_alterada)
 
     avisos = None
     if novo_status != STATUS_EVENTO_REALIZADO:
@@ -276,5 +293,5 @@ def alterar_status(
     depois = {"status": evento.status, "motivo_status": evento.motivo_status, "data_hora_inicio": evento.data_hora_inicio}
     return {
         "antes": antes, "depois": depois, "avisos": avisos, "sessoes_deslocadas": sessoes_deslocadas,
-        "inscricoes_com_cobranca": _inscricoes_com_cobranca(db, evento) if novo_status == STATUS_EVENTO_CANCELADO else 0,
+        "inscricoes_com_cobranca": _inscricoes_pagas(db, evento) if novo_status == STATUS_EVENTO_CANCELADO else 0,
     }

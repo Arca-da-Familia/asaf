@@ -19,6 +19,7 @@ from app.services import isencoes_taxa
 from app.services import precos_evento
 from app.services import reembolso_cancelamento
 from app.services import vagas as servico_vagas
+from app.services.categoria_associado import recalcular_categoria_associado
 
 CONTEXTO_EVENTO = "Evento"
 
@@ -88,6 +89,38 @@ def encerrar_cobranca(titulo: TituloFinanceiro) -> None:
     if titulo.status == "Pendente":
         titulo.status = "Cancelado"
         titulo.saldo_devedor = Decimal("0")
+
+
+def encerrar_cobranca_da_inscricao(db: Session, inscricao: Inscricao, *, se_nada_foi_pago: bool = False) -> None:
+    """A inscrição foi cancelada (ou voltou à lista de espera, com `se_nada_foi_pago`): ninguém fica devendo por ela. A devolução do que já foi pago é registrada ANTES (ela olha
+    quanto entrou)."""
+    titulo = reembolso_cancelamento.travar_titulo(db, inscricao.id_titulo_cobranca)
+    if titulo is None or (se_nada_foi_pago and reembolso_cancelamento.valor_pago(db, titulo) > 0):
+        return
+    encerrar_cobranca(titulo)
+
+
+def reabrir_cobranca_da_inscricao(db: Session, *, evento: Evento, inscricao: Inscricao) -> None:
+    """O evento que a ASAF tinha cancelado voltou: a cobrança encerrada com ele volta a valer, com o que falta pagar e o vencimento na data do evento. Não volta a de quem já teve a
+    devolução registrada, nem a de associado desligado."""
+    titulo = reembolso_cancelamento.travar_titulo(db, inscricao.id_titulo_cobranca)
+    if titulo is None or titulo.status != "Cancelado" or reembolso_cancelamento.devolucao_de(db, titulo) is not None:
+        return
+    if titulo.id_associado and db.query(Associado.status_arrolamento).filter(Associado.id_associado == titulo.id_associado).scalar() == "Desligado":
+        return
+    titulo.saldo_devedor = max(Decimal("0"), titulo.valor_original - reembolso_cancelamento.valor_pago(db, titulo))
+    titulo.status = "Pendente" if titulo.saldo_devedor > 0 else "Pago"
+    titulo.data_vencimento = evento.data_hora_inicio
+
+
+def atualizar_situacao_dos_associados(db: Session, inscricoes: list[Inscricao]) -> None:
+    """Depois de gravar: a cobrança que foi encerrada (ou voltou) pode mudar a situação do associado (em dia ou inadimplente)."""
+    ids_titulos = [i.id_titulo_cobranca for i in inscricoes if i.id_titulo_cobranca is not None]
+    ids_associados = {
+        id_associado for (id_associado,) in db.query(TituloFinanceiro.id_associado).filter(TituloFinanceiro.id_titulo.in_(ids_titulos), TituloFinanceiro.id_associado.isnot(None))
+    } if ids_titulos else set()
+    for id_associado in sorted(ids_associados):
+        recalcular_categoria_associado(db, id_associado)
 
 
 def gerar_titulo_inscricao(

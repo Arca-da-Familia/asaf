@@ -355,6 +355,73 @@ def test_e04_o_email_de_quem_foi_chamado_diz_o_valor(client, auth_headers, db, m
     assert len(chamada) == 1 and "R$ 1.100,00" in chamada[0]
 
 
+def test_e05a_cancelar_a_inscricao_cancela_a_cobranca_que_nao_foi_paga(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, titulo = _evento_pago(client, auth_headers, receita, valor=100)
+    cpf = _cpf_unico()
+    primeira = _inscrever(client, id_evento, cpf=cpf).json()
+    id_titulo_1 = _insc(db, primeira["id_inscricao"]).id_titulo
+    assert _cancelar_pelo_link(client, primeira["token_cancelamento"]).status_code == 200
+    depois_de_cancelar = _titulo(db, id_titulo_1)
+    segunda = _inscrever(client, id_evento, cpf=cpf)  # a pessoa mudou de ideia e se inscreve de novo
+    titulos = _titulos_do_evento(db, titulo)
+    em_aberto = [t for t in titulos if t[2] == "Pendente"]
+    assert depois_de_cancelar.status == "Cancelado", "a inscrição foi cancelada sem pagamento: a cobrança não pode continuar em aberto"
+    assert len(em_aberto) == 1, "uma inscrição, uma cobrança em aberto"
+
+
+def test_e05b_inscricao_cancelada_nao_torna_o_associado_inadimplente(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100, visibilidade="Interna")
+    cabecalhos, id_associado, _cpf = _associado_com_acesso(client, auth_headers, db)
+    r = client.post(f"/api/eventos/{id_evento}/inscricao", headers=cabecalhos)
+    assert r.status_code == 200, r.text
+    id_inscricao = r.json()["id_inscricao"]
+    id_titulo = _insc(db, id_inscricao).id_titulo
+    antes = _categoria(db, id_associado)
+    r = client.put(f"/api/inscricoes/{id_inscricao}/status", json={"status": CANCELADO}, headers=auth_headers)  # a secretaria cancela a pedido do associado
+    assert r.status_code == 200, r.text
+    _passaram_31_dias_do_vencimento(db, id_titulo)  # 31 dias depois da data do evento
+    titulo = _titulo(db, id_titulo)
+    depois = _categoria(db, id_associado)
+    assert antes == EM_DIA  # controle
+    assert depois == EM_DIA, "o associado desistiu a tempo e não deve nada: não pode virar inadimplente"
+
+
+def test_e05c_evento_cancelado_pela_asaf_nao_deixa_divida_nem_inadimplencia(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100, visibilidade="Interna")
+    cabecalhos, id_associado, _cpf = _associado_com_acesso(client, auth_headers, db)
+    r = client.post(f"/api/eventos/{id_evento}/inscricao", headers=cabecalhos)
+    assert r.status_code == 200, r.text
+    id_titulo = _insc(db, r.json()["id_inscricao"]).id_titulo
+    r = client.post(f"/api/eventos/{id_evento}/status", json={"status": "Cancelado", "motivo": "Cancelado pela ASAF"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    logo_depois = _titulo(db, id_titulo)
+    _passaram_31_dias_do_vencimento(db, id_titulo)  # 31 dias depois da data em que o evento aconteceria
+    depois = _categoria(db, id_associado)
+    assert logo_depois.status != "Pendente", "o evento foi cancelado pela ASAF: ninguém pode continuar devendo a inscrição"
+    assert depois == EM_DIA
+
+
+def test_e05d_reembolso_que_a_asaf_demora_a_pagar_nao_torna_o_associado_inadimplente(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=80)
+    _cab, id_associado, cpf = _associado_com_acesso(client, auth_headers, db)
+    insc = _inscrever(client, id_evento, cpf=cpf).json()  # o próprio associado se inscreve pelo site
+    id_titulo = _insc(db, insc["id_inscricao"]).id_titulo
+    _baixar(client, auth_headers, id_titulo, 80, caixa)
+    cancelamento = _cancelar_pelo_link(client, insc["token_cancelamento"])
+    assert cancelamento.status_code == 200 and cancelamento.json()["reembolso"] is not None, cancelamento.text
+    id_reembolso = cancelamento.json()["reembolso"]["id_titulo"]
+    reembolso = _titulo(db, id_reembolso)
+    antes = _categoria(db, id_associado)
+    _passaram_31_dias_do_vencimento(db, id_reembolso)  # a tesouraria levou 31 dias e ainda não pagou a devolução
+    depois = _categoria(db, id_associado)
+    assert antes == EM_DIA
+    assert depois == EM_DIA, "quem deve é a ASAF (título A Pagar): o associado não pode virar inadimplente"
+
+
 def _centro(client, auth_headers, nome, id_evento=None):
     corpo = {"codigo": f"P1D-{uuid.uuid4().hex[:6]}", "nome": nome}
     if id_evento is not None:

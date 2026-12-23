@@ -45,7 +45,8 @@ def test_evento_gratuito_nao_gera_titulo(client, auth_headers):
 
 def test_faixa_de_preco_por_categoria_cobra_associado_e_gera_titulo(client, auth_headers, exercicio_financeiro_aberto):
     id_conta_receita = _criar_conta(client, auth_headers, f"3.9.{uuid.uuid4().hex[:6]}", "Receita Evento Teste", "Receita")
-    id_evento = _criar_evento(client, auth_headers)
+    titulo_do_evento = f"Evento {uuid.uuid4().hex[:10]}"  # o banco é o mesmo de todos os testes: o título financeiro é achado pelo nome deste evento
+    id_evento = _criar_evento(client, auth_headers, titulo=titulo_do_evento)
     _configurar_cobranca(client, auth_headers, id_evento, valor_base=100, id_conta_receita=id_conta_receita)
 
     r = client.post(
@@ -64,7 +65,7 @@ def test_faixa_de_preco_por_categoria_cobra_associado_e_gera_titulo(client, auth
     # elegibilidade é da v4.8 (certificado) - aqui só confirmamos o título via título vinculado:
     titulos = client.get("/api/titulos/", headers=auth_headers)
     assert titulos.status_code == 200, titulos.text
-    titulo_evento = next((t for t in titulos.json() if t["descricao"].startswith("Inscrição de")), None)
+    titulo_evento = next((t for t in titulos.json() if titulo_do_evento in t["descricao"]), None)
     assert titulo_evento is not None, "esperava um título A Receber gerado pela inscrição"
     assert float(titulo_evento["valor_original"]) == 50.0
 
@@ -216,7 +217,8 @@ def test_reserva_de_espaco_paga_cancelada_dentro_do_prazo_tambem_reembolsa(clien
 def test_fechamento_evento_agrega_inscritos_presentes_e_resultado(client, auth_headers, exercicio_financeiro_aberto):
     id_conta_receita = _criar_conta(client, auth_headers, f"3.9.{uuid.uuid4().hex[:6]}", "Receita Evento Teste", "Receita")
     id_conta_caixa = _criar_conta(client, auth_headers, f"1.9.{uuid.uuid4().hex[:6]}", "Caixa Teste", "Ativo")
-    id_evento = _criar_evento(client, auth_headers, visibilidade="Pública")
+    titulo_do_evento = f"Evento {uuid.uuid4().hex[:10]}"
+    id_evento = _criar_evento(client, auth_headers, titulo=titulo_do_evento, visibilidade="Pública")
 
     r = client.post("/api/centros-custo/", json={"codigo": f"EVT-{uuid.uuid4().hex[:6]}", "nome": "Centro de custo do evento", "id_evento": id_evento}, headers=auth_headers)
     assert r.status_code == 200, r.text
@@ -232,7 +234,7 @@ def test_fechamento_evento_agrega_inscritos_presentes_e_resultado(client, auth_h
     assert r.status_code == 200, r.text
     id_titulo = None
     titulos = client.get("/api/titulos/", headers=auth_headers).json()
-    id_titulo = next(t["id_titulo"] for t in titulos if t["descricao"].startswith("Inscrição de"))
+    id_titulo = next(t["id_titulo"] for t in titulos if titulo_do_evento in t["descricao"])
     baixa = client.post("/baixar-titulo/", json={
         "id_titulo": id_titulo, "valor_pago": 40, "forma_pagamento": "Pix", "id_centro_custo": id_centro_custo,
         "id_conta_contabil_contrapartida": id_conta_caixa,
