@@ -61,7 +61,9 @@ def devolucao_de(db: Session, titulo: TituloFinanceiro) -> Optional[TituloFinanc
 def gerar_reembolso(
     db: Session, *, titulo_original: TituloFinanceiro, percentual: Decimal, motivo: str, id_usuario: Optional[int] = None,
 ) -> Optional[TituloFinanceiro]:
-    if percentual <= 0 or titulo_original.status != "Pago":
+    """Um pagamento gera no máximo uma devolução: com o título seguro, a segunda tentativa (clique duplo, inscrição reativada e cancelada outra vez) não registra nada."""
+    titulo_original = travar_titulo(db, titulo_original.id_titulo)
+    if percentual <= 0 or titulo_original.status != "Pago" or devolucao_de(db, titulo_original) is not None:
         return None
     valor_reembolso = (titulo_original.valor_original * percentual / Decimal("100")).quantize(Decimal("0.01"))
     if valor_reembolso <= 0:

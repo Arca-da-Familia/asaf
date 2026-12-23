@@ -422,6 +422,118 @@ def test_e05d_reembolso_que_a_asaf_demora_a_pagar_nao_torna_o_associado_inadimpl
     assert depois == EM_DIA, "quem deve é a ASAF (título A Pagar): o associado não pode virar inadimplente"
 
 
+def test_e07a_um_pagamento_gera_no_maximo_um_reembolso(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=80)
+    insc = _inscrever(client, id_evento).json()
+    id_titulo = _insc(db, insc["id_inscricao"]).id_titulo
+    _baixar(client, auth_headers, id_titulo, 80, caixa)
+    primeiro = _cancelar_pelo_link(client, insc["token_cancelamento"])
+    assert primeiro.status_code == 200 and primeiro.json()["reembolso"] is not None, primeiro.text
+    reativar = client.put(f"/api/inscricoes/{insc['id_inscricao']}/status", json={"status": PRE_INSCRITO}, headers=auth_headers)  # "cancelei sem querer": a secretaria reativa
+    segundo = _cancelar_pelo_link(client, insc["token_cancelamento"])  # e a pessoa desiste de novo, pelo mesmo link
+    reembolsos = _reembolsos_de(db, id_titulo)
+    assert len(reembolsos) <= 1, "um pagamento de R$ 80 gerou mais de um título de reembolso"
+
+
+def test_e07b_vincular_cobranca_nao_aceita_titulo_que_nao_e_da_inscricao(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, caixa = _contas(client, auth_headers)
+    outro_associado = _criar_associado(client)["id_associado"]
+    r = client.post("/titulos/", json={
+        "tipo_titulo": "A Receber", "id_conta_contabil": receita, "id_associado": outro_associado, "descricao": "Mensalidade do semestre",
+        "valor_original": 540, "data_vencimento": "2099-01-10T00:00:00",
+    }, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    id_mensalidade = r.json()["id_titulo"]
+    _baixar(client, auth_headers, id_mensalidade, 540, caixa)  # a mensalidade de outra pessoa, paga
+
+    id_evento = _criar_evento(client, auth_headers, titulo=f"Evento gratuito {uuid.uuid4().hex[:8]}", visibilidade="Pública")  # evento GRATUITO
+    insc = _inscrever(client, id_evento).json()
+    so_projetos = _headers(_criar_usuario_com_permissao(db, "projetos"))  # quem só tem a permissão de projetos (não é da tesouraria)
+    vinculo = client.put(f"/api/inscricoes/{insc['id_inscricao']}/cobranca", json={"id_titulo": id_mensalidade}, headers=so_projetos)
+    cancelamento = _cancelar_pelo_link(client, insc["token_cancelamento"])
+    reembolsos = _reembolsos_de(db, id_mensalidade)
+    assert vinculo.status_code == 400 and cancelamento.status_code == 200 and not reembolsos, "nasceu um título A Pagar de R$ 540 de uma mensalidade que não tem relação com a inscrição"
+
+
+def test_e07b_vincular_cobranca_so_aceita_a_cobranca_da_propria_inscricao(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, _ = _contas(client, auth_headers)
+    outra_receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    insc, outra = _inscrever(client, id_evento).json(), _inscrever(client, id_evento).json()
+
+    def novo_titulo(**campos):
+        titulo = TituloFinanceiro(**{"tipo_titulo": "A Receber", "id_conta_contabil": receita, "descricao": "Título de teste", "valor_original": 100, "saldo_devedor": 100, "status": "Pendente", **campos})
+        db.add(titulo)
+        db.commit()
+        return titulo.id_titulo
+
+    def vincular(id_titulo):
+        return client.put(f"/api/inscricoes/{insc['id_inscricao']}/cobranca", json={"id_titulo": id_titulo}, headers=auth_headers).status_code
+
+    recusas = {
+        "a pagar": vincular(novo_titulo(tipo_titulo="A Pagar")),
+        "outra conta de receita": vincular(novo_titulo(id_conta_contabil=outra_receita)),
+        "cobrança de outra inscrição": vincular(_insc(db, outra["id_inscricao"]).id_titulo),
+        "associado que é outra pessoa": vincular(novo_titulo(id_associado=_criar_associado(client)["id_associado"])),
+    }
+    assert set(recusas.values()) == {400}, recusas
+    certo = novo_titulo()
+    assert vincular(certo) == 200 and _insc(db, insc["id_inscricao"]).id_titulo == certo
+
+
+def test_e07_quem_pagou_e_foi_para_a_lista_de_espera_recebe_de_volta_ao_desistir(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    insc = _inscrever(client, id_evento).json()
+    _baixar(client, auth_headers, _insc(db, insc["id_inscricao"]).id_titulo, 100, caixa)
+    db.query(Evento).filter(Evento.id_evento == id_evento).update({Evento.vagas: 1, Evento.vagas_ocupadas: 2})  # evento cheio: quem volta para a fila fica nela
+    db.commit()
+    _mudar_status(client, auth_headers, insc["id_inscricao"], LISTA_DE_ESPERA)
+    cancelamento = _cancelar_pelo_link(client, insc["token_cancelamento"])
+    assert cancelamento.status_code == 200 and float(cancelamento.json()["reembolso"]["valor"]) == 100.0, cancelamento.text
+
+
+def test_e07c_clique_duplo_no_cancelar_gera_um_reembolso_so(client, auth_headers, db, exercicio_financeiro_aberto):
+    """Corrida FORÇADA (o mesmo recurso de tests/test_inscricao_publica_corrida.py: o SQLite não reproduz a corrida de verdade): as duas requisições leram a inscrição ainda ativa; a
+    2ª pega a trava do evento antes e roda inteira, em outra sessão do banco, enquanto a 1ª espera."""
+    from unittest.mock import patch
+
+    from fastapi import HTTPException
+
+    from app.database import SessaoLocal
+    from app.services import status_do_evento
+    from app.services import vagas as servico_vagas
+
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=80)
+    insc = _inscrever(client, id_evento).json()
+    id_titulo = _insc(db, insc["id_inscricao"]).id_titulo
+    _baixar(client, auth_headers, id_titulo, 80, caixa)
+
+    travar = status_do_evento.travar_evento
+    segunda = []
+
+    def esperar_a_trava(sessao, contexto_tipo, id_contexto):
+        if not segunda:
+            segunda.append("rodando")
+            outra = SessaoLocal()
+            try:
+                _cancelada, reembolso = servico_vagas.cancelar_e_promover_por_token(outra, token_cancelamento=insc["token_cancelamento"])
+                segunda[0] = reembolso.id_titulo
+            finally:
+                outra.close()
+        return travar(sessao, contexto_tipo, id_contexto)
+
+    lida_antes = db.query(Inscricao).filter(Inscricao.id_inscricao == insc["id_inscricao"]).one()
+    assert lida_antes.status == PRE_INSCRITO
+    with patch.object(status_do_evento, "travar_evento", side_effect=esperar_a_trava):
+        with pytest.raises(HTTPException) as recusa:
+            servico_vagas.cancelar_e_promover_por_token(db, token_cancelamento=insc["token_cancelamento"])
+    assert recusa.value.status_code == 400 and "já estava cancelada" in recusa.value.detail
+    assert [r[0] for r in _reembolsos_de(db, id_titulo)] == segunda, "dois cliques geraram dois títulos de reembolso para um pagamento só"
+
+
 def _centro(client, auth_headers, nome, id_evento=None):
     corpo = {"codigo": f"P1D-{uuid.uuid4().hex[:6]}", "nome": nome}
     if id_evento is not None:

@@ -194,14 +194,46 @@ def resumo_publico_da_inscricao(db: Session, inscricao: Inscricao) -> dict:
     }
 
 
+def _exigir_titulo_da_inscricao(db: Session, inscricao: Inscricao, titulo: TituloFinanceiro, evento) -> None:
+    """O título ligado à inscrição é o que se devolve quando ela é cancelada: só serve uma cobrança que seja mesmo desta inscrição."""
+    from app.models.associados import Associado
+    from app.models.espacos import Reserva
+
+    def recusar(motivo: str):
+        raise HTTPException(status_code=400, detail=f"Este título não pode ser a cobrança desta inscrição: {motivo}")
+
+    if titulo.tipo_titulo != "A Receber" or titulo.id_titulo_reembolso_de is not None:
+        recusar("ele não é um valor a receber.")
+    if titulo.id_associado is not None and db.query(Associado.id_pessoa).filter(Associado.id_associado == titulo.id_associado).scalar() != inscricao.id_pessoa:
+        recusar("ele está no nome de outra pessoa.")
+    ja_ligado = (
+        db.query(Inscricao.id_inscricao).filter(Inscricao.id_titulo_cobranca == titulo.id_titulo, Inscricao.id_inscricao != inscricao.id_inscricao).first()
+        or db.query(Reserva.id_reserva).filter(Reserva.id_titulo_cobranca == titulo.id_titulo).first()
+    )
+    if ja_ligado:
+        recusar("ele já é a cobrança de outra inscrição ou reserva.")
+    if evento is None:
+        return
+    if evento.valor_base is None:
+        recusar("o evento é gratuito.")
+    if titulo.id_conta_contabil != evento.id_conta_contabil_receita or titulo.id_plano_contribuicao is not None or titulo.id_negociacao_parcela is not None:
+        recusar("ele não é de inscrição neste evento (a conta de receita é outra, ou ele é de mensalidade).")
+
+
 def vincular_cobranca(db: Session, *, id_inscricao: int, id_titulo: int) -> Inscricao:
+    from app.services.reembolso_cancelamento import travar_titulo
+    from app.services.status_do_evento import travar_evento
+
     inscricao = db.query(Inscricao).filter(Inscricao.id_inscricao == id_inscricao).first()
     if not inscricao:
         raise HTTPException(status_code=404, detail="Inscrição não encontrada.")
+    evento = travar_evento(db, inscricao.contexto_tipo, inscricao.id_contexto)
     # Achado de 2026-10-02 (suíte num Postgres de verdade): sem esta conferência, um id inexistente
     # virava IntegrityError (500) em produção; o SQLite, que não impõe FK, deixava passar.
-    if not db.query(TituloFinanceiro.id_titulo).filter(TituloFinanceiro.id_titulo == id_titulo).first():
+    titulo = travar_titulo(db, id_titulo)
+    if titulo is None:
         raise HTTPException(status_code=404, detail="Título financeiro não encontrado.")
+    _exigir_titulo_da_inscricao(db, inscricao, titulo, evento)
     inscricao.id_titulo_cobranca = id_titulo
     db.commit()
     db.refresh(inscricao)

@@ -350,11 +350,9 @@ def _cancelar_na_mesma_operacao(db: Session, *, token_cancelamento: str) -> tupl
     alvo = db.query(Inscricao).filter(Inscricao.token_cancelamento == token_cancelamento).populate_existing().one()
     status_anterior, contexto_tipo, id_contexto, categoria_cota = alvo.status, alvo.contexto_tipo, alvo.id_contexto, alvo.categoria_cota
 
-    titulo_reembolso = None
-    if status_anterior in (PRE_INSCRITO, CONFIRMADO):
-        titulo_reembolso = _reembolsar_inscricao_se_devido(db, inscricao=alvo, contexto_tipo=contexto_tipo, id_contexto=id_contexto)
-
+    # primeiro o cancelamento (quem já estava cancelado para aqui); quem pagou recebe de volta mesmo que tenha ido para a lista de espera
     cancelada = servico_inscricao.cancelar_por_token(db, token_cancelamento=token_cancelamento, gravar=False)
+    titulo_reembolso = _reembolsar_inscricao_se_devido(db, inscricao=cancelada, contexto_tipo=contexto_tipo, id_contexto=id_contexto)
     _encerrar_cobranca(db, cancelada)
 
     promovida = None
