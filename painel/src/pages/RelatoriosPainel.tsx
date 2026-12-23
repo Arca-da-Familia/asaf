@@ -32,6 +32,7 @@ import { obterPainelFinanceiro, type PainelFinanceiro } from '@/lib/api'
 import { useEhCelular } from '@/lib/celular'
 import {
   CATALOGO_DO_FINANCEIRO,
+  COR_DA_FAIXA,
   enderecoDaTabela,
   mesesDoPeriodo,
   PERIODO_PADRAO_DO_FINANCEIRO,
@@ -77,13 +78,6 @@ export function RelatoriosPainelPage() {
     )
   }
   return <PainelDosRelatorios />
-}
-
-// as cores do atraso: o tempo é um ESTADO (o nome vai escrito ao lado); vermelho só para o atraso mais longo
-const COR_DA_FAIXA: Record<string, string> = {
-  '1 mês': 'var(--serie-2)',
-  '2 a 3 meses': 'var(--serie-3)',
-  '4 meses ou mais': 'hsl(var(--destructive))',
 }
 
 function fraseDoPeriodo(valor: string): string {

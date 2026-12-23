@@ -160,6 +160,30 @@ export function reaisNoEixo(valor: number): string {
   return REAIS_SEM_CENTAVOS.format(valor)
 }
 
+/** "entraram R$ 100,00 e saíram R$ 80,00"; com mais estorno do que movimento no período, a frase diz isso (e não "entraram -R$ 500,00"). */
+export function fraseDoMovimento(n: { entrou: number; saiu: number }): string {
+  const entrou =
+    n.entrou >= 0
+      ? `entraram ${reais(n.entrou)}`
+      : `os estornos passaram das entradas em ${reais(-n.entrou)}`
+  const saiu =
+    n.saiu >= 0
+      ? `saíram ${reais(n.saiu)}`
+      : `os estornos passaram das saídas em ${reais(-n.saiu)}`
+  return `${entrou} e ${saiu}`
+}
+
+/** A porcentagem de cada parte só faz sentido quando nenhuma parte é negativa (o estorno de outro mês deixa a conta negativa). */
+export const cabePorcentagem = (itens: { valor: number }[]) =>
+  itens.every((x) => x.valor >= 0)
+
+// as cores do atraso: o tempo é um ESTADO (o nome vai escrito ao lado); vermelho só para o atraso mais longo
+export const COR_DA_FAIXA: Record<string, string> = {
+  '1 mês': 'var(--serie-2)',
+  '2 a 3 meses': 'var(--serie-3)',
+  '4 meses ou mais': 'hsl(var(--destructive))',
+}
+
 // ----------------------------------------------------------------------------------------------------------------------------------------------
 // "Ver a tabela": cada gráfico leva à tabela completa de onde os números saem, com o mesmo período
 // ----------------------------------------------------------------------------------------------------------------------------------------------

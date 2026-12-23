@@ -1,5 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { axe } from 'jest-axe'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
@@ -30,9 +37,11 @@ const minusculo = (mes: string) => {
 }
 const soOMes = (mes: string) => minusculo(mes).split(' de ')[0]
 
+// as somas dos números são as do período, como vêm do servidor (a tela não soma dinheiro)
 function painel(de: string, ate: string): PainelFinanceiro {
   const meses: string[] = []
   for (let m = de; m <= ate; m = somarMeses(m, 1)) meses.push(m)
+  const seis = meses.length === 6
   return {
     hoje: '2026-11-21',
     periodo: { de, ate, meses: meses.length },
@@ -43,9 +52,9 @@ function painel(de: string, ate: string): PainelFinanceiro {
     },
     numeros: {
       saldo: 12000,
-      entrou: 1500,
-      saiu: 900,
-      resultado: 600,
+      entrou: seis ? 10000 : 1500,
+      saiu: seis ? 4200 : 900,
+      resultado: seis ? 5800 : 600,
       em_atraso: { valor: 1234, associados: 9, titulos: 15 },
     },
     por_mes: meses.map((mes, i) => ({
@@ -83,7 +92,12 @@ function desenhar(endereco = '/financeiro/relatorios/apresentar') {
         <Routes>
           <Route
             path="/financeiro/relatorios/apresentar"
-            element={<RelatoriosApresentacaoPage />}
+            element={
+              <>
+                <RelatoriosApresentacaoPage />
+                <Endereco />
+              </>
+            }
           />
           <Route path="*" element={<Endereco />} />
         </Routes>
@@ -98,6 +112,10 @@ function simularCelular(celular: boolean) {
     vi.fn((consulta: string) => ({ matches: celular, media: consulta })),
   )
 }
+
+// a frase do assunto, inteira (os valores ficam em negrito, em elementos à parte)
+const frase = (texto: string) => (_: string, el: Element | null) =>
+  el?.tagName === 'P' && el.textContent?.replace(/\s/g, ' ') === texto
 
 const tituloDoAssunto = () =>
   screen.getByRole('heading', { level: 1 }).textContent
@@ -124,18 +142,40 @@ afterEach(() => {
 })
 
 describe('Modo apresentação dos Relatórios (v9.6c)', () => {
-  it('abre no primeiro assunto, com o mês e a data no alto e a frase calculada dos números, sem erro de acessibilidade', async () => {
+  it('abre no primeiro assunto, com o mês e a data no alto, os quatro números do desenho e a frase, sem erro de acessibilidade', async () => {
     const { container } = desenhar()
     expect(
       await screen.findByText(
-        `Em ${minusculo(HOJE)} entraram R$ 1.500,00 e saíram R$ 900,00: sobraram R$ 600,00.`,
+        frase(
+          `Em ${minusculo(HOJE)} sobraram R$ 600,00: entrou mais do que saiu.`,
+        ),
       ),
     ).toBeInTheDocument()
+    expect(screen.getByText(/^sobraram R/)).toHaveProperty('tagName', 'STRONG')
+    // o desenho aprovado: Saldo, Entrou (verde), Saiu e Em atraso (vermelho, sem nomes)
+    const cartoes = within(screen.getByRole('main')).getAllByRole('listitem')
+    expect(cartoes).toHaveLength(4)
+    expect(cartoes[0]).toHaveTextContent(/^Saldo nas contasR\$\s12\.000,00/)
+    expect(cartoes[1]).toHaveTextContent(
+      new RegExp(`^Entrou em ${soOMes(HOJE)}R\\$\\s1\\.500,00Mensalidades$`),
+    )
+    expect(within(cartoes[1]!).getByText('R$ 1.500,00')).toHaveClass(
+      'text-verde-texto',
+    )
+    expect(cartoes[2]).toHaveTextContent(
+      new RegExp(
+        `^Saiu em ${soOMes(HOJE)}R\\$\\s900,00Energia elétrica, Material de limpeza$`,
+      ),
+    )
+    expect(within(cartoes[3]!).getByText('R$ 1.234,00')).toHaveClass(
+      'text-destructive',
+    )
+    expect(cartoes[3]).toHaveTextContent('hoje, 9 associados (sem os nomes)')
     expect(
       screen.getByText(`Financeiro · ${minusculo(HOJE)}`),
     ).toBeInTheDocument()
     expect(screen.getByText('Apresentado em 21/11/2026')).toBeInTheDocument()
-    expect(tituloDoAssunto()).toBe('O mês em números')
+    expect(tituloDoAssunto()).toBe('O mês em quatro números')
     expect(screen.getByText('1 de 4')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Anterior' })).toBeDisabled()
     // o mês sozinho e os 6 meses até ele
@@ -143,11 +183,13 @@ describe('Modo apresentação dos Relatórios (v9.6c)', () => {
       de: HOJE,
       ate: HOJE,
       idContaFinanceira: undefined,
+      idCentroCusto: undefined,
     })
     expect(api.obterPainelFinanceiro).toHaveBeenCalledWith({
       de: somarMeses(HOJE, -5),
       ate: HOJE,
       idContaFinanceira: undefined,
+      idCentroCusto: undefined,
     })
     // sem o menu do painel: nada de navegação além dos assuntos
     expect(screen.getAllByRole('navigation')).toHaveLength(1)
@@ -158,15 +200,17 @@ describe('Modo apresentação dos Relatórios (v9.6c)', () => {
     desenhar()
     await screen.findByText('1 de 4')
     fireEvent.keyDown(window, { key: 'ArrowRight' })
-    expect(tituloDoAssunto()).toBe('Entradas e saídas nos últimos 6 meses')
+    expect(tituloDoAssunto()).toBe('Entradas e saídas, mês a mês')
     expect(
       screen.getByText(
-        `De ${minusculo(somarMeses(HOJE, -5))} a ${minusculo(HOJE)} entraram R$ 10.000,00 e saíram R$ 4.200,00. O mês com mais entradas foi ${soOMes(somarMeses(HOJE, -3))} (R$ 5.000,00).`,
+        frase(
+          `De ${minusculo(somarMeses(HOJE, -5))} a ${minusculo(HOJE)} entraram R$ 10.000,00 e saíram R$ 4.200,00. O mês com mais entradas foi ${soOMes(somarMeses(HOJE, -3))} (R$ 5.000,00).`,
+        ),
       ),
     ).toBeInTheDocument()
     expect(
       screen.getByRole('table', {
-        name: 'Entradas e saídas nos últimos 6 meses',
+        name: 'Entradas e saídas, mês a mês',
       }),
     ).toBeInTheDocument()
     fireEvent.keyDown(window, { key: 'PageDown' })
@@ -175,21 +219,23 @@ describe('Modo apresentação dos Relatórios (v9.6c)', () => {
     )
     expect(
       screen.getByText(
-        `A maior despesa de ${soOMes(HOJE)} foi Energia elétrica: R$ 450,00, 50% do que saiu.`,
+        frase(
+          `A maior despesa de ${soOMes(HOJE)} foi Energia elétrica: R$ 450,00, 50% do que saiu.`,
+        ),
       ),
     ).toBeInTheDocument()
     fireEvent.keyDown(window, { key: 'End' })
-    expect(tituloDoAssunto()).toBe('Mensalidades em atraso')
+    expect(tituloDoAssunto()).toBe('Quem está em atraso (só números)')
     expect(screen.getByText('4 de 4')).toBeInTheDocument()
     fireEvent.keyDown(window, { key: 'ArrowRight' })
     expect(screen.getByText('4 de 4')).toBeInTheDocument()
     fireEvent.keyDown(window, { key: 'ArrowLeft' })
     expect(screen.getByText('3 de 4')).toBeInTheDocument()
     fireEvent.keyDown(window, { key: 'Home' })
-    expect(tituloDoAssunto()).toBe('O mês em números')
+    expect(tituloDoAssunto()).toBe('O mês em quatro números')
     // quem usa leitor de tela ouve a troca
     expect(
-      screen.getByText('Assunto 1 de 4: O mês em números'),
+      screen.getByText('Assunto 1 de 4: O mês em quatro números'),
     ).toHaveAttribute('aria-live', 'polite')
   })
 
@@ -199,16 +245,21 @@ describe('Modo apresentação dos Relatórios (v9.6c)', () => {
     fireEvent.keyDown(window, { key: 'End' })
     expect(
       screen.getByText(
-        'Hoje 9 associados têm mensalidade em atraso, somando R$ 1.234,00. 2 deles há 4 meses ou mais.',
+        frase(
+          'Hoje 9 associados têm mensalidade em atraso, somando R$ 1.234,00. 2 deles há 4 meses ou mais.',
+        ),
       ),
     ).toBeInTheDocument()
-    const longo = screen.getByText('Há 4 meses ou mais').closest('li')!
-    expect(within(longo).getByText('2 associados')).toHaveClass(
-      'text-destructive',
-    )
+    // a rosca do desenho, com o total no centro; ao lado, cada tempo de atraso
+    const longo = screen.getByText('4 meses ou mais').closest('li')!
+    expect(within(longo).getByText('2 associados')).toBeInTheDocument()
     expect(within(longo).getByText('R$ 544,00')).toBeInTheDocument()
-    expect(screen.getByText('Há 1 mês')).toBeInTheDocument()
-    expect(screen.getByText('Há 2 a 3 meses')).toBeInTheDocument()
+    expect(screen.getByText('1 mês')).toBeInTheDocument()
+    expect(screen.getByText('2 a 3 meses')).toBeInTheDocument()
+    expect(screen.getByText('9', { selector: 'strong' })).toBeInTheDocument()
+    expect(
+      screen.getByText(/^Na apresentação os nomes não aparecem/),
+    ).toBeInTheDocument()
   })
 
   it('os pontos e os botões levam a cada assunto; no último, "Voltar ao começo"', async () => {
@@ -228,20 +279,29 @@ describe('Modo apresentação dos Relatórios (v9.6c)', () => {
       screen.getByRole('button', { name: /^Assunto 1:/ }),
     ).not.toHaveAttribute('aria-current')
     await u.click(screen.getByRole('button', { name: 'Próximo' }))
-    expect(tituloDoAssunto()).toBe('Mensalidades em atraso')
+    expect(tituloDoAssunto()).toBe('Quem está em atraso (só números)')
     await u.click(screen.getByRole('button', { name: 'Voltar ao começo' }))
-    expect(tituloDoAssunto()).toBe('O mês em números')
+    expect(tituloDoAssunto()).toBe('O mês em quatro números')
     await u.click(screen.getByRole('button', { name: 'Próximo' }))
     await u.click(screen.getByRole('button', { name: 'Anterior' }))
-    expect(tituloDoAssunto()).toBe('O mês em números')
+    expect(tituloDoAssunto()).toBe('O mês em quatro números')
   })
 
-  it('nas listas de escolha (mês, conta), as setas são da lista, não trocam o assunto; trocar o mês pede os números dele', async () => {
+  it('com o foco na lista (mês, conta), as setas para os lados trocam o assunto e as outras teclas são da lista; trocar o mês pede os números dele', async () => {
     const u = userEvent.setup()
     desenhar()
     await screen.findByText('1 de 4')
     const mes = screen.getByLabelText('Mês da apresentação')
-    fireEvent.keyDown(mes, { key: 'ArrowRight' })
+    for (const key of ['ArrowDown', 'ArrowUp', ' ', 'End']) {
+      // fireEvent devolve false quando a tela tomou a tecla para si
+      expect(fireEvent.keyDown(mes, { key })).toBe(true)
+      expect(screen.getByText('1 de 4')).toBeInTheDocument()
+    }
+    // depois de escolher, o foco fica na lista: a seta passa o assunto e o mês não muda
+    expect(fireEvent.keyDown(mes, { key: 'ArrowRight' })).toBe(false)
+    expect(screen.getByText('2 de 4')).toBeInTheDocument()
+    expect(mes).toHaveValue(HOJE)
+    expect(fireEvent.keyDown(mes, { key: 'PageUp' })).toBe(false)
     expect(screen.getByText('1 de 4')).toBeInTheDocument()
     const anterior = somarMeses(HOJE, -1)
     await u.selectOptions(mes, anterior)
@@ -249,6 +309,7 @@ describe('Modo apresentação dos Relatórios (v9.6c)', () => {
       de: anterior,
       ate: anterior,
       idContaFinanceira: undefined,
+      idCentroCusto: undefined,
     })
     expect(
       await screen.findByText(`Financeiro · ${minusculo(anterior)}`),
@@ -258,16 +319,87 @@ describe('Modo apresentação dos Relatórios (v9.6c)', () => {
       de: anterior,
       ate: anterior,
       idContaFinanceira: 2,
+      idCentroCusto: undefined,
     })
   })
 
-  it('Esc sai da apresentação e volta aos Relatórios, com a conta escolhida', async () => {
-    desenhar('/financeiro/relatorios/apresentar?conta=2')
+  it('a conta e a destinação dos Relatórios valem na apresentação, e o Esc volta com os mesmos filtros', async () => {
+    vi.mocked(api.obterPainelFinanceiro).mockImplementation(async (f = {}) => {
+      const p = painel(f.de ?? HOJE, f.ate ?? HOJE)
+      p.filtros_disponiveis.centros_de_custo = [
+        { id: 5, nome: 'Projeto Despertai' },
+      ]
+      return p
+    })
+    desenhar(
+      '/financeiro/relatorios/apresentar?periodo=ano-passado&conta=2&centro=5&mes=2025-12',
+    )
     await screen.findByText('1 de 4')
+    expect(api.obterPainelFinanceiro).toHaveBeenCalledWith({
+      de: '2025-12',
+      ate: '2025-12',
+      idContaFinanceira: 2,
+      idCentroCusto: 5,
+    })
+    // quem assiste vê que os números são só daquela destinação
+    expect(await screen.findByLabelText('Destinação')).toHaveValue('5')
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.getByTestId('endereco')).toHaveTextContent(
-      '/financeiro/relatorios?conta=2',
+      '/financeiro/relatorios?periodo=ano-passado&conta=2&centro=5',
     )
+  })
+
+  it('o assunto fica no endereço: recarregar a página volta no mesmo', async () => {
+    desenhar('/financeiro/relatorios/apresentar?assunto=3')
+    expect(await screen.findByText('3 de 4')).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    await waitFor(() =>
+      expect(screen.getByTestId('endereco')).toHaveTextContent('?assunto=4'),
+    )
+    fireEvent.keyDown(window, { key: 'Home' })
+    await waitFor(() =>
+      expect(screen.getByTestId('endereco')).toHaveTextContent(
+        /^\/financeiro\/relatorios\/apresentar$/,
+      ),
+    )
+  })
+
+  it('no mês em que os estornos passaram das entradas, a frase explica e não sai porcentagem sem sentido', async () => {
+    vi.mocked(api.obterPainelFinanceiro).mockImplementation(async (f = {}) => ({
+      ...painel(f.de ?? HOJE, f.ate ?? HOJE),
+      numeros: {
+        saldo: -1250.4,
+        entrou: -500,
+        saiu: 230.05,
+        resultado: -730.05,
+        em_atraso: { valor: 0, associados: 0, titulos: 0 },
+      },
+      despesas_por_categoria: [
+        { nome: 'Aluguel', valor: 380.05 },
+        { nome: 'Energia elétrica', valor: -150 },
+      ],
+      receitas_por_origem: [{ nome: 'Mensalidades', valor: -500 }],
+    }))
+    desenhar()
+    expect(
+      await screen.findByText(
+        frase(
+          `Em ${minusculo(HOJE)} faltaram R$ 730,05: saiu mais do que entrou.`,
+        ),
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('os estornos passaram das entradas'),
+    ).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    expect(screen.getByRole('main')).toHaveTextContent(
+      'os estornos passaram das entradas em R$ 500,00 e saíram R$ 230,05.',
+    )
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    expect(screen.getByRole('main')).toHaveTextContent(
+      `A maior despesa de ${soOMes(HOJE)} foi Aluguel: R$ 380,05.`,
+    )
+    expect(screen.getByRole('main')).not.toHaveTextContent('%')
   })
 
   it('o botão "Sair da apresentação (Esc)" também sai', async () => {

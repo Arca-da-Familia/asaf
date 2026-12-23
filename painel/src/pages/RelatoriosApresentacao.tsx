@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { ChevronLeft, ChevronRight, Maximize, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Maximize, Minimize2 } from 'lucide-react'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import {
@@ -11,11 +11,21 @@ import {
   YAxis,
 } from 'recharts'
 
-import { Legenda } from '@/components/graficos/PainelDeGraficos'
+import { Legenda, Rosca } from '@/components/graficos/PainelDeGraficos'
 import { Button } from '@/components/ui/button'
-import { obterPainelFinanceiro, type PainelFinanceiro } from '@/lib/api'
+import {
+  obterPainelFinanceiro,
+  type PainelFinanceiro,
+  type ValorNomeado,
+} from '@/lib/api'
 import { useEhCelular } from '@/lib/celular'
-import { reais, reaisNoEixo } from '@/lib/graficos-do-financeiro'
+import {
+  cabePorcentagem,
+  COR_DA_FAIXA,
+  fraseDoMovimento,
+  reais,
+  reaisNoEixo,
+} from '@/lib/graficos-do-financeiro'
 import { mesDeHoje, mesValido, nomeDoMes, somarMeses } from '@/lib/meses'
 import {
   CORES,
@@ -28,8 +38,9 @@ import { cn } from '@/lib/utils'
 
 // v9.6c - Modo apresentação dos Relatórios do Financeiro (desenho escolhido pelo Presidente: "Um gráfico por vez, como slides"), para a reunião do
 // Conselho Fiscal ou a Assembleia no notebook ou no telão: um assunto por tela, com uma frase calculada dos números; setas do teclado, os pontos e os
-// botões trocam o assunto; Esc sai. Sem a coluna verde e sem a barra do alto do painel; no alto, só o mês e a data. O atraso aparece SÓ em números por
-// tempo de atraso (nenhum nome). Os valores vêm prontos do servidor (GET /api/financeiro/painel).
+// botões trocam o assunto; Esc sai. Sem a coluna verde e sem a barra do alto do painel: a barra daqui tem o logotipo, o mês, a data, os filtros e o "Sair"
+// em ouro. A tela tem sempre a altura da janela (nada para rolar: "Anterior" e "Próximo" ficam à vista); quem encolhe é o gráfico. O atraso aparece SÓ em
+// números por tempo de atraso (nenhum nome). Os valores vêm prontos do servidor (GET /api/financeiro/painel): a tela não soma dinheiro.
 
 type Assunto = {
   id: 'numeros' | 'mes' | 'despesas' | 'atraso'
@@ -37,6 +48,7 @@ type Assunto = {
 }
 
 const MESES_NO_SELETOR = 24
+const QUANTOS_ASSUNTOS = 4
 
 function dataBrasileira(iso: string): string {
   const [ano, mes, dia] = iso.slice(0, 10).split('-')
@@ -83,40 +95,67 @@ function Apresentacao() {
   const mesDeAgora = mesDeHoje()
   const mes = mesValido(parametros.get('mes')) ?? mesDeAgora
   const conta = parametros.get('conta') ?? ''
-  const idConta = conta ? Number(conta) : undefined
-  const [atual, setAtual] = useState(0)
+  const centro = parametros.get('centro') ?? ''
+  const idContaFinanceira = conta ? Number(conta) : undefined
+  const idCentroCusto = centro ? Number(centro) : undefined
+  const seisAntes = somarMeses(mes, -5)
+  // o assunto também fica no endereço (`?assunto=3`): recarregar a página, ou a tela refeita, volta no mesmo
+  const [atual, setAtual] = useState(() => {
+    const pedido = Number(parametros.get('assunto'))
+    return Number.isInteger(pedido) && pedido >= 1 && pedido <= QUANTOS_ASSUNTOS
+      ? pedido - 1
+      : 0
+  })
   const [telaCheia, setTelaCheia] = useState(
     () => typeof document !== 'undefined' && !!document.fullscreenElement,
   )
 
   const doMes = useQuery({
-    queryKey: ['financeiro', 'painel', mes, mes, conta, ''],
+    queryKey: ['financeiro', 'painel', mes, mes, conta, centro],
     queryFn: () =>
-      obterPainelFinanceiro({ de: mes, ate: mes, idContaFinanceira: idConta }),
+      obterPainelFinanceiro({
+        de: mes,
+        ate: mes,
+        idContaFinanceira,
+        idCentroCusto,
+      }),
     placeholderData: keepPreviousData,
   })
   const deSeisMeses = useQuery({
-    queryKey: ['financeiro', 'painel', somarMeses(mes, -5), mes, conta, ''],
+    queryKey: ['financeiro', 'painel', seisAntes, mes, conta, centro],
     queryFn: () =>
       obterPainelFinanceiro({
-        de: somarMeses(mes, -5),
+        de: seisAntes,
         ate: mes,
-        idContaFinanceira: idConta,
+        idContaFinanceira,
+        idCentroCusto,
       }),
     placeholderData: keepPreviousData,
   })
 
   const assuntos: Assunto[] = [
-    { id: 'numeros', titulo: 'O mês em números' },
-    { id: 'mes', titulo: 'Entradas e saídas nos últimos 6 meses' },
+    { id: 'numeros', titulo: 'O mês em quatro números' },
+    { id: 'mes', titulo: 'Entradas e saídas, mês a mês' },
     {
       id: 'despesas',
       titulo: `Para onde foi o dinheiro em ${nomeDoMesSozinho(mes)}`,
     },
-    { id: 'atraso', titulo: 'Mensalidades em atraso' },
+    { id: 'atraso', titulo: 'Quem está em atraso (só números)' },
   ]
-  const ultimo = assuntos.length - 1
+  const ultimo = QUANTOS_ASSUNTOS - 1
   const assunto = assuntos[atual] ?? assuntos[0]!
+
+  useEffect(() => {
+    setParametros(
+      (antes) => {
+        const proximo = new URLSearchParams(antes)
+        if (atual === 0) proximo.delete('assunto')
+        else proximo.set('assunto', String(atual + 1))
+        return proximo
+      },
+      { replace: true },
+    )
+  }, [atual, setParametros])
 
   // (o compilador do React guarda estas funções entre um desenho e outro: sem useCallback à mão)
   function sair() {
@@ -126,40 +165,50 @@ function Apresentacao() {
     } catch {
       // sem tela cheia: só sai
     }
-    navegar(
-      `/financeiro/relatorios${conta ? `?conta=${encodeURIComponent(conta)}` : ''}`,
-    )
+    // volta aos Relatórios com os filtros que a pessoa tinha lá
+    const volta = new URLSearchParams()
+    for (const campo of ['periodo', 'conta', 'centro']) {
+      const valor = parametros.get(campo)
+      if (valor) volta.set(campo, valor)
+    }
+    const query = volta.toString()
+    navegar(`/financeiro/relatorios${query ? `?${query}` : ''}`)
   }
 
-  // as escutas do teclado e da tela cheia chamam sempre o "sair" de agora (com a conta de agora), sem se refazer a cada desenho
+  // as escutas do teclado e da tela cheia chamam sempre o "sair" de agora (com os filtros de agora), sem se refazer a cada desenho
   const sairPelaEscuta = useEffectEvent(sair)
 
   function irPara(indice: number) {
     setAtual(Math.max(0, Math.min(ultimo, indice)))
   }
 
-  // o teclado: setas (e Page Up/Down, como num passador de slides), Início/Fim, espaço; Esc sai. Nos campos de escolha, as setas são do campo.
+  // o teclado: setas para os lados (e Page Up/Down, como num passador de slides), Início/Fim, espaço; Esc sai. Com o foco numa lista de escolha, as
+  // setas para os lados continuam passando o assunto (o foco fica na lista depois da escolha, e elas trocariam o mês sem ninguém pedir); para cima e
+  // para baixo, espaço, Início/Fim e as letras são da lista. Com a lista aberta, todas as teclas são dela.
   useEffect(() => {
     function teclas(e: KeyboardEvent) {
       const alvo = e.target as HTMLElement | null
       const tag = alvo?.tagName
+      const emLista = tag === 'SELECT'
+      if (emLista && listaAberta(alvo!)) return
       if (e.key === 'Escape') {
         e.preventDefault()
         sairPelaEscuta()
         return
       }
-      if (tag === 'SELECT' || tag === 'INPUT' || tag === 'TEXTAREA') return
       if (e.altKey || e.ctrlKey || e.metaKey) return
       const emBotao = tag === 'BUTTON' || tag === 'A'
       if (e.key === 'ArrowRight' || e.key === 'PageDown') {
         e.preventDefault()
         setAtual((a) => Math.min(ultimo, a + 1))
-      } else if (e.key === ' ' && !emBotao) {
-        e.preventDefault()
-        setAtual((a) => Math.min(ultimo, a + 1))
       } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
         e.preventDefault()
         setAtual((a) => Math.max(0, a - 1))
+      } else if (emLista) {
+        return
+      } else if (e.key === ' ' && !emBotao) {
+        e.preventDefault()
+        setAtual((a) => Math.min(ultimo, a + 1))
       } else if (e.key === 'Home') {
         e.preventDefault()
         setAtual(0)
@@ -196,7 +245,7 @@ function Apresentacao() {
     }
   }
 
-  function mudarFiltro(campo: 'mes' | 'conta', valor: string) {
+  function mudarFiltro(campo: 'mes' | 'conta' | 'centro', valor: string) {
     const proximo = new URLSearchParams(parametros)
     if (!valor || (campo === 'mes' && valor === mesDeAgora))
       proximo.delete(campo)
@@ -208,6 +257,7 @@ function Apresentacao() {
     somarMeses(mesDeAgora, -i),
   )
   const contas = doMes.data?.filtros_disponiveis.contas_financeiras ?? []
+  const centros = doMes.data?.filtros_disponiveis.centros_de_custo ?? []
   const hoje = doMes.data?.hoje ?? hojeIso()
   const podeTelaCheia =
     typeof document !== 'undefined' && !!document.fullscreenEnabled
@@ -216,89 +266,91 @@ function Apresentacao() {
     <div
       className={cn(
         CORES,
-        'flex min-h-dvh flex-col bg-background text-foreground',
+        'flex h-dvh flex-col overflow-hidden bg-background text-foreground',
       )}
     >
-      <header className="flex flex-wrap items-center gap-3 border-b border-border px-6 py-4 lg:px-10">
-        <div className="min-w-0 flex-1">
-          <p className="font-titulo text-xl font-extrabold">
+      <header className="flex min-h-16 flex-none flex-wrap items-center gap-x-3 gap-y-2 bg-barra px-4 py-2 text-barra-foreground xl:px-6">
+        <span className="flex items-center justify-center rounded-lg bg-white p-1">
+          <img
+            src="/asaf-logo-160.webp"
+            alt="ASAF"
+            width={39}
+            height={32}
+            className="h-8 w-auto"
+          />
+        </span>
+        <div className="min-w-0 flex-1 leading-tight">
+          <p className="font-titulo text-lg font-extrabold">
             Financeiro · {nomeMinusculo(mes)}
           </p>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-[13px] text-barra-suave">
             Apresentado em {dataBrasileira(hoje)}
           </p>
         </div>
-        <label className="sr-only" htmlFor="apresentacao-mes">
-          Mês da apresentação
-        </label>
-        <select
-          id="apresentacao-mes"
-          value={mes}
-          onChange={(e) => mudarFiltro('mes', e.target.value)}
-          className="min-h-10 rounded-full border border-input bg-card px-4 text-sm font-semibold"
-        >
-          {!meses.includes(mes) && (
-            <option value={mes}>{nomeDoMes(mes)}</option>
-          )}
-          {meses.map((m) => (
-            <option key={m} value={m}>
-              {nomeDoMes(m)}
-            </option>
-          ))}
-        </select>
-        <label className="sr-only" htmlFor="apresentacao-conta">
-          Conta financeira
-        </label>
-        <select
-          id="apresentacao-conta"
-          value={conta}
-          onChange={(e) => mudarFiltro('conta', e.target.value)}
-          className="min-h-10 rounded-full border border-input bg-card px-4 text-sm font-semibold"
-        >
-          <option value="">Todas as contas</option>
-          {conta && !contas.some((c) => String(c.id) === conta) && (
-            <option value={conta}>A conta escolhida</option>
-          )}
-          {contas.map((c) => (
-            <option key={c.id} value={String(c.id)}>
-              {c.nome}
-            </option>
-          ))}
-        </select>
+        <ListaDaBarra
+          rotulo="Mês da apresentação"
+          valor={mes}
+          aoMudar={(v) => mudarFiltro('mes', v)}
+          opcoes={[
+            ...(meses.includes(mes)
+              ? []
+              : [{ valor: mes, nome: nomeDoMes(mes) }]),
+            ...meses.map((m) => ({ valor: m, nome: nomeDoMes(m) })),
+          ]}
+        />
+        <ListaDaBarra
+          rotulo="Conta financeira"
+          valor={conta}
+          aoMudar={(v) => mudarFiltro('conta', v)}
+          opcoes={[
+            { valor: '', nome: 'Todas as contas' },
+            ...comAEscolhida(contas, conta, 'A conta escolhida'),
+          ]}
+        />
+        {/* a destinação só aparece quando veio escolhida dos Relatórios: quem assiste precisa saber que os números são só dela */}
+        {centro && (
+          <ListaDaBarra
+            rotulo="Destinação"
+            valor={centro}
+            aoMudar={(v) => mudarFiltro('centro', v)}
+            opcoes={[
+              { valor: '', nome: 'Todas as destinações' },
+              ...comAEscolhida(centros, centro, 'A destinação escolhida'),
+            ]}
+          />
+        )}
         {podeTelaCheia && !telaCheia && (
           <Button
             type="button"
-            variant="outline"
-            className="min-h-10"
+            variant="ghost"
+            className="min-h-10 px-3 font-bold text-barra-foreground hover:bg-barra-2 hover:text-barra-foreground"
             onClick={pedirTelaCheia}
           >
             <Maximize aria-hidden="true" />
-            Tela cheia
+            <span className="sr-only xl:not-sr-only">Tela cheia</span>
           </Button>
         )}
         <Button
           type="button"
-          variant="outline"
-          className="min-h-10"
+          className="min-h-10 bg-brand-secondary px-3.5 font-extrabold text-brand-secondary-foreground hover:bg-brand-secondary/90"
           onClick={sair}
         >
-          <X aria-hidden="true" />
+          <Minimize2 aria-hidden="true" />
           Sair da apresentação (Esc)
         </Button>
       </header>
 
-      <main className="flex min-h-0 flex-1 flex-col px-6 py-6 lg:px-10 lg:py-8">
+      <main className="flex min-h-0 flex-1 flex-col px-4 pt-4 lg:px-10 lg:pt-5">
+        {/* a janela muito baixa rola só aqui dentro (com o teclado também), nunca a página */}
         <section
           aria-roledescription="assunto"
           aria-labelledby="titulo-do-assunto"
-          className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5"
+          tabIndex={0}
+          className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto rounded-2xl border border-border bg-card px-6 py-5 shadow-card lg:gap-5 lg:px-8 lg:py-6"
         >
-          <p className="text-sm font-bold text-muted-foreground">
-            Assunto {atual + 1} de {assuntos.length}
-          </p>
           <h1
             id="titulo-do-assunto"
-            className="font-titulo text-3xl font-extrabold lg:text-4xl"
+            className="font-titulo text-[28px] leading-tight font-extrabold"
           >
             {assunto.titulo}
           </h1>
@@ -317,6 +369,18 @@ function Apresentacao() {
               mes={mes}
               doMes={doMes.data}
               deSeisMeses={deSeisMeses.data}
+              filtro={[
+                conta
+                  ? (contas.find((c) => String(c.id) === conta)?.nome ??
+                    'a conta escolhida')
+                  : 'banco, poupança e caixa',
+                ...(centro
+                  ? [
+                      centros.find((c) => String(c.id) === centro)?.nome ??
+                        'a destinação escolhida',
+                    ]
+                  : []),
+              ].join(' · ')}
             />
           )}
         </section>
@@ -324,50 +388,45 @@ function Apresentacao() {
 
       <nav
         aria-label="Assuntos da apresentação"
-        className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-6 py-4 lg:px-10"
+        className="flex flex-none flex-wrap items-center justify-center gap-4 px-4 py-4"
       >
         <Button
           type="button"
           variant="outline"
-          className="min-h-10"
+          className="min-h-12 text-base font-bold"
           disabled={atual === 0}
           onClick={() => irPara(atual - 1)}
         >
           <ChevronLeft aria-hidden="true" />
           Anterior
         </Button>
-        <div className="flex items-center gap-3">
-          <ol className="flex items-center gap-1">
-            {assuntos.map((a, i) => (
-              <li key={a.id}>
-                <button
-                  type="button"
-                  aria-label={`Assunto ${i + 1}: ${a.titulo}`}
-                  aria-current={i === atual ? 'step' : undefined}
-                  onClick={() => irPara(i)}
-                  className="flex h-6 w-6 items-center justify-center rounded-full"
-                >
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      'block rounded-full transition-all',
-                      i === atual
-                        ? 'h-3 w-6 bg-foreground'
-                        : 'h-3 w-3 border-2 border-muted-foreground',
-                    )}
-                  />
-                </button>
-              </li>
-            ))}
-          </ol>
-          <span className="text-sm font-semibold tabular-nums">
-            {atual + 1} de {assuntos.length}
-          </span>
-        </div>
+        <ol className="flex items-center gap-1">
+          {assuntos.map((a, i) => (
+            <li key={a.id}>
+              <button
+                type="button"
+                aria-label={`Assunto ${i + 1}: ${a.titulo}`}
+                aria-current={i === atual ? 'step' : undefined}
+                onClick={() => irPara(i)}
+                className="flex h-6 min-w-6 items-center justify-center rounded-full"
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'block h-3 rounded-full transition-all',
+                    i === atual ? 'w-7 bg-primary' : 'w-3 bg-muted-foreground',
+                  )}
+                />
+              </button>
+            </li>
+          ))}
+        </ol>
+        <span className="text-base font-bold tabular-nums">
+          {atual + 1} de {assuntos.length}
+        </span>
         <Button
           type="button"
-          variant="outline"
-          className="min-h-10"
+          className="min-h-12 text-base font-bold"
           onClick={() => irPara(atual === ultimo ? 0 : atual + 1)}
         >
           {atual === ultimo ? (
@@ -387,6 +446,54 @@ function Apresentacao() {
   )
 }
 
+/** Se a lista de escolha está aberta (o navegador antigo não sabe dizer: vale como fechada). */
+function listaAberta(lista: HTMLElement): boolean {
+  try {
+    return lista.matches(':open')
+  } catch {
+    return false
+  }
+}
+
+/** As opções de um filtro; a escolhida continua na lista enquanto o servidor não a devolve (endereço colado). */
+function comAEscolhida(
+  itens: { id: number; nome: string }[],
+  escolhida: string,
+  nome: string,
+) {
+  const opcoes = itens.map((x) => ({ valor: String(x.id), nome: x.nome }))
+  return escolhida && !opcoes.some((o) => o.valor === escolhida)
+    ? [...opcoes, { valor: escolhida, nome }]
+    : opcoes
+}
+
+function ListaDaBarra({
+  rotulo,
+  valor,
+  aoMudar,
+  opcoes,
+}: {
+  rotulo: string
+  valor: string
+  aoMudar: (valor: string) => void
+  opcoes: { valor: string; nome: string }[]
+}) {
+  return (
+    <select
+      aria-label={rotulo}
+      value={valor}
+      onChange={(e) => aoMudar(e.target.value)}
+      className="min-h-10 w-44 rounded-full bg-barra-2 px-3 text-sm font-bold text-barra-foreground [&>option]:bg-card [&>option]:text-foreground"
+    >
+      {opcoes.map((o) => (
+        <option key={o.valor} value={o.valor}>
+          {o.nome}
+        </option>
+      ))}
+    </select>
+  )
+}
+
 function erroDe(erro: unknown): string {
   return erro instanceof Error && erro.message
     ? erro.message
@@ -401,21 +508,17 @@ function fraseDoMes(mes: string, d: PainelFinanceiro): string {
   const nome = nomeMinusculo(mes)
   if (n.entrou === 0 && n.saiu === 0)
     return `Em ${nome} não houve entradas nem saídas.`
-  const resto =
-    n.resultado >= 0
-      ? `sobraram ${reais(n.resultado)}`
-      : `faltaram ${reais(-n.resultado)}`
-  return `Em ${nome} entraram ${reais(n.entrou)} e saíram ${reais(n.saiu)}: ${resto}.`
+  if (n.resultado === 0) return `Em ${nome} entrou o mesmo que saiu.`
+  return n.resultado > 0
+    ? `Em ${nome} sobraram ${reais(n.resultado)}: entrou mais do que saiu.`
+    : `Em ${nome} faltaram ${reais(-n.resultado)}: saiu mais do que entrou.`
 }
 
 function fraseDosSeisMeses(mes: string, d: PainelFinanceiro): string {
-  const inicio = somarMeses(mes, -5)
-  const intervalo = `De ${nomeMinusculo(inicio)} a ${nomeMinusculo(mes)}`
-  const entradas = d.por_mes.reduce((s, m) => s + m.entradas, 0)
-  const saidas = d.por_mes.reduce((s, m) => s + m.saidas, 0)
-  if (entradas === 0 && saidas === 0)
+  const intervalo = `De ${nomeMinusculo(somarMeses(mes, -5))} a ${nomeMinusculo(mes)}`
+  if (d.numeros.entrou === 0 && d.numeros.saiu === 0)
     return `${intervalo} não houve entradas nem saídas.`
-  let frase = `${intervalo} entraram ${reais(entradas)} e saíram ${reais(saidas)}.`
+  let frase = `${intervalo} ${fraseDoMovimento(d.numeros)}.`
   const maior = d.por_mes.reduce<PainelFinanceiro['por_mes'][number] | null>(
     (m, x) => (!m || x.entradas > m.entradas ? x : m),
     null,
@@ -426,11 +529,13 @@ function fraseDosSeisMeses(mes: string, d: PainelFinanceiro): string {
 }
 
 function fraseDasDespesas(mes: string, d: PainelFinanceiro): string {
-  const nome = nomeMinusculo(mes)
   const maior = d.despesas_por_categoria[0]
-  const total = d.despesas_por_categoria.reduce((s, x) => s + x.valor, 0)
-  if (!maior || total === 0) return `Em ${nome} não houve despesas.`
-  return `A maior despesa de ${nomeDoMesSozinho(mes)} foi ${maior.nome}: ${reais(maior.valor)}, ${porcento(maior.valor, total)} do que saiu.`
+  if (!maior || maior.valor <= 0)
+    return `Em ${nomeMinusculo(mes)} não houve despesas.`
+  const parte = cabePorcentagem(d.despesas_por_categoria)
+    ? `, ${porcento(maior.valor, d.numeros.saiu)} do que saiu`
+    : ''
+  return `A maior despesa de ${nomeDoMesSozinho(mes)} foi ${maior.nome}: ${reais(maior.valor)}${parte}.`
 }
 
 function fraseDoAtraso(d: PainelFinanceiro): string {
@@ -454,176 +559,278 @@ function fraseDoAtraso(d: PainelFinanceiro): string {
 // ----------------------------------------------------------------------------------------------------------------------------------------------
 // o conteúdo de cada assunto (grande, para ler de longe)
 // ----------------------------------------------------------------------------------------------------------------------------------------------
+/** De onde veio (ou para onde foi) o dinheiro do mês, em poucas palavras: as três maiores contas. */
+function asMaiores(itens: ValorNomeado[], semNada: string): string {
+  return (
+    itens
+      .slice(0, 3)
+      .map((x) => x.nome)
+      .join(', ') || semNada
+  )
+}
+
+// a frase do assunto, com os valores em destaque (desenho aprovado: "Em novembro **sobraram R$ 4.544,80**: ...")
+const VALOR_NA_FRASE = /((?:sobraram |faltaram )?R\$\s[\d.]+,\d{2})/
+
+function Frase({ texto }: { texto: string }) {
+  return (
+    <p className="flex-none text-lg lg:text-xl">
+      {texto
+        .split(VALOR_NA_FRASE)
+        .map((parte, i) =>
+          i % 2 === 1 ? <strong key={i}>{parte}</strong> : parte,
+        )}
+    </p>
+  )
+}
+
 function ConteudoDoAssunto({
   id,
   mes,
   doMes,
   deSeisMeses,
+  filtro,
 }: {
   id: Assunto['id']
   mes: string
   doMes: PainelFinanceiro
   deSeisMeses: PainelFinanceiro
+  filtro: string
 }) {
   switch (id) {
     case 'numeros': {
       const n = doMes.numeros
+      const atraso = n.em_atraso
+      const nome = nomeDoMesSozinho(mes)
       return (
         <>
-          <p className="text-xl lg:text-2xl">{fraseDoMes(mes, doMes)}</p>
-          <ul className="grid grid-cols-2 gap-4 xl:grid-cols-4">
-            <NumeroGrande rotulo="Entrou" valor={reais(n.entrou)} />
-            <NumeroGrande rotulo="Saiu" valor={reais(n.saiu)} />
-            {n.resultado >= 0 ? (
-              <NumeroGrande rotulo="Sobrou" valor={reais(n.resultado)} />
-            ) : (
-              <NumeroGrande rotulo="Faltou" valor={reais(-n.resultado)} />
-            )}
+          <ul className="grid grid-cols-2 gap-4">
             <NumeroGrande
               rotulo="Saldo nas contas"
               valor={reais(n.saldo)}
-              detalhe={`no fim de ${nomeMinusculo(mes)}`}
+              detalhe={`${filtro}, no fim de ${nome}`}
+            />
+            <NumeroGrande
+              rotulo={`Entrou em ${nome}`}
+              valor={reais(n.entrou)}
+              detalhe={
+                n.entrou < 0
+                  ? 'os estornos passaram das entradas'
+                  : asMaiores(doMes.receitas_por_origem, 'nenhuma entrada')
+              }
+              cor="text-verde-texto"
+            />
+            <NumeroGrande
+              rotulo={`Saiu em ${nome}`}
+              valor={reais(n.saiu)}
+              detalhe={
+                n.saiu < 0
+                  ? 'os estornos passaram das saídas'
+                  : asMaiores(doMes.despesas_por_categoria, 'nenhuma saída')
+              }
+            />
+            <NumeroGrande
+              rotulo="Em atraso"
+              valor={reais(atraso.valor)}
+              detalhe={
+                atraso.associados === 0
+                  ? 'hoje, nenhum associado'
+                  : `hoje, ${numero(atraso.associados)} ${atraso.associados === 1 ? 'associado' : 'associados'} (sem os nomes)`
+              }
+              cor={atraso.valor > 0 ? 'text-destructive' : undefined}
             />
           </ul>
+          <Frase texto={fraseDoMes(mes, doMes)} />
         </>
       )
     }
     case 'mes':
       return (
         <>
-          <p className="text-xl lg:text-2xl">
-            {fraseDosSeisMeses(mes, deSeisMeses)}
-          </p>
-          <Legenda
-            itens={[
-              { nome: 'Entradas', cor: 'var(--serie-1)' },
-              { nome: 'Saídas', cor: 'var(--serie-2)' },
-            ]}
-          />
-          <div aria-hidden="true" className="h-[min(50vh,440px)] min-h-56">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                accessibilityLayer={false}
-                data={deSeisMeses.por_mes.map((m) => ({
-                  ...m,
-                  rotulo: mesCurto(m.mes),
-                }))}
-                barGap={4}
-                margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
-              >
-                <CartesianGrid vertical={false} stroke="hsl(var(--border))" />
-                <XAxis
-                  dataKey="rotulo"
-                  tickLine={false}
-                  axisLine={{ stroke: 'hsl(var(--border))' }}
-                  tick={{ fontSize: 16, fill: 'hsl(var(--muted-foreground))' }}
-                />
-                <YAxis
-                  tickLine={false}
-                  axisLine={false}
-                  width={96}
-                  tickFormatter={reaisNoEixo}
-                  tick={{ fontSize: 16, fill: 'hsl(var(--muted-foreground))' }}
-                />
-                <Bar
-                  dataKey="entradas"
-                  fill="var(--serie-1)"
-                  radius={[6, 6, 0, 0]}
-                  maxBarSize={48}
-                  isAnimationActive={false}
-                />
-                <Bar
-                  dataKey="saidas"
-                  fill="var(--serie-2)"
-                  radius={[6, 6, 0, 0]}
-                  maxBarSize={48}
-                  isAnimationActive={false}
-                />
-              </BarChart>
-            </ResponsiveContainer>
+          <div className="flex-none [&_ul]:text-base">
+            <Legenda
+              itens={[
+                { nome: 'Entradas', cor: 'var(--serie-1)' },
+                { nome: 'Saídas', cor: 'var(--serie-2)' },
+              ]}
+            />
           </div>
-          <table className="sr-only">
-            <caption>Entradas e saídas nos últimos 6 meses</caption>
-            <thead>
-              <tr>
-                <th scope="col">Mês</th>
-                <th scope="col">Entradas</th>
-                <th scope="col">Saídas</th>
-              </tr>
-            </thead>
-            <tbody>
-              {deSeisMeses.por_mes.map((m) => (
-                <tr key={m.mes}>
-                  <th scope="row">{mesPorExtenso(m.mes)}</th>
-                  <td>{reais(m.entradas)}</td>
-                  <td>{reais(m.saidas)}</td>
+          {/* o gráfico fica com a altura que sobrar na janela */}
+          <div aria-hidden="true" className="relative min-h-40 flex-1">
+            <div className="absolute inset-0">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  accessibilityLayer={false}
+                  data={deSeisMeses.por_mes.map((m) => ({
+                    ...m,
+                    rotulo: mesCurto(m.mes),
+                  }))}
+                  barGap={4}
+                  margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+                >
+                  <CartesianGrid vertical={false} stroke="hsl(var(--border))" />
+                  <XAxis
+                    dataKey="rotulo"
+                    tickLine={false}
+                    axisLine={{ stroke: 'hsl(var(--border))' }}
+                    tick={{
+                      fontSize: 16,
+                      fill: 'hsl(var(--muted-foreground))',
+                    }}
+                  />
+                  <YAxis
+                    tickLine={false}
+                    axisLine={false}
+                    width={96}
+                    tickFormatter={reaisNoEixo}
+                    tick={{
+                      fontSize: 16,
+                      fill: 'hsl(var(--muted-foreground))',
+                    }}
+                  />
+                  <Bar
+                    dataKey="entradas"
+                    fill="var(--serie-1)"
+                    radius={[6, 6, 0, 0]}
+                    maxBarSize={48}
+                    isAnimationActive={false}
+                  />
+                  <Bar
+                    dataKey="saidas"
+                    fill="var(--serie-2)"
+                    radius={[6, 6, 0, 0]}
+                    maxBarSize={48}
+                    isAnimationActive={false}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+          <div className="sr-only">
+            <table>
+              <caption>Entradas e saídas, mês a mês</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Mês</th>
+                  <th scope="col">Entradas</th>
+                  <th scope="col">Saídas</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {deSeisMeses.por_mes.map((m) => (
+                  <tr key={m.mes}>
+                    <th scope="row">{mesPorExtenso(m.mes)}</th>
+                    <td>{reais(m.entradas)}</td>
+                    <td>{reais(m.saidas)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <Frase texto={fraseDosSeisMeses(mes, deSeisMeses)} />
         </>
       )
     case 'despesas': {
       const itens = doMes.despesas_por_categoria
-      const total = itens.reduce((s, x) => s + x.valor, 0)
+      const comPorcento = cabePorcentagem(itens)
       const maior = Math.max(1, ...itens.map((x) => x.valor))
       return (
         <>
-          <p className="text-xl lg:text-2xl">{fraseDasDespesas(mes, doMes)}</p>
           {itens.length > 0 && (
-            <ul className="flex flex-col gap-3">
+            <ul className="flex flex-col gap-4">
               {itens.map((x) => (
                 <li
                   key={x.nome}
-                  className="grid grid-cols-[minmax(0,14rem)_1fr_auto] items-center gap-4 text-lg"
+                  className="grid grid-cols-[minmax(0,15rem)_1fr_auto] items-center gap-4 text-lg"
                 >
                   <span className="min-w-0 break-words">{x.nome}</span>
                   <span
                     aria-hidden="true"
-                    className="h-4 overflow-hidden rounded-full bg-muted"
+                    className="h-[22px] overflow-hidden rounded-full bg-muted"
                   >
                     <span
                       className="block h-full rounded-full"
                       style={{
-                        width: `${Math.max(2, (x.valor / maior) * 100)}%`,
+                        width: `${x.valor > 0 ? Math.max(2, (x.valor / maior) * 100) : 0}%`,
                         background: 'var(--serie-2)',
                       }}
                     />
                   </span>
                   <span className="text-right whitespace-nowrap tabular-nums">
-                    <strong>{reais(x.valor)}</strong>{' '}
-                    <span className="text-muted-foreground">
-                      {porcento(x.valor, total)}
-                    </span>
+                    <strong>{reais(x.valor)}</strong>
+                    {comPorcento && (
+                      <span className="text-muted-foreground">
+                        {' '}
+                        {porcento(x.valor, doMes.numeros.saiu)}
+                      </span>
+                    )}
                   </span>
                 </li>
               ))}
             </ul>
           )}
+          <Frase texto={fraseDasDespesas(mes, doMes)} />
         </>
       )
     }
-    case 'atraso':
+    case 'atraso': {
+      const total = doMes.numeros.em_atraso.associados
       return (
         <>
-          <p className="text-xl lg:text-2xl">{fraseDoAtraso(doMes)}</p>
-          <ul className="grid gap-4 md:grid-cols-3">
-            {doMes.atraso_por_faixa.map((f) => (
-              <NumeroGrande
-                key={f.faixa}
-                rotulo={f.faixa === '1 mês' ? 'Há 1 mês' : `Há ${f.faixa}`}
-                valor={`${numero(f.associados)} ${f.associados === 1 ? 'associado' : 'associados'}`}
-                detalhe={reais(f.valor)}
-                perigo={f.faixa === '4 meses ou mais' && f.associados > 0}
+          {total > 0 && (
+            <div className="flex flex-wrap items-center gap-x-10 gap-y-4">
+              <Rosca
+                className="w-52 flex-none xl:w-64"
+                fatias={doMes.atraso_por_faixa.map((f) => ({
+                  nome: f.faixa,
+                  valor: f.associados,
+                  cor: COR_DA_FAIXA[f.faixa] ?? 'var(--serie-5)',
+                }))}
+                centro={
+                  <>
+                    <strong className="font-titulo text-5xl font-extrabold">
+                      {numero(total)}
+                    </strong>
+                    <span className="text-base text-muted-foreground">
+                      {total === 1 ? 'associado' : 'associados'}
+                    </span>
+                  </>
+                }
               />
-            ))}
-          </ul>
+              <ul className="flex min-w-0 flex-1 flex-col text-xl">
+                {doMes.atraso_por_faixa.map((f) => (
+                  <li
+                    key={f.faixa}
+                    className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border py-3 last:border-0"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-4 w-4 flex-none rounded"
+                      style={{
+                        background: COR_DA_FAIXA[f.faixa] ?? 'var(--serie-5)',
+                      }}
+                    />
+                    <span className="min-w-40">{f.faixa}</span>
+                    <strong className="min-w-40">
+                      {`${numero(f.associados)} ${f.associados === 1 ? 'associado' : 'associados'}`}
+                    </strong>
+                    <span className="text-muted-foreground tabular-nums">
+                      {reais(f.valor)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <Frase texto={fraseDoAtraso(doMes)} />
           <p className="text-base text-muted-foreground">
-            A situação de hoje, {dataBrasileira(doMes.hoje)}, em todas as
-            contas: só os números, sem nomes.
+            Na apresentação os nomes não aparecem: a tela é vista por várias
+            pessoas. A situação é a de hoje, {dataBrasileira(doMes.hoje)}, em
+            todas as contas.
           </p>
         </>
       )
+    }
   }
 }
 
@@ -631,29 +838,29 @@ function NumeroGrande({
   rotulo,
   valor,
   detalhe,
-  perigo,
+  cor,
 }: {
   rotulo: string
   valor: string
-  detalhe?: string
-  perigo?: boolean
+  detalhe: string
+  cor?: string
 }) {
   return (
-    <li className="flex min-w-0 flex-col gap-1 rounded-2xl border border-border bg-card px-5 py-4 shadow-card">
+    <li className="flex min-w-0 flex-col gap-1 rounded-2xl border border-border bg-card px-5 py-4">
       <span className="text-base font-bold text-muted-foreground">
         {rotulo}
       </span>
       <span
         className={cn(
           'font-titulo text-3xl font-extrabold break-words tabular-nums lg:text-4xl',
-          perigo && 'text-destructive',
+          cor,
         )}
       >
         {valor}
       </span>
-      {detalhe && (
-        <span className="text-base text-muted-foreground">{detalhe}</span>
-      )}
+      <span className="line-clamp-2 text-[15px] text-muted-foreground">
+        {detalhe}
+      </span>
     </li>
   )
 }
