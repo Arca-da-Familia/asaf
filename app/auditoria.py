@@ -29,9 +29,12 @@ def registrar_auditoria(
     dados_antes=None,
     dados_depois=None,
     ip_origem: Optional[str] = None,
+    confirmar: bool = True,
 ):
     # v7.0b: o valor de coluna sensível, e o de coluna pessoal de tabela que pode ter dado de criança, não entra no "antes e depois" (a Auditoria fica 10 anos
     # inteira: v7.1d, app/services/retencao_participacao.py::auditoria); fica a chave, para se saber o que mudou. Ver app/classificacao_de_dados.py.
+    # v9.6d: `confirmar=False` só acrescenta a entrada à transação aberta, e quem chama confirma tudo junto (lançar e dar a baixa numa transação só: se
+    # qualquer parte falhar, nem o dinheiro nem o registro na Auditoria ficam gravados pela metade).
     entrada = AuditLog(
         id_usuario=usuario.id_usuario if usuario else None,
         tabela_afetada=tabela_afetada,
@@ -42,4 +45,5 @@ def registrar_auditoria(
         ip_origem=ip_origem,
     )
     db.add(entrada)
-    db.commit()
+    if confirmar:
+        db.commit()
