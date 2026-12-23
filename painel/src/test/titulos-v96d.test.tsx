@@ -323,6 +323,46 @@ describe('a lista: tabela, lista com o título ao lado e cartões', () => {
     )
   })
 
+  it('no celular, depois do mês vêm logo os cartões; o resumo e os filtros ficam recolhidos em "Procurar e filtrar", no fim', async () => {
+    ehCelular = true
+    const u = userEvent.setup()
+    const { container } = desenhar('/financeiro/entradas')
+    const lista = await screen.findByRole('list', { name: 'Títulos do mês' })
+    const mes = screen.getByRole('group', { name: 'Mês' })
+    const filtros = screen
+      .getByText('Procurar e filtrar')
+      .closest('details') as HTMLDetailsElement
+    const vemDepois = (antes: Element, depois: Element) =>
+      Boolean(
+        antes.compareDocumentPosition(depois) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      )
+    expect(vemDepois(mes, lista)).toBe(true)
+    expect(vemDepois(lista, filtros)).toBe(true)
+    // nada entre o mês e os cartões: o resumo e os 4 filtros estão dentro da parte recolhida
+    expect(filtros.open).toBe(false)
+    for (const dentro of [
+      screen.getByLabelText('Situação'),
+      screen.getByLabelText('Categoria'),
+      screen.getByLabelText('Buscar por descrição, nome ou fornecedor'),
+      screen.getByText('Todo o período'),
+      screen.getByText(/^2 títulos · Original/),
+    ])
+      expect(filtros).toContainElement(dentro)
+    await u.click(screen.getByText('Procurar e filtrar'))
+    expect(await axe(container)).toHaveNoViolations()
+
+    // com um filtro ligado, a tela diz isso no alto e deixa tirar
+    await u.selectOptions(screen.getByLabelText('Situação'), 'Pago')
+    const aviso = await screen.findByText('Lista filtrada.')
+    expect(vemDepois(aviso, lista)).toBe(true)
+    await u.click(screen.getByRole('button', { name: 'Limpar os filtros' }))
+    expect(screen.getByTestId('endereco')).toHaveTextContent(
+      /^\/financeiro\/entradas$/,
+    )
+    expect(screen.queryByText('Lista filtrada.')).not.toBeInTheDocument()
+  })
+
   it('no celular, o `?baixar=` da Visão geral também vai para a tela da baixa', async () => {
     ehCelular = true
     desenhar('/financeiro/saidas?vencidos=1&baixar=8')

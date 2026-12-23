@@ -203,6 +203,9 @@ describe('Títulos: filtros por mês, categoria, texto e paginação', () => {
     desenhar()
     await screen.findByText('Página 1 de 3')
     expect(
+      screen.getByText('Mostrando 2 de 60 · 25 por página'),
+    ).toBeInTheDocument()
+    expect(
       screen.getByRole('button', { name: 'Página anterior' }),
     ).toBeDisabled()
     await u.click(screen.getByRole('button', { name: 'Próxima página' }))

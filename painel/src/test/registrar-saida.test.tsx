@@ -240,7 +240,9 @@ describe('Registrar saída', () => {
     )
     expect(await screen.findByText('Nota fiscal: anexado.')).toBeInTheDocument()
     await u.click(screen.getByRole('button', { name: 'Registrar saída' }))
-    await waitFor(() => expect(api.registrarSaidaComChave).toHaveBeenCalledTimes(1))
+    await waitFor(() =>
+      expect(api.registrarSaidaComChave).toHaveBeenCalledTimes(1),
+    )
     expect(vi.mocked(api.registrarSaidaComChave).mock.calls[0]![0]).toEqual({
       id_conta_contabil: 31,
       descricao: 'Material de limpeza da sede',
@@ -282,7 +284,9 @@ describe('Registrar saída', () => {
     )
     await screen.findByText('Comprovante do pagamento: anexado.')
     await u.click(screen.getByRole('button', { name: 'Registrar saída' }))
-    await waitFor(() => expect(api.registrarSaidaComChave).toHaveBeenCalledTimes(1))
+    await waitFor(() =>
+      expect(api.registrarSaidaComChave).toHaveBeenCalledTimes(1),
+    )
     const enviado = vi.mocked(api.registrarSaidaComChave).mock.calls[0]![0]
     expect(enviado.id_associado).toBe(12)
     expect(enviado.id_fornecedor).toBeUndefined()

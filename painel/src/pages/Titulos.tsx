@@ -63,8 +63,9 @@ const botaoPequeno = 'min-h-11 px-3 sm:min-h-8'
 // Títulos = as entradas (a receber) e as saídas (a pagar). v9.6d (escolhas do Presidente, rodada 7, `fin-titulos`): Entradas, Saídas e Todos na mesma
 // tela (os três botões do alto; as três rotas continuam), o mês no alto com as setas e "Todo o período", e a situação, a categoria e a busca junto da
 // lista. Com o menu do módulo aberto, a tabela; com ele recolhido (ou tela larga), a lista com o título aberto ao lado; no celular, um cartão por
-// título com "Dar baixa" (e o Pix, nas entradas) ali mesmo. Clicar no título abre a página dele. "Baixar" abre a janela da baixa (no celular, a tela
-// própria). Os filtros ficam no endereço (`?mes=2026-10&status=Pendente&pagina=2`). A Visão geral abre esta tela com `?vencidos=1` (só o que venceu e
+// título com "Dar baixa" (e o Pix, nas entradas) ali mesmo, logo depois do mês: o resumo e os filtros ficam recolhidos em "Procurar e filtrar", depois
+// dos cartões (o desenho escolhido não tem nada entre o mês e eles). Clicar no título abre a página dele. "Baixar" abre a janela da baixa (no celular,
+// a tela própria). Os filtros ficam no endereço (`?mes=2026-10&status=Pendente&pagina=2`). A Visão geral abre esta tela com `?vencidos=1` (só o que venceu e
 // não foi pago, de qualquer mês), `?baixar=<título>` (a janela da baixa já aberta) e `?novo=1` (vai para a página do novo título).
 export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
   const [filtros, setFiltros] = useSearchParams()
@@ -205,6 +206,85 @@ export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
     doPeriodo.set('mes', filtros.get('mes')!)
   const sufixoDoPeriodo = doPeriodo.toString() ? `?${doPeriodo}` : ''
 
+  const filtrada = Boolean(
+    status || (!tipoFixo && tipoTitulo) || categoria || busca,
+  )
+  const botaoDoPeriodo = !soVencidos && (
+    <Button
+      variant="outline"
+      className="min-h-11 sm:min-h-9 max-sm:w-full"
+      onClick={() =>
+        todoPeriodo
+          ? mudar({ periodo: null, mes: null })
+          : mudar({ periodo: 'todos', mes: null })
+      }
+    >
+      {todoPeriodo ? 'Voltar ao mês atual' : 'Todo o período'}
+    </Button>
+  )
+  // como no desenho: o resumo do mês logo abaixo do mês, e a situação, o tipo, a categoria e a busca junto da lista
+  const resumoEFiltros = (
+    <>
+      {resumo && (
+        <p className="mb-3 text-sm text-foreground" aria-live="polite">
+          {plural(resumo.total, 'título', 'títulos')} · Original{' '}
+          {formatarReais(resumo.soma_original)} · Saldo em aberto{' '}
+          {formatarReais(resumo.soma_saldo)}
+        </p>
+      )}
+
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        {celular && !todoPeriodo && botaoDoPeriodo}
+        <select
+          aria-label="Situação"
+          value={status}
+          disabled={soVencidos}
+          onChange={(e) => mudar({ status: e.target.value })}
+          className="min-h-11 rounded-md border border-input bg-background px-3 text-base sm:min-h-9 sm:text-sm max-sm:w-full"
+        >
+          <option value="">Todas as situações</option>
+          <option value="Pendente">Pendente</option>
+          <option value="Pago">Pago</option>
+          <option value="Renegociado">Renegociado</option>
+          <option value="Cancelado">Cancelado</option>
+        </select>
+        {!tipoFixo && (
+          <select
+            aria-label="Tipo"
+            value={tipoTitulo}
+            onChange={(e) => mudar({ tipo: e.target.value })}
+            className="min-h-11 rounded-md border border-input bg-background px-3 text-base sm:min-h-9 sm:text-sm max-sm:w-full"
+          >
+            <option value="">Todos os tipos</option>
+            <option value="A Pagar">A pagar</option>
+            <option value="A Receber">A receber</option>
+          </select>
+        )}
+        <select
+          aria-label="Categoria"
+          value={categoria}
+          onChange={(e) => mudar({ categoria: e.target.value })}
+          className="min-h-11 rounded-md border border-input bg-background px-3 text-base sm:min-h-9 sm:text-sm max-sm:w-full"
+        >
+          <option value="">Todas as categorias</option>
+          {categorias.map((c) => (
+            <option key={c.id_conta} value={c.id_conta}>
+              {c.descricao_conta}
+            </option>
+          ))}
+        </select>
+        <input
+          type="search"
+          aria-label="Buscar por descrição, nome ou fornecedor"
+          placeholder="Buscar por descrição, nome ou fornecedor"
+          value={textoBusca}
+          onChange={(e) => setTextoBusca(e.target.value)}
+          className="min-h-11 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base sm:min-h-9 sm:max-w-80 sm:text-sm max-sm:w-full"
+        />
+      </div>
+    </>
+  )
+
   // enquanto a lista não chega, "Carregando" (e não "Nenhum título", que seria mentira)
   const vazio =
     titulos === undefined ? (
@@ -303,19 +383,7 @@ export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
               aoMudar={(m) => mudar({ mes: m, periodo: null })}
             />
           )}
-          {!soVencidos && (
-            <Button
-              variant="outline"
-              className="min-h-11 sm:min-h-9 max-sm:w-full"
-              onClick={() =>
-                todoPeriodo
-                  ? mudar({ periodo: null, mes: null })
-                  : mudar({ periodo: 'todos', mes: null })
-              }
-            >
-              {todoPeriodo ? 'Voltar ao mês atual' : 'Todo o período'}
-            </Button>
-          )}
+          {(!celular || todoPeriodo) && botaoDoPeriodo}
         </div>
 
         {soVencidos && (
@@ -337,63 +405,30 @@ export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
           </div>
         )}
 
-        {/* como no desenho: o resumo do mês logo abaixo do mês, e a situação, o tipo, a categoria e a busca junto da lista */}
-        {resumo && (
-          <p className="mb-3 text-sm text-foreground" aria-live="polite">
-            {plural(resumo.total, 'título', 'títulos')} · Original{' '}
-            {formatarReais(resumo.soma_original)} · Saldo em aberto{' '}
-            {formatarReais(resumo.soma_saldo)}
-          </p>
-        )}
-
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <select
-            aria-label="Situação"
-            value={status}
-            disabled={soVencidos}
-            onChange={(e) => mudar({ status: e.target.value })}
-            className="min-h-11 rounded-md border border-input bg-background px-3 text-base sm:min-h-9 sm:text-sm max-sm:w-full"
+        {celular && filtrada && !soVencidos && (
+          <div
+            role="status"
+            className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-accent px-3 py-2 text-sm text-accent-foreground"
           >
-            <option value="">Todas as situações</option>
-            <option value="Pendente">Pendente</option>
-            <option value="Pago">Pago</option>
-            <option value="Renegociado">Renegociado</option>
-            <option value="Cancelado">Cancelado</option>
-          </select>
-          {!tipoFixo && (
-            <select
-              aria-label="Tipo"
-              value={tipoTitulo}
-              onChange={(e) => mudar({ tipo: e.target.value })}
-              className="min-h-11 rounded-md border border-input bg-background px-3 text-base sm:min-h-9 sm:text-sm max-sm:w-full"
+            <span>Lista filtrada.</span>
+            <Button
+              variant="outline"
+              className="min-h-11"
+              onClick={() => {
+                setTextoBusca('')
+                mudar({
+                  status: null,
+                  tipo: null,
+                  categoria: null,
+                  busca: null,
+                })
+              }}
             >
-              <option value="">Todos os tipos</option>
-              <option value="A Pagar">A pagar</option>
-              <option value="A Receber">A receber</option>
-            </select>
-          )}
-          <select
-            aria-label="Categoria"
-            value={categoria}
-            onChange={(e) => mudar({ categoria: e.target.value })}
-            className="min-h-11 rounded-md border border-input bg-background px-3 text-base sm:min-h-9 sm:text-sm max-sm:w-full"
-          >
-            <option value="">Todas as categorias</option>
-            {categorias.map((c) => (
-              <option key={c.id_conta} value={c.id_conta}>
-                {c.descricao_conta}
-              </option>
-            ))}
-          </select>
-          <input
-            type="search"
-            aria-label="Buscar por descrição, nome ou fornecedor"
-            placeholder="Buscar por descrição, nome ou fornecedor"
-            value={textoBusca}
-            onChange={(e) => setTextoBusca(e.target.value)}
-            className="min-h-11 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-base sm:min-h-9 sm:max-w-80 sm:text-sm max-sm:w-full"
-          />
-        </div>
+              Limpar os filtros
+            </Button>
+          </div>
+        )}
+        {!celular && resumoEFiltros}
 
         {leiaute === 'cartoes' && (
           <CartoesDosTitulos
@@ -490,8 +525,12 @@ export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
         {totalDePaginas > 1 && (
           <nav
             aria-label="Páginas de títulos"
-            className="mt-4 flex items-center justify-between gap-2 text-sm"
+            className="mt-4 flex flex-wrap items-center gap-2 text-sm max-sm:justify-between"
           >
+            <span className="text-muted-foreground max-sm:w-full sm:mr-auto">
+              Mostrando {lista.length} de {resumo?.total} · {porPagina} por
+              página
+            </span>
             <Button
               variant="outline"
               className="min-h-11 sm:min-h-9"
@@ -512,6 +551,15 @@ export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
               Próxima página
             </Button>
           </nav>
+        )}
+
+        {celular && (
+          <details className="mt-4 rounded-xl border border-border px-3">
+            <summary className="flex min-h-11 cursor-pointer items-center text-sm font-bold text-foreground">
+              Procurar e filtrar
+            </summary>
+            <div className="pt-1">{resumoEFiltros}</div>
+          </details>
         )}
       </section>
 

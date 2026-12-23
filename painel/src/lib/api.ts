@@ -6965,7 +6965,6 @@ export type SaidaRegistrada = {
   lancamento_tardio: boolean
 }
 
-
 // ---- Filiação proposta por 3 sócios (v5.4h, Estatuto Art. 12, par. único VI) e o sino do painel.
 export type PedidoParaPropor = {
   id_proposta: number
