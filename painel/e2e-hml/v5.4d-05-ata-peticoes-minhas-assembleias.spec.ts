@@ -1180,7 +1180,8 @@ test.describe('assembleia própria: justificativas, chamada, sessão, detalhe e 
     const vigia = vigiar(page)
     const TEXTO_ELEICAO = `Eleição ${RODADA}: posse de novo 2º Secretário por vacância`
     const TEXTO_REFORMA = `Reforma ${RODADA}: alterar o prazo de convocação das assembleias`
-    await entrar(page, 'presidente')
+    // v9.6t: a eleição dá posse, e só quem está no cargo de Presidente ou de 1º Secretário registra mandatos
+    await entrar(page, 'cargo_presidente')
     await page.goto(`${base}/ata`)
     await expect(
       page.getByRole('heading', { name: 'Deliberações' }),

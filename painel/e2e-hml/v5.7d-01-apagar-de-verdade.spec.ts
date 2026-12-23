@@ -14,6 +14,7 @@ import {
   vigiar,
   preencherOTermoDeImagem,
   versaoDoTermo,
+  type Papel,
 } from './apoio'
 import { jpegComLocalizacao } from './imagens'
 
@@ -49,12 +50,16 @@ let autorizacao = ''
 
 const cabecalho = () => ({ Authorization: autorizacao })
 
-async function entrarComoPresidente(page: Page): Promise<void> {
+// v9.6t: registrar e encerrar mandato é de quem está no cargo (Ana Lúcia); o nível Presidente sozinho não basta
+async function entrarComoPresidente(
+  page: Page,
+  papel: Papel = 'cargo_presidente',
+): Promise<void> {
   page.on('request', (r) => {
     const cab = r.headers()['authorization']
     if (cab && r.url().startsWith(API_HML)) autorizacao = cab
   })
-  await entrar(page, 'presidente')
+  await entrar(page, papel)
   await expect.poll(() => autorizacao, { timeout: 15_000 }).not.toBe('')
 }
 
@@ -353,7 +358,7 @@ test('prepara o vencimento natural: pessoa nova com mandato antigo e uma foto, p
 test('a carteirinha é a credencial que não vence; a foto só sai pela rota que confere o código; a regra dos dias diz que é só do QR antigo', async ({
   page,
 }, info) => {
-  await entrarComoPresidente(page)
+  await entrarComoPresidente(page, 'presidente')
   const presidente = (
     await mandatos(
       page,
