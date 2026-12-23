@@ -515,9 +515,11 @@ export function AlcadasAprovacaoPage() {
         <ol
           className={cn(
             'grid gap-3 sm:gap-1',
-            faixas.length <= 3
-              ? 'sm:auto-cols-fr sm:grid-flow-col'
-              : 'sm:grid-cols-2 lg:grid-cols-4',
+            regua.length === 3
+              ? 'sm:grid-cols-[1fr_1.3fr_1.1fr]'
+              : faixas.length < 4
+                ? 'sm:auto-cols-fr sm:grid-flow-col'
+                : 'sm:grid-cols-2 lg:grid-cols-4',
           )}
         >
           {regua.map((parte) => {

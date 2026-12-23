@@ -10,17 +10,17 @@ export function assinaturasEmTexto(p: SolicitacaoCompra): string {
   return `${p.aprovacoes.length} de ${plural(de, 'assinatura', 'assinaturas')}`
 }
 
-/** A linha que diz o que falta (ou o que aconteceu) com o pedido. `meuId`: o usuário que está na tela. */
+/** A linha que diz o que falta (ou o que aconteceu) com o pedido, com o dia e o mês (a data inteira fica no pedido aberto). `meuId`: o usuário que está na tela. */
 export function oQueFalta(p: SolicitacaoCompra, meuId?: number): string {
   if (p.etapa === 'reprovada')
     return `Motivo: ${p.motivo_reprovacao ?? 'não informado'}`
   if (p.etapa === 'paga')
     return p.titulo?.pago_em
-      ? `Paga em ${formatarData(p.titulo.pago_em)}`
+      ? `Paga em ${formatarData(p.titulo.pago_em).slice(0, 5)}`
       : 'Paga'
   if (p.etapa === 'aprovada')
     return p.titulo?.vencimento
-      ? `Virou título a pagar · vence ${formatarDia(p.titulo.vencimento)}`
+      ? `Virou título a pagar · vence ${formatarDia(p.titulo.vencimento).slice(0, 5)}`
       : 'Virou título a pagar'
   if (!p.alcada)
     return 'Nenhuma alçada cobre este valor: cadastre a faixa em Alçadas de aprovação'

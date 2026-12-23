@@ -1,0 +1,507 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { axe } from 'jest-axe'
+import { MemoryRouter, useLocation } from 'react-router'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import * as api from '@/lib/api'
+import type { SolicitacaoCompra } from '@/lib/api'
+import { mesDeHoje, mesValido } from '@/lib/meses'
+import { ComprasPage } from '@/pages/Compras'
+
+// v9.6f (escolhas do Presidente: `fin-compras-2` opção 1 no computador, `fin-compras` opção 2 no celular): o quadro por etapa do mês, com os filtros, a
+// faixa amarela dos meses anteriores e "Arquivadas"; no celular, só o que espera a assinatura da pessoa, com "Aprovar" no cartão.
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  me: vi.fn(),
+  listarSolicitacoesCompra: vi.fn(),
+  obterQuadroDeCompras: vi.fn(),
+  listarAlcadasAprovacao: vi.fn(),
+  listarFornecedores: vi.fn(),
+  listarPlanoContas: vi.fn(),
+  criarSolicitacaoCompra: vi.fn(),
+  aprovarSolicitacaoCompra: vi.fn(),
+  reprovarSolicitacaoCompra: vi.fn(),
+  registrarCotacaoCompra: vi.fn(),
+}))
+
+const EU = 9
+const MES = mesDeHoje()
+
+const pedido = (
+  id: number,
+  descricao: string,
+  mudancas: Partial<SolicitacaoCompra> = {},
+): SolicitacaoCompra => ({
+  id_solicitacao: id,
+  descricao,
+  justificativa: null,
+  id_fornecedor: null,
+  valor_estimado: 850,
+  id_conta_contabil: 1,
+  id_centro_custo: null,
+  status: 'Aguardando Aprovação',
+  id_usuario_solicitante: 1,
+  motivo_reprovacao: null,
+  id_titulo_gerado: null,
+  data_solicitacao: '2026-10-06T15:00:00',
+  nome_solicitante: 'Bruno de Teste',
+  fornecedor: null,
+  etapa: 'esperando',
+  aprovacoes: [],
+  exigidas: 1,
+  alcada: {
+    valor_minimo: 0,
+    valor_maximo: 1000,
+    exige_dupla_assinatura: false,
+    cargos: ['Presidente', '1º Tesoureiro'],
+  },
+  posso_aprovar: false,
+  faltam_cotacoes: 0,
+  cotacoes: [],
+  titulo: null,
+  ...mudancas,
+})
+
+const cadeiras = pedido(1, 'Cadeiras de plástico', { posso_aprovar: true })
+const som = pedido(2, 'Caixa de som', {
+  valor_estimado: 2400,
+  exigidas: 2,
+  aprovacoes: [
+    {
+      nome: 'Fábio de Teste',
+      data: '2026-10-06T15:10:00',
+      por_delegacao: true,
+    },
+  ],
+})
+const tinta = pedido(3, 'Tinta', {
+  status: 'Aprovada',
+  etapa: 'aprovada',
+  aprovacoes: [{ nome: 'Ana de Teste', data: null, por_delegacao: false }],
+  titulo: {
+    id_titulo: 77,
+    situacao: 'Pendente',
+    vencimento: '2026-11-05',
+    pago_em: null,
+  },
+})
+const papel = pedido(4, 'Papel', {
+  status: 'Aprovada',
+  etapa: 'paga',
+  titulo: {
+    id_titulo: 78,
+    situacao: 'Pago',
+    vencimento: '2026-11-05',
+    pago_em: '2026-10-20T15:00:00',
+  },
+})
+const viagem = pedido(5, 'Viagem', {
+  status: 'Reprovada',
+  etapa: 'reprovada',
+  motivo_reprovacao: 'Fora do orçamento',
+  exigidas: null,
+  alcada: null,
+})
+
+let endereco = ''
+function Espia() {
+  endereco = useLocation().search
+  return null
+}
+
+function desenhar(inicio = '/financeiro/compras') {
+  const cliente = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  return render(
+    <QueryClientProvider client={cliente}>
+      <MemoryRouter initialEntries={[inicio]}>
+        <Espia />
+        <ComprasPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+function simularCelular() {
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn((consulta: string) => ({ matches: true, media: consulta })),
+  )
+}
+
+const coluna = (nome: string) => screen.findByRole('region', { name: nome })
+const ultimosFiltros = () =>
+  vi.mocked(api.obterQuadroDeCompras).mock.calls.at(-1)
+
+function comQuadro(mudancas: Partial<api.QuadroDeCompras> = {}) {
+  vi.mocked(api.obterQuadroDeCompras).mockResolvedValue({
+    mes: MES,
+    itens: [cadeiras, som, tinta, papel, viagem],
+    de_outros_meses: [],
+    solicitantes: [{ id_usuario: 1, nome: 'Bruno de Teste' }],
+    meses: [
+      { mes: MES, total: 5 },
+      { mes: '2026-01', total: 2 },
+    ],
+    ...mudancas,
+  })
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  vi.mocked(api.me).mockResolvedValue({ id_usuario: EU } as Awaited<
+    ReturnType<typeof api.me>
+  >)
+  vi.mocked(api.listarFornecedores).mockResolvedValue([])
+  vi.mocked(api.listarPlanoContas).mockResolvedValue([])
+  vi.mocked(api.listarAlcadasAprovacao).mockResolvedValue([
+    {
+      id_alcada: 1,
+      valor_minimo: 0,
+      valor_maximo: 1000,
+      cargos_autorizados: ['PRESIDENTE'],
+      exige_dupla_assinatura: false,
+      ativo: true,
+    },
+    {
+      id_alcada: 2,
+      valor_minimo: 1000.01,
+      valor_maximo: null,
+      cargos_autorizados: ['PRESIDENTE'],
+      exige_dupla_assinatura: true,
+      ativo: false,
+    },
+  ])
+  vi.mocked(api.listarSolicitacoesCompra).mockResolvedValue([])
+  comQuadro()
+})
+afterEach(() => vi.unstubAllGlobals())
+
+describe('Compras no computador: o quadro por etapa do mês', () => {
+  it('as três colunas, com a contagem, a soma do que espera e o que falta em cada pedido', async () => {
+    desenhar()
+    const esperando = await coluna('Esperando assinatura')
+    expect(ultimosFiltros()?.[0]).toBe(MES)
+    expect(esperando).toHaveTextContent(/2 · R\$\s3\.250,00/)
+    expect(within(esperando).getByText('Caixa de som')).toBeInTheDocument()
+    expect(
+      within(esperando).getByText('1 de 2 assinaturas'),
+    ).toBeInTheDocument()
+    expect(
+      within(esperando).getByText('Falta assinar: Presidente ou 1º Tesoureiro'),
+    ).toBeInTheDocument()
+    expect(
+      within(esperando).getByText('Pode ser você: Presidente ou 1º Tesoureiro'),
+    ).toBeInTheDocument()
+
+    const aprovadas = await coluna('Aprovadas')
+    expect(
+      within(aprovadas).getByText('Virou título a pagar · vence 05/11'),
+    ).toBeInTheDocument()
+    expect(within(aprovadas).getByText('Paga em 20/10')).toBeInTheDocument()
+    expect(
+      within(await coluna('Reprovadas')).getByText('Motivo: Fora do orçamento'),
+    ).toBeInTheDocument()
+  })
+
+  it('"Aprovar" só existe no pedido que o servidor diz que esta pessoa pode assinar', async () => {
+    desenhar()
+    expect(
+      await screen.findByRole('button', {
+        name: 'Aprovar Cadeiras de plástico',
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /^Aprovar / })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: /^Reprovar… / })).toHaveLength(
+      1,
+    )
+  })
+
+  it('faltando cotação, quem pode assinar vê o que falta e não vê "Aprovar"', async () => {
+    comQuadro({
+      itens: [pedido(6, 'Bancos', { posso_aprovar: true, faltam_cotacoes: 2 })],
+    })
+    desenhar()
+    expect(
+      await screen.findByText('Faltam 2 cotações de fornecedores diferentes'),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Aprovar Bancos' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('aprovar diz o que aconteceu, pede o quadro de novo e leva o foco ao aviso', async () => {
+    const u = userEvent.setup()
+    vi.mocked(api.aprovarSolicitacaoCompra).mockResolvedValue({
+      mensagem: 'Compra aprovada: virou o título nº 90.',
+    })
+    desenhar()
+    const botao = await screen.findByRole('button', {
+      name: 'Aprovar Cadeiras de plástico',
+    })
+    const antes = vi.mocked(api.obterQuadroDeCompras).mock.calls.length
+    await u.click(botao)
+    const aviso = await screen.findByText(
+      'Cadeiras de plástico: Compra aprovada: virou o título nº 90.',
+    )
+    expect(api.aprovarSolicitacaoCompra).toHaveBeenCalledWith(1)
+    expect(aviso).toHaveFocus()
+    expect(
+      vi.mocked(api.obterQuadroDeCompras).mock.calls.length,
+    ).toBeGreaterThan(antes)
+  })
+
+  it('a recusa do servidor aparece no próprio pedido', async () => {
+    const u = userEvent.setup()
+    vi.mocked(api.aprovarSolicitacaoCompra).mockRejectedValue(
+      new api.ApiError(403, 'O seu mandato terminou.'),
+    )
+    desenhar()
+    await u.click(
+      await screen.findByRole('button', {
+        name: 'Aprovar Cadeiras de plástico',
+      }),
+    )
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'O seu mandato terminou.',
+    )
+    expect(
+      screen.getByRole('alert').closest('[data-pedido="1"]'),
+    ).not.toBeNull()
+  })
+
+  it('reprovar pede o motivo e só envia com ele', async () => {
+    const u = userEvent.setup()
+    vi.mocked(api.reprovarSolicitacaoCompra).mockResolvedValue({
+      mensagem: 'Solicitação reprovada.',
+    })
+    desenhar()
+    await u.click(
+      await screen.findByRole('button', {
+        name: 'Reprovar… Cadeiras de plástico',
+      }),
+    )
+    const janela = await screen.findByRole('alertdialog', {
+      name: 'Reprovar o pedido',
+    })
+    await u.click(
+      within(janela).getByRole('button', { name: 'Confirmar reprovação' }),
+    )
+    expect(
+      await within(janela).findByText('Informe o motivo.'),
+    ).toBeInTheDocument()
+    expect(api.reprovarSolicitacaoCompra).not.toHaveBeenCalled()
+    await u.type(
+      within(janela).getByLabelText('Motivo da reprovação'),
+      'Preço acima do mercado',
+    )
+    await u.click(
+      within(janela).getByRole('button', { name: 'Confirmar reprovação' }),
+    )
+    expect(
+      await screen.findByText('Cadeiras de plástico: Solicitação reprovada.'),
+    ).toBeInTheDocument()
+    expect(api.reprovarSolicitacaoCompra).toHaveBeenCalledWith(
+      1,
+      'Preço acima do mercado',
+    )
+  })
+
+  it('"Abrir" mostra quem assinou (pelo nome, e se foi por delegação) e quem falta', async () => {
+    const u = userEvent.setup()
+    desenhar()
+    await u.click(
+      await screen.findByRole('button', { name: 'Abrir Caixa de som' }),
+    )
+    const janela = await screen.findByRole('alertdialog', {
+      name: 'Caixa de som',
+    })
+    const assinaturas = within(janela).getByRole('region', {
+      name: 'Assinaturas',
+    })
+    expect(assinaturas).toHaveTextContent(
+      /Fábio de Teste aprovou em 06\/10\/2026.*\(por delegação\)/,
+    )
+    expect(assinaturas).toHaveTextContent(
+      'Presidente ou 1º Tesoureiro falta aprovar',
+    )
+    expect(assinaturas).toHaveTextContent(
+      'Bruno de Teste pediu a compra, por isso não pode aprovar',
+    )
+    expect(
+      within(janela).queryByRole('button', { name: 'Aprovar' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('os filtros vão ao servidor e ficam no endereço', async () => {
+    const u = userEvent.setup()
+    desenhar()
+    await coluna('Aprovadas')
+    await u.selectOptions(
+      await screen.findByLabelText('Quem pediu'),
+      'Bruno de Teste',
+    )
+    await u.click(screen.getByRole('switch', { name: 'Só a minha assinatura' }))
+    // só as faixas em vigor
+    const faixas = screen.getByLabelText('Faixa de valor')
+    expect(within(faixas).getAllByRole('option')).toHaveLength(2)
+    await u.selectOptions(faixas, '0-1000')
+    await u.type(screen.getByRole('searchbox'), 'som')
+    await waitFor(() =>
+      expect(ultimosFiltros()).toEqual([
+        MES,
+        {
+          id_usuario_solicitante: 1,
+          so_minha_assinatura: true,
+          valor_min: 0,
+          valor_max: 1000,
+          busca: 'som',
+        },
+      ]),
+    )
+    const guardado = new URLSearchParams(endereco)
+    expect(Object.fromEntries(guardado)).toEqual({
+      quem: '1',
+      minha: '1',
+      faixa: '0-1000',
+      busca: 'som',
+    })
+  })
+
+  it('o link com os filtros abre a tela já filtrada; valor estranho no endereço é ignorado', async () => {
+    desenhar('/financeiro/compras?mes=2026-01&minha=1&quem=abc&faixa=x')
+    await coluna('Aprovadas')
+    expect(ultimosFiltros()).toEqual(['2026-01', { so_minha_assinatura: true }])
+  })
+
+  it('a faixa amarela lembra o pedido de outro mês que ainda espera, e "Ver" mostra o cartão', async () => {
+    const u = userEvent.setup()
+    comQuadro({
+      de_outros_meses: [
+        pedido(8, 'Projetor', {
+          data_solicitacao: '2020-02-10T15:00:00',
+          valor_estimado: 3000,
+        }),
+      ],
+    })
+    desenhar()
+    const faixa = await screen.findByRole('region', {
+      name: 'Pedidos de meses anteriores que esperam assinatura',
+    })
+    expect(faixa).toHaveTextContent(
+      /1 pedido de fevereiro de 2020 ainda espera assinatura \(Projetor, R\$\s3\.000,00\)/,
+    )
+    expect(document.querySelector('[data-pedido="8"]')).toBeNull()
+    await u.click(within(faixa).getByRole('button', { name: 'Ver' }))
+    expect(document.querySelector('[data-pedido="8"]')).not.toBeNull()
+  })
+
+  it('"Arquivadas" leva ao mês escolhido', async () => {
+    const u = userEvent.setup()
+    desenhar()
+    await coluna('Aprovadas')
+    await u.click(screen.getByRole('button', { name: 'Arquivadas' }))
+    const janela = await screen.findByRole('alertdialog', {
+      name: 'Arquivadas',
+    })
+    await u.click(
+      within(janela).getByRole('button', { name: /janeiro.*2 pedidos/i }),
+    )
+    await waitFor(() => expect(ultimosFiltros()?.[0]).toBe('2026-01'))
+    expect(mesValido(new URLSearchParams(endereco).get('mes'))).toBe('2026-01')
+  })
+
+  it('coluna com muitos pedidos mostra 10 e o resto por clique', async () => {
+    const u = userEvent.setup()
+    comQuadro({
+      itens: Array.from({ length: 23 }, (_, i) =>
+        pedido(100 + i, `Item ${i + 1}`),
+      ),
+    })
+    desenhar()
+    const esperando = await coluna('Esperando assinatura')
+    expect(within(esperando).getAllByRole('listitem')).toHaveLength(10)
+    await u.click(
+      within(esperando).getByRole('button', { name: 'Mostrar mais 10 de 13' }),
+    )
+    expect(within(esperando).getAllByRole('listitem')).toHaveLength(20)
+  })
+
+  it('o erro ao buscar aparece na tela', async () => {
+    vi.mocked(api.obterQuadroDeCompras).mockRejectedValue(
+      new Error('sem conexão'),
+    )
+    desenhar()
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Não deu para ver os pedidos agora: sem conexão',
+    )
+  })
+
+  it('o quadro e o pedido aberto passam no axe', async () => {
+    const u = userEvent.setup()
+    const { container } = desenhar()
+    await coluna('Aprovadas')
+    expect(await axe(container)).toHaveNoViolations()
+    await u.click(
+      screen.getByRole('button', { name: 'Abrir Cadeiras de plástico' }),
+    )
+    expect(
+      await axe(await screen.findByRole('alertdialog')),
+    ).toHaveNoViolations()
+  })
+})
+
+describe('Compras no celular: os cartões que esperam a assinatura', () => {
+  beforeEach(() => {
+    simularCelular()
+    vi.mocked(api.listarSolicitacoesCompra).mockResolvedValue([cadeiras])
+  })
+
+  it('abre só no que espera a pessoa, com Reprovar e Aprovar no cartão, sem buscar o quadro', async () => {
+    const { container } = desenhar()
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Esperando a sua assinatura · 1',
+      }),
+    ).toBeInTheDocument()
+    expect(api.listarSolicitacoesCompra).toHaveBeenCalledWith({
+      so_minha_assinatura: true,
+    })
+    expect(
+      screen.getByRole('button', { name: 'Reprovar Cadeiras de plástico' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Aprovar Cadeiras de plástico' }),
+    ).toBeInTheDocument()
+    expect(api.obterQuadroDeCompras).not.toHaveBeenCalled()
+    expect(await axe(container)).toHaveNoViolations()
+  })
+
+  it('"Ver todos os pedidos" abre o quadro, e dá para voltar', async () => {
+    const u = userEvent.setup()
+    desenhar()
+    await u.click(
+      await screen.findByRole('button', { name: 'Ver todos os pedidos' }),
+    )
+    expect(await coluna('Aprovadas')).toBeInTheDocument()
+    await u.click(
+      screen.getByRole('button', {
+        name: 'Só o que espera a minha assinatura',
+      }),
+    )
+    expect(
+      await screen.findByRole('button', { name: 'Ver todos os pedidos' }),
+    ).toBeInTheDocument()
+  })
+
+  it('sem nada para assinar, diz isso', async () => {
+    vi.mocked(api.listarSolicitacoesCompra).mockResolvedValue([])
+    desenhar()
+    expect(
+      await screen.findByText('Nenhum pedido espera a sua assinatura.'),
+    ).toBeInTheDocument()
+  })
+})

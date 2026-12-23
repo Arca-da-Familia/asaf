@@ -2,11 +2,7 @@ import { Check } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import type { SolicitacaoCompra } from '@/lib/api'
-import {
-  assinaturasEmTexto,
-  oQueFalta,
-  podeAprovarAgora,
-} from '@/lib/compras'
+import { assinaturasEmTexto, oQueFalta, podeAprovarAgora } from '@/lib/compras'
 import { formatarData } from '@/lib/datas'
 import { formatarReais } from '@/lib/lugares-da-visao-geral'
 import { cn } from '@/lib/utils'

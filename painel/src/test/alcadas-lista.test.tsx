@@ -3,14 +3,14 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { axe } from 'jest-axe'
 import { MemoryRouter } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as api from '@/lib/api'
 import type { AlcadaAprovacao, DelegacaoAprovacao } from '@/lib/api'
 import { AlcadasAprovacaoPage } from '@/pages/AlcadasAprovacao'
 
-// v9.3s (a tela tinha 10,6 alturas de notebook na homologação): as faixas em vigor e as inativas em abas, 10 por página; a faixa inativada sai
-// de "Em vigor" e a tela diz para onde ela foi; as delegações também em páginas.
+// v9.6f (escolha do Presidente, `fin-alcadas`: "Régua de valores"): as faixas em vigor da menor à maior, com o que falta e o que se repete; "Editar" abre a
+// faixa, de onde ela também é inativada; as inativas ficam no fim, recolhidas; as delegações numa tabela, 10 por página (v9.3s).
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   listarAlcadasAprovacao: vi.fn(),
@@ -19,6 +19,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   listarAssociadosParaSelecao: vi.fn(),
   criarAlcadaAprovacao: vi.fn(),
   alternarAlcadaAprovacao: vi.fn(),
+  editarAlcadaAprovacao: vi.fn(),
 }))
 
 function faixa(
@@ -67,18 +68,19 @@ function desenhar(endereco = '/financeiro/alcadas-aprovacao') {
 
 const faixasNaTela = () =>
   [...document.querySelectorAll('[data-alcada]')].map(
-    (c) => c.querySelector('p')?.textContent?.replace(/\s/g, ' ') ?? '',
+    (c) =>
+      c.querySelector('h2, strong')?.textContent?.replace(/\s/g, ' ') ?? '',
   )
 
 beforeEach(() => {
   vi.resetAllMocks()
   // como a API devolve: por valor mínimo
   base = [
-    faixa(1, 0, 999.99),
+    faixa(1, 0, 1000),
     faixa(5, 1, 50, false),
-    faixa(2, 1000, 4999.99),
+    faixa(2, 1000.01, 5000),
     faixa(6, 2000, 3000, false),
-    faixa(3, 5000, null),
+    faixa(3, 5000.01, null),
   ]
   vi.mocked(api.listarAlcadasAprovacao).mockImplementation(() =>
     Promise.resolve([...base].sort((a, b) => a.valor_minimo - b.valor_minimo)),
@@ -105,117 +107,195 @@ beforeEach(() => {
   })
 })
 
-describe('Alçadas: em vigor e inativas em abas', () => {
-  it('abre nas faixas em vigor, por valor; as inativas ficam na outra aba, a mais recente primeiro', async () => {
-    const u = userEvent.setup()
+const semEspacoDuro = {
+  normalizer: (texto: string) => texto.replace(/\s/g, ' '),
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('Alçadas: a régua de valores', () => {
+  it('as faixas em vigor da menor à maior, com quem assina e quantas assinaturas', async () => {
+    base[2] = {
+      ...base[2]!,
+      exige_dupla_assinatura: true,
+      cargos_autorizados: ['PRESIDENTE'],
+    }
     desenhar()
-    expect(
-      await screen.findByRole('tab', { name: 'Em vigor (3)' }),
-    ).toHaveAttribute('aria-selected', 'true')
     await waitFor(() => expect(faixasNaTela()).toHaveLength(3))
-    expect(faixasNaTela()[0]).toMatch(/R\$ 0,00 até R\$ 999,99/)
-    expect(faixasNaTela()[2]).toMatch(/R\$ 5\.000,00 até sem teto/)
-    await u.click(screen.getByRole('tab', { name: 'Inativas (2)' }))
-    expect(faixasNaTela()).toHaveLength(2)
-    // id 6 é mais recente que o 5
-    expect(faixasNaTela()[0]).toMatch(/R\$ 2\.000,00 até R\$ 3\.000,00/)
-    expect(screen.getAllByRole('button', { name: 'Reativar' })).toHaveLength(2)
+    expect(faixasNaTela()).toEqual([
+      'R$ 0,00 a R$ 1.000,00',
+      'R$ 1.000,01 a R$ 5.000,00',
+      'R$ 5.000,01 a sem teto',
+    ])
+    const meio = document.querySelector('[data-alcada="2"]') as HTMLElement
+    expect(await within(meio).findByText('Presidente')).toBeInTheDocument()
+    expect(within(meio).getByText('dupla assinatura')).toBeInTheDocument()
+    expect(document.querySelector('[data-buraco]')).toBeNull()
   })
 
-  it('inativar tira a faixa de "Em vigor" e a tela diz para onde ela foi', async () => {
-    const u = userEvent.setup()
+  it('diz os valores que nenhuma faixa cobre e a faixa que se repete', async () => {
+    base = [faixa(1, 0, 1000), faixa(2, 500, 800), faixa(3, 2000, 3000)]
     desenhar()
-    await screen.findByRole('tab', { name: 'Em vigor (3)' })
-    await waitFor(() => expect(faixasNaTela()).toHaveLength(3))
-    const cartao = document.querySelector('[data-alcada="2"]') as HTMLElement
-    await u.click(within(cartao).getByRole('button', { name: 'Inativar' }))
     expect(
       await screen.findByText(
-        'Faixa de R$ 1.000,00 até R$ 4.999,99 inativada — ela agora está na aba Inativas.',
-        { normalizer: (t) => t.replace(/\s/g, ' ') },
+        'De R$ 1.000,01 a R$ 1.999,99: ninguém pode aprovar.',
+        semEspacoDuro,
       ),
     ).toBeInTheDocument()
-    expect(document.querySelector('[data-alcada="2"]')).toBeNull()
     expect(
-      screen.getByRole('tab', { name: 'Inativas (3)' }),
+      screen.getByText(
+        'Acima de R$ 3.000,00: ninguém pode aprovar.',
+        semEspacoDuro,
+      ),
     ).toBeInTheDocument()
-    await u.click(screen.getByRole('tab', { name: 'Inativas (3)' }))
-    const inativa = document.querySelector('[data-alcada="2"]') as HTMLElement
-    expect(within(inativa).getByText('Inativa')).toBeInTheDocument()
-    await u.click(within(inativa).getByRole('button', { name: 'Reativar' }))
-    expect(
-      await screen.findByText(/reativada — ela voltou para a aba Em vigor\./),
-    ).toBeInTheDocument()
+    expect(screen.getAllByText(/Cobre valores de outra faixa/)).toHaveLength(1)
   })
 
-  it('a aba fica no endereço (dá para mandar o link das inativas)', async () => {
-    desenhar('/financeiro/alcadas-aprovacao?alcadas=inativas')
-    expect(
-      await screen.findByRole('tab', { name: 'Inativas (2)' }),
-    ).toHaveAttribute('aria-selected', 'true')
-  })
-
-  it('com mais de 10 faixas há páginas, e a faixa recém-cadastrada aparece (a lista vai à página dela)', async () => {
-    const u = userEvent.setup()
-    base = Array.from({ length: 12 }, (_, i) =>
-      faixa(i + 1, (i + 1) * 100, (i + 1) * 100 + 99),
-    )
-    vi.mocked(api.criarAlcadaAprovacao).mockImplementation((dados) => {
-      base = [
-        ...base,
-        faixa(99, dados.valor_minimo, dados.valor_maximo ?? null),
-      ]
-      return Promise.resolve({ mensagem: 'ok', id_alcada: 99 })
-    })
+  it('sem nenhuma faixa em vigor, avisa que nenhuma compra pode ser aprovada', async () => {
+    base = []
     desenhar()
-    await screen.findByRole('tab', { name: 'Em vigor (12)' })
-    await waitFor(() => expect(faixasNaTela()).toHaveLength(10))
     expect(
-      screen.getByRole('navigation', { name: 'Páginas das alçadas' }),
+      await screen.findByText(/Nenhuma alçada em vigor/),
     ).toBeInTheDocument()
-    await u.click(screen.getByRole('button', { name: 'Nova alçada' }))
-    await u.clear(screen.getByLabelText('Valor mínimo (R$)'))
-    await u.type(screen.getByLabelText('Valor mínimo (R$)'), '90000')
-    await u.click(await screen.findByRole('checkbox', { name: 'Presidente' }))
-    await u.click(screen.getByRole('button', { name: 'Cadastrar alçada' }))
-    await waitFor(() =>
-      expect(document.querySelector('[data-alcada="99"]')).not.toBeNull(),
-    )
-    expect(screen.getByText(/^Página 2 de 2/)).toBeInTheDocument()
   })
 
-  it('as delegações também ficam em páginas de 10, a mais recente primeiro', async () => {
+  it('"Editar" abre a faixa preenchida e salva a mudança', async () => {
+    const u = userEvent.setup()
+    vi.mocked(api.editarAlcadaAprovacao).mockResolvedValue({ mensagem: 'ok' })
+    desenhar()
+    await u.click(
+      await screen.findByRole('button', {
+        name: /^Editar a faixa de R\$\s1\.000,01/,
+      }),
+    )
+    const janela = await screen.findByRole('alertdialog', {
+      name: 'Editar alçada',
+    })
+    expect(within(janela).getByLabelText('Valor mínimo (R$)')).toHaveValue(
+      1000.01,
+    )
+    const teto = within(janela).getByLabelText('Valor máximo (R$)')
+    expect(teto).toHaveValue('5000,00')
+    expect(
+      await within(janela).findByRole('checkbox', { name: 'Presidente' }),
+    ).toBeChecked()
+    await u.clear(teto)
+    await u.type(teto, '6.500,50')
+    await u.click(within(janela).getByLabelText(/Exige dupla assinatura/))
+    await u.click(within(janela).getByRole('button', { name: 'Salvar alçada' }))
+    expect(
+      await screen.findByText(
+        'Faixa de R$ 1.000,01 a R$ 6.500,50 atualizada.',
+        semEspacoDuro,
+      ),
+    ).toBeInTheDocument()
+    expect(api.editarAlcadaAprovacao).toHaveBeenCalledWith(2, {
+      valor_minimo: 1000.01,
+      valor_maximo: 6500.5,
+      cargos_autorizados: ['PRESIDENTE'],
+      exige_dupla_assinatura: true,
+    })
+  })
+
+  it('inativar (dentro de Editar) tira a faixa da régua; em "Faixas inativas" ela pode voltar', async () => {
+    const u = userEvent.setup()
+    desenhar()
+    await u.click(
+      await screen.findByRole('button', {
+        name: /^Editar a faixa de R\$\s1\.000,01/,
+      }),
+    )
+    await u.click(await screen.findByRole('button', { name: 'Inativar' }))
+    expect(
+      await screen.findByText(
+        'Faixa de R$ 1.000,01 a R$ 5.000,00 inativada: ela agora está em Faixas inativas.',
+        semEspacoDuro,
+      ),
+    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(document.querySelector('[data-alcada="2"]')).toBeNull(),
+    )
+    await u.click(screen.getByRole('button', { name: 'Faixas inativas (3)' }))
+    // a mais recente primeiro
+    expect(faixasNaTela().slice(-3)).toEqual([
+      'R$ 2.000,00 a R$ 3.000,00',
+      'R$ 1,00 a R$ 50,00',
+      'R$ 1.000,01 a R$ 5.000,00',
+    ])
+    await u.click(
+      screen.getByRole('button', {
+        name: /^Reativar a faixa de R\$\s1\.000,01/,
+      }),
+    )
+    expect(
+      await screen.findByText(/reativada: ela voltou para a régua\./),
+    ).toBeInTheDocument()
+    expect(api.alternarAlcadaAprovacao).toHaveBeenLastCalledWith(2, true)
+  })
+
+  it('a recusa do servidor ao reativar aparece na tela', async () => {
+    const u = userEvent.setup()
+    vi.mocked(api.alternarAlcadaAprovacao).mockRejectedValue(
+      new api.ApiError(400, 'Esta faixa não pode ser reativada.'),
+    )
+    desenhar()
+    await u.click(
+      await screen.findByRole('button', { name: 'Faixas inativas (2)' }),
+    )
+    await u.click(screen.getAllByRole('button', { name: /^Reativar/ })[0]!)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Esta faixa não pode ser reativada.',
+    )
+  })
+
+  it('as delegações numa tabela, em páginas de 10, a mais recente primeiro', async () => {
     vi.mocked(api.listarDelegacoesAprovacao).mockResolvedValue(
       Array.from({ length: 13 }, (_, i) => delegacao(13 - i)),
     )
     desenhar()
-    expect(await screen.findByText(/Férias 13/)).toBeInTheDocument()
-    expect(screen.queryByText(/Férias 3 ·/)).toBeNull()
+    expect(await screen.findByText('Férias 13')).toBeInTheDocument()
+    expect(screen.queryByText('Férias 3')).toBeNull()
     expect(
       screen.getByRole('navigation', { name: 'Páginas das delegações' }),
     ).toBeInTheDocument()
   })
 
-  it('cada delegação diz se ainda vale ou se já terminou (v9.3z)', async () => {
+  it('cada delegação diz o período e se vale, vai começar ou terminou; o último dia é o que a pessoa escolheu', async () => {
     vi.mocked(api.listarDelegacoesAprovacao).mockResolvedValue([
-      { ...delegacao(2), data_fim: '2999-01-01T00:00:00' },
-      { ...delegacao(1), data_fim: '2020-01-01T00:00:00' },
+      // como o servidor guarda agora: o fim do dia 01/01/2999 em Belém
+      { ...delegacao(3), data_fim: '2999-01-02T02:59:59' },
+      {
+        ...delegacao(2),
+        data_inicio: '2998-01-01T00:00:00',
+        data_fim: '2999-01-01T00:00:00',
+      },
+      {
+        ...delegacao(1),
+        data_inicio: '2019-12-01T00:00:00',
+        data_fim: '2020-01-01T00:00:00',
+      },
     ])
     desenhar()
-    expect(
-      await screen.findByText('Férias 2 · vale até 01/01/2999'),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText('Férias 1 · valeu até 01/01/2020'),
-    ).toBeInTheDocument()
-    expect(screen.getByText('Vigente')).toBeInTheDocument()
-    expect(screen.getByText('Terminou')).toBeInTheDocument()
+    expect(await screen.findByText('Férias 3')).toBeInTheDocument()
+    const linha = (id: number) =>
+      document.querySelector(`[data-delegacao="${id}"]`)!.textContent
+    expect(linha(3)).toMatch(/01\/11\/2026 a 01\/01\/2999.*Vigente/)
+    expect(linha(2)).toMatch(/01\/01\/2998 a 01\/01\/2999.*Vai começar/)
+    expect(linha(1)).toMatch(/01\/12\/2019 a 01\/01\/2020.*Terminou/)
   })
 
-  it('as abas e a lista passam no axe', async () => {
-    const { container } = desenhar()
-    await screen.findByRole('tab', { name: 'Em vigor (3)' })
+  it('no computador e no celular a tela passa no axe', async () => {
+    const { container, unmount } = desenhar()
     await waitFor(() => expect(faixasNaTela()).toHaveLength(3))
     expect(await axe(container)).toHaveNoViolations()
+    unmount()
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((consulta: string) => ({ matches: true, media: consulta })),
+    )
+    const celular = desenhar()
+    await waitFor(() => expect(faixasNaTela()).toHaveLength(3))
+    expect(screen.getAllByText('uma assinatura')).toHaveLength(3)
+    expect(await axe(celular.container)).toHaveNoViolations()
   })
 })

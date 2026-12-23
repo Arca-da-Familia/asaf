@@ -13,11 +13,7 @@ import {
   type SolicitacaoCompra,
 } from '@/lib/api'
 import { cargosEmTexto, faixaEmTexto } from '@/lib/alcadas'
-import {
-  assinaturasEmTexto,
-  oQueFalta,
-  podeAprovarAgora,
-} from '@/lib/compras'
+import { assinaturasEmTexto, oQueFalta, podeAprovarAgora } from '@/lib/compras'
 import { formatarData, formatarDia } from '@/lib/datas'
 import { formatarReais } from '@/lib/lugares-da-visao-geral'
 import { cotacaoCompraCriarSchema } from '@/lib/schemas'
@@ -50,7 +46,8 @@ function Passo({
         aria-hidden="true"
         className={cn(
           'flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full border-[1.5px]',
-          estado === 'ok' && 'border-primary bg-primary text-primary-foreground',
+          estado === 'ok' &&
+            'border-primary bg-primary text-primary-foreground',
           estado === 'falta' && 'border-ouro-texto bg-ouro-tinta',
           estado === 'nao' && 'border-input bg-secondary',
         )}
@@ -231,7 +228,8 @@ export function PedidoAberto({
               nº {p.titulo.id_titulo} · {p.titulo.situacao}
               {p.titulo.vencimento &&
                 ` · vence ${formatarDia(p.titulo.vencimento)}`}
-              {p.titulo.pago_em && ` · pago em ${formatarData(p.titulo.pago_em)}`}
+              {p.titulo.pago_em &&
+                ` · pago em ${formatarData(p.titulo.pago_em)}`}
             </Dado>
           )}
         </dl>

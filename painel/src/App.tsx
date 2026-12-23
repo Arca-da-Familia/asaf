@@ -1180,7 +1180,7 @@ function App() {
                 <Route
                   path="alcadas-aprovacao"
                   element={
-                    <ErrorBoundary tituloModulo="Alçadas de Aprovação">
+                    <ErrorBoundary tituloModulo="Alçadas de aprovação">
                       <AlcadasAprovacaoPage />
                     </ErrorBoundary>
                   }

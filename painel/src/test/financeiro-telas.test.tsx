@@ -6,7 +6,6 @@ import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as api from '@/lib/api'
-import { ComprasPage } from '@/pages/Compras'
 import { DocumentosEmitidosPage } from '@/pages/DocumentosEmitidos'
 
 vi.mock('@/lib/api', async (importOriginal) => ({
@@ -14,11 +13,6 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   me: vi.fn(),
   listarDocumentosEmitidosPagina: vi.fn(),
   listarEventos: vi.fn(),
-  listarSolicitacoesCompra: vi.fn(),
-  listarAprovacoesCompra: vi.fn(),
-  listarCotacoesCompra: vi.fn(),
-  listarFornecedores: vi.fn(),
-  listarPlanoContas: vi.fn(),
 }))
 
 function desenhar(pagina: React.ReactNode) {
@@ -102,76 +96,5 @@ describe('Documentos emitidos', () => {
     expect(
       await screen.findByText('Nenhum documento emitido'),
     ).toBeInTheDocument()
-  })
-})
-
-describe('Compras: trilha de aprovação', () => {
-  const solicitacao = (id: number, status: string) => ({
-    id_solicitacao: id,
-    descricao: `Compra ${id}`,
-    justificativa: null,
-    id_fornecedor: null,
-    valor_estimado: 850,
-    id_conta_contabil: 1,
-    id_centro_custo: null,
-    status,
-    id_usuario_solicitante: 1,
-    motivo_reprovacao: null,
-    id_titulo_gerado: null,
-    data_solicitacao: '2026-10-06T15:00:00',
-  })
-
-  beforeEach(() => {
-    vi.mocked(api.listarFornecedores).mockResolvedValue([])
-    vi.mocked(api.listarPlanoContas).mockResolvedValue([])
-    vi.mocked(api.listarCotacoesCompra).mockResolvedValue([])
-    vi.mocked(api.listarAprovacoesCompra).mockResolvedValue([
-      {
-        id_aprovacao: 1,
-        id_usuario_aprovador: 3,
-        nome_aprovador: 'Fábio de Teste',
-        id_delegacao_usada: null,
-        data_aprovacao: '2026-10-06T15:10:00',
-      },
-      {
-        id_aprovacao: 2,
-        id_usuario_aprovador: 4,
-        nome_aprovador: 'Ana de Teste',
-        id_delegacao_usada: 8,
-        data_aprovacao: '2026-10-06T15:20:00',
-      },
-    ])
-  })
-
-  it('depois de decidida, a solicitação mostra quem aprovou (pelo nome) e se foi por delegação', async () => {
-    const u = userEvent.setup()
-    vi.mocked(api.listarSolicitacoesCompra).mockResolvedValue([
-      solicitacao(31, 'Aprovada'),
-    ])
-    desenhar(<ComprasPage />)
-    await u.click(await screen.findByRole('button', { name: 'Ver aprovações' }))
-    expect(await screen.findByText(/Fábio de Teste —/)).toBeInTheDocument()
-    expect(
-      screen.getByText(/Ana de Teste — .*\(por delegação\)/),
-    ).toBeInTheDocument()
-    expect(api.listarAprovacoesCompra).toHaveBeenCalledWith(31)
-  })
-
-  it('no painel de quem aprova a trilha também aparece, e sem aprovação diz que ainda não há', async () => {
-    const u = userEvent.setup()
-    vi.mocked(api.listarAprovacoesCompra).mockResolvedValue([])
-    vi.mocked(api.listarSolicitacoesCompra).mockResolvedValue([
-      solicitacao(32, 'Aguardando Aprovação'),
-    ])
-    desenhar(<ComprasPage />)
-    await u.click(
-      await screen.findByRole('button', { name: 'Cotações / Aprovar' }),
-    )
-    expect(
-      await screen.findByText('Nenhuma aprovação ainda.'),
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: 'Ver aprovações' }),
-    ).not.toBeInTheDocument()
   })
 })

@@ -206,14 +206,16 @@ export const AJUDA: Record<string, AjudaDaTela> = {
   },
   '/financeiro/compras': {
     paraQue:
-      'O caminho de uma compra: solicitação, cotação, aprovação pela alçada e pagamento.',
+      'O caminho de uma compra: o pedido, a aprovação pela alçada e o pagamento, num quadro com o que espera assinatura, o que foi aprovado e o que foi reprovado no mês.',
     passos: [
-      'Em "Nova solicitação", informe a descrição, o valor estimado, a conta contábil e, se quiser, a justificativa; termine em "Criar solicitação".',
-      'Numa solicitação aguardando aprovação, "Cotações / Aprovar" registra cada cotação em "Adicionar cotação".',
-      'Quem aprova usa "Aprovar"; para negar, "Reprovar", com o motivo, e "Confirmar reprovação".',
-      '"Ver aprovações" mostra quem aprovou e quando.',
+      'Em "Nova solicitação", informe o que comprar, o valor estimado, a conta contábil e, se quiser, o fornecedor e o porquê; termine em "Criar solicitação".',
+      'O cartão diz o que falta. Em "Abrir" ficam a regra da alçada, quem já assinou, quem falta e as cotações (registre cada uma em "Adicionar cotação").',
+      'Quem pode assinar vê "Aprovar" no cartão; para negar, "Reprovar", com o motivo, e "Confirmar reprovação".',
+      'Os filtros mostram quem pediu, a faixa de valor ou só o que espera a sua assinatura. Os outros meses ficam em "Arquivadas".',
+      'No celular a tela abre no que espera a sua assinatura; "Ver todos os pedidos" mostra o quadro.',
     ],
-    atencao: 'Quem solicita nunca aprova a própria compra.',
+    atencao:
+      'Quem solicita nunca aprova a própria compra. O pedido de um mês anterior que ainda espera assinatura continua aparecendo, na faixa amarela, até ser decidido.',
   },
   '/financeiro/reembolso-despesa': {
     paraQue:
@@ -372,9 +374,9 @@ export const AJUDA: Record<string, AjudaDaTela> = {
     paraQue:
       'Quem pode aprovar cada compra, conforme o valor (as faixas), e as delegações temporárias (por exemplo, nas férias de quem aprova).',
     passos: [
-      'A aba "Em vigor" mostra as faixas que valem hoje, do menor valor para o maior.',
+      'A régua mostra as faixas que valem hoje, do menor valor para o maior, e avisa quando um valor fica sem quem aprove.',
       'Para criar uma faixa, clique em "Nova alçada", informe os valores, marque os cargos que podem aprovar e, se for o caso, a dupla assinatura.',
-      'Uma faixa inativada vai para a aba "Inativas", de onde pode ser reativada.',
+      '"Editar" muda a faixa (no celular, toque no cartão) e também é onde ela pode ser inativada; a inativada fica em "Faixas inativas", de onde pode ser reativada.',
       'Em "Delegações temporárias", registre quem aprova no lugar de quem, até quando e por quê.',
     ],
   },
