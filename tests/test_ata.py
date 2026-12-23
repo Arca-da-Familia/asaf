@@ -7,7 +7,7 @@ from app.models.associados import Associado
 from app.models.core import NivelAcesso, Usuario
 from app.models.pessoas import Pessoa
 from app.security import criar_access_token, hash_senha
-from tests.apoio_mandatos import liberar_cargo
+from tests.apoio_mandatos import cabecalho_de_quem_registra, liberar_cargo
 
 _ISO = "%Y-%m-%dT%H:%M:%S"
 
@@ -219,7 +219,7 @@ def test_deliberacao_eleicao_concluida_cria_mandatos(client, auth_headers, db):
 
     liberar_cargo(client, auth_headers, "DIRETORIA_EXECUTIVA", "PRESIDENTE")  # a posse só vale com o cargo livre (um titular, Art. 19)
     r = client.post(
-        f"/api/deliberacoes/{id_deliberacao}/concluir", headers=auth_headers,
+        f"/api/deliberacoes/{id_deliberacao}/concluir", headers=cabecalho_de_quem_registra(db),  # v9.6t: a eleição dá posse
         json={
             "observacao": "Chapa única eleita por aclamação.",
             "mandatos_criar": [{

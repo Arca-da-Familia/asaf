@@ -18,6 +18,7 @@ from app.security import criar_access_token, hash_senha
 
 DIRETORIA = "DIRETORIA_EXECUTIVA"
 CONSELHO = "CONSELHO_FISCAL"
+_HASH = hash_senha("SenhaForte123456")  # um só para todas as pessoas: calcular o hash é lento de propósito
 
 
 def _encerrar(db, vale) -> None:
@@ -64,7 +65,7 @@ def nova_pessoa(db, nome="Dirigente", com_login=True, mfa=True, nivel="Associado
     if com_login:
         id_nivel = db.query(NivelAcesso.id_nivel).filter(NivelAcesso.nome_nivel == nivel).scalar()
         usuario = Usuario(
-            email=f"cargo.{marca}@teste.local", senha_hash=hash_senha("SenhaForte123456"), id_nivel=id_nivel, ativo=True,
+            email=f"cargo.{marca}@teste.local", senha_hash=_HASH, id_nivel=id_nivel, ativo=True,
             mfa_ativado=mfa, mfa_secret=pyotp.random_base32() if mfa else None,
         )
         db.add(usuario)

@@ -11,6 +11,7 @@ from app.models.documentos import DocumentoInstitucional
 from app.models.mandatos import Mandato
 from app.services import documentos_institucionais
 from tests.apoio_auth import cabecalho_admin, entrar_trocando_a_senha_provisoria
+from tests.apoio_mandatos import dar_posse_direto
 from tests.test_ata import _criar_assembleia_em_andamento, _criar_ata
 from tests.test_documentos_institucionais import _usuario
 from tests.test_situacao import _criar_associado
@@ -40,14 +41,11 @@ def _secretario_com_mandato(client, db) -> tuple[dict, str]:
         json={"email": f"secretario{associado['id_associado']}@transparencia.example.com", "senha_provisoria": "Provisoria1"}, headers=cabecalho_admin(client),
     )
     assert r.status_code == 200, r.text
-    db.add(Mandato(
-        id_associado=associado["id_associado"], orgao_codigo="DIRETORIA_EXECUTIVA", cargo_codigo="SECRETARIO",
-        data_inicio=datetime.utcnow() - timedelta(days=30), data_fim_previsto=datetime.utcnow() + timedelta(days=700),
-    ))
-    db.commit()
     ficha = db.get(Associado, associado["id_associado"])
     # v9.6s: a senha provisória só serve para trocá-la (o servidor recusa o resto), como a pessoa faz no primeiro login
-    return entrar_trocando_a_senha_provisoria(client, ficha.cpf, "Provisoria1"), ficha.nome_completo
+    cabecalho = entrar_trocando_a_senha_provisoria(client, ficha.cpf, "Provisoria1")
+    dar_posse_direto(db, ficha.id_associado, "SECRETARIO")
+    return cabecalho, ficha.nome_completo
 
 
 def _publicar_texto(client, preparador, aprovador, id_documento, texto=TEXTO_LIMPO):
