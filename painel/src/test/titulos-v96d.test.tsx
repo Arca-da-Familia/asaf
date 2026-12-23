@@ -1288,6 +1288,15 @@ describe('igual ao desenho aprovado', () => {
     ).toHaveClass('v3-space-y-0')
   })
 
+  it('no escuro, o botão de escolher o arquivo e o calendário do campo seguem o tema (senão ficam ilegíveis)', async () => {
+    ehCelular = true
+    desenhar('/financeiro/titulos/7/baixa')
+    for (const campo of ['Comprovante (opcional)', 'Data (vazia = hoje)'])
+      expect(await screen.findByLabelText(campo)).toHaveClass(
+        'dark:scheme-dark',
+      )
+  })
+
   it('no novo título, o ícone de "A receber" e de "A pagar" fica ao lado do nome também no celular', async () => {
     ehCelular = true
     desenhar('/financeiro/titulos/novo')
