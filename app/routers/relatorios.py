@@ -40,13 +40,25 @@ def balancete_endpoint(data_inicio: str, data_fim: str, db: Session = Depends(ge
 
 
 @router.get("/api/relatorios/receitas-despesas", summary="Receitas x despesas do período, por conta")
-def receitas_despesas_endpoint(data_inicio: str, data_fim: str, db: Session = Depends(get_db), _usuario=Depends(_permissao_leitura_financeira)):
-    return relatorios.receitas_e_despesas_por_conta(db, data_inicio=_parse_data(data_inicio, "data_inicio"), data_fim=_parse_data(data_fim, "data_fim"))
+def receitas_despesas_endpoint(
+    data_inicio: str, data_fim: str, id_conta_financeira: Optional[int] = None, id_centro_custo: Optional[int] = None,
+    db: Session = Depends(get_db), _usuario=Depends(_permissao_leitura_financeira),
+):
+    return relatorios.receitas_e_despesas_por_conta(
+        db, data_inicio=_parse_data(data_inicio, "data_inicio"), data_fim=_parse_data(data_fim, "data_fim"),
+        id_conta_financeira=id_conta_financeira, id_centro_custo=id_centro_custo,
+    )
 
 
 @router.get("/api/relatorios/receitas-despesas-por-centro-custo", summary="Receitas x despesas do período, por centro de custo")
-def receitas_despesas_por_centro_custo_endpoint(data_inicio: str, data_fim: str, db: Session = Depends(get_db), _usuario=Depends(_permissao_leitura_financeira)):
-    return relatorios.receitas_e_despesas_por_centro_custo(db, data_inicio=_parse_data(data_inicio, "data_inicio"), data_fim=_parse_data(data_fim, "data_fim"))
+def receitas_despesas_por_centro_custo_endpoint(
+    data_inicio: str, data_fim: str, id_conta_financeira: Optional[int] = None, id_centro_custo: Optional[int] = None,
+    db: Session = Depends(get_db), _usuario=Depends(_permissao_leitura_financeira),
+):
+    return relatorios.receitas_e_despesas_por_centro_custo(
+        db, data_inicio=_parse_data(data_inicio, "data_inicio"), data_fim=_parse_data(data_fim, "data_fim"),
+        id_conta_financeira=id_conta_financeira, id_centro_custo=id_centro_custo,
+    )
 
 
 @router.get("/api/relatorios/inadimplencia", summary="Relatório de inadimplência (associados com título vencido)")
@@ -67,8 +79,14 @@ def extrato_conta_financeira_endpoint(
 
 
 @router.get("/api/relatorios/por-projeto", summary="Receitas x despesas do período, por projeto (via centro de custo vinculado)")
-def relatorio_por_projeto_endpoint(data_inicio: str, data_fim: str, db: Session = Depends(get_db), _usuario=Depends(_permissao_leitura_financeira)):
-    return relatorios.relatorio_por_projeto(db, data_inicio=_parse_data(data_inicio, "data_inicio"), data_fim=_parse_data(data_fim, "data_fim"))
+def relatorio_por_projeto_endpoint(
+    data_inicio: str, data_fim: str, id_conta_financeira: Optional[int] = None, id_centro_custo: Optional[int] = None,
+    db: Session = Depends(get_db), _usuario=Depends(_permissao_leitura_financeira),
+):
+    return relatorios.relatorio_por_projeto(
+        db, data_inicio=_parse_data(data_inicio, "data_inicio"), data_fim=_parse_data(data_fim, "data_fim"),
+        id_conta_financeira=id_conta_financeira, id_centro_custo=id_centro_custo,
+    )
 
 
 def _serializar_prestacao(p) -> dict:

@@ -33,11 +33,12 @@ def _data_referencia_lancamento(lancamento: LancamentoContabil) -> datetime:
     return lancamento.data_competencia or lancamento.data_lancamento
 
 
-def _partidas_com_data(db: Session, registrados_ate: Optional[datetime] = None):
+def _partidas_com_data(db: Session, registrados_ate: Optional[datetime] = None, id_conta_financeira: Optional[int] = None, id_centro_custo: Optional[int] = None):
     """Todas as partidas do razão contábil, cada uma com a data de referência do lançamento
     (`data_competencia`, ou `data_lancamento` quando nula - mesma regra usada em todo o resto do
     financeiro desde a v3.1). `registrados_ate` (v6.3b): só os lançamentos registrados no sistema até aquele instante (UTC) - os anteriores à
-    v6.3b, sem a hora do registro, entram sempre."""
+    v6.3b, sem a hora do registro, entram sempre. `id_conta_financeira` e `id_centro_custo` (v9.6c): os mesmos filtros do painel de gráficos
+    (`app/services/painel_financeiro.py`) - só os lançamentos que passaram por aquela conta e só as partidas com aquela destinação."""
     data_referencia = func.coalesce(LancamentoContabil.data_competencia, LancamentoContabil.data_lancamento)
     consulta = (
         db.query(PartidaContabil.id_conta, PartidaContabil.tipo_partida, PartidaContabil.valor, PartidaContabil.id_centro_custo, data_referencia)
@@ -45,18 +46,31 @@ def _partidas_com_data(db: Session, registrados_ate: Optional[datetime] = None):
     )
     if registrados_ate is not None:
         consulta = consulta.filter(or_(LancamentoContabil.registrado_em.is_(None), LancamentoContabil.registrado_em <= registrados_ate))
+    if id_conta_financeira is not None:
+        id_conta = db.query(ContaFinanceira.id_conta).filter(ContaFinanceira.id_conta_financeira == id_conta_financeira).scalar()
+        if id_conta is None:
+            raise HTTPException(status_code=404, detail="Conta financeira não encontrada.")
+        da_conta = db.query(PartidaContabil.id_lancamento).filter(PartidaContabil.id_conta == id_conta)
+        consulta = consulta.filter(PartidaContabil.id_lancamento.in_(da_conta))
+    if id_centro_custo is not None:
+        if db.query(CentroDeCusto.id_centro_custo).filter(CentroDeCusto.id_centro_custo == id_centro_custo).scalar() is None:
+            raise HTTPException(status_code=404, detail="Centro de custo não encontrado.")
+        consulta = consulta.filter(PartidaContabil.id_centro_custo == id_centro_custo)
     return consulta.all()
 
 
 # ==========================================
 # BALANCETE POR PERÍODO
 # ==========================================
-def balancete_por_periodo(db: Session, *, data_inicio: datetime, data_fim: datetime, registrados_ate: Optional[datetime] = None) -> list[dict]:
+def balancete_por_periodo(
+    db: Session, *, data_inicio: datetime, data_fim: datetime, registrados_ate: Optional[datetime] = None,
+    id_conta_financeira: Optional[int] = None, id_centro_custo: Optional[int] = None,
+) -> list[dict]:
     if data_fim < data_inicio:
         raise HTTPException(status_code=400, detail="Data final não pode ser anterior à data inicial.")
 
     agregados: dict[int, dict] = {}
-    for id_conta, tipo_partida, valor, _id_centro_custo, data_ref in _partidas_com_data(db, registrados_ate):
+    for id_conta, tipo_partida, valor, _id_centro_custo, data_ref in _partidas_com_data(db, registrados_ate, id_conta_financeira=id_conta_financeira, id_centro_custo=id_centro_custo):
         alvo = agregados.setdefault(id_conta, {"saldo_anterior": Decimal("0"), "debitos": Decimal("0"), "creditos": Decimal("0")})
         if data_ref < data_inicio:
             alvo["saldo_anterior"] += valor if tipo_partida == DEBITO else -valor
@@ -83,8 +97,13 @@ def balancete_por_periodo(db: Session, *, data_inicio: datetime, data_fim: datet
 # ==========================================
 # RECEITAS X DESPESAS
 # ==========================================
-def receitas_e_despesas_por_conta(db: Session, *, data_inicio: datetime, data_fim: datetime, registrados_ate: Optional[datetime] = None) -> list[dict]:
-    balancete = balancete_por_periodo(db, data_inicio=data_inicio, data_fim=data_fim, registrados_ate=registrados_ate)
+def receitas_e_despesas_por_conta(
+    db: Session, *, data_inicio: datetime, data_fim: datetime, registrados_ate: Optional[datetime] = None,
+    id_conta_financeira: Optional[int] = None, id_centro_custo: Optional[int] = None,
+) -> list[dict]:
+    balancete = balancete_por_periodo(
+        db, data_inicio=data_inicio, data_fim=data_fim, registrados_ate=registrados_ate, id_conta_financeira=id_conta_financeira, id_centro_custo=id_centro_custo,
+    )
     return [
         {
             "id_conta": linha["id_conta"], "codigo_contabil": linha["codigo_contabil"], "descricao_conta": linha["descricao_conta"],
@@ -95,18 +114,20 @@ def receitas_e_despesas_por_conta(db: Session, *, data_inicio: datetime, data_fi
     ]
 
 
-def receitas_e_despesas_por_centro_custo(db: Session, *, data_inicio: datetime, data_fim: datetime) -> list[dict]:
+def receitas_e_despesas_por_centro_custo(
+    db: Session, *, data_inicio: datetime, data_fim: datetime, id_conta_financeira: Optional[int] = None, id_centro_custo: Optional[int] = None,
+) -> list[dict]:
     contas = {c.id_conta: c for c in db.query(PlanoDeContas).all()}
     centros = {c.id_centro_custo: c for c in db.query(CentroDeCusto).all()}
 
     agregados: dict[Optional[int], dict] = {}
-    for id_conta, tipo_partida, valor, id_centro_custo, data_ref in _partidas_com_data(db):
+    for id_conta, tipo_partida, valor, id_centro, data_ref in _partidas_com_data(db, id_conta_financeira=id_conta_financeira, id_centro_custo=id_centro_custo):
         if not (data_inicio <= data_ref <= data_fim):
             continue
         conta = contas.get(id_conta)
         if not conta or conta.tipo not in ("Receita", "Despesa"):
             continue
-        alvo = agregados.setdefault(id_centro_custo, {"receitas": Decimal("0"), "despesas": Decimal("0")})
+        alvo = agregados.setdefault(id_centro, {"receitas": Decimal("0"), "despesas": Decimal("0")})
         valor_natural = valor if (conta.tipo == "Despesa") == (tipo_partida == DEBITO) else -valor
         if conta.tipo == "Receita":
             alvo["receitas"] += valor_natural
@@ -114,10 +135,10 @@ def receitas_e_despesas_por_centro_custo(db: Session, *, data_inicio: datetime, 
             alvo["despesas"] += valor_natural
 
     resultado = []
-    for id_centro_custo, dados in agregados.items():
-        centro = centros.get(id_centro_custo) if id_centro_custo is not None else None
+    for id_centro, dados in agregados.items():
+        centro = centros.get(id_centro) if id_centro is not None else None
         resultado.append({
-            "id_centro_custo": id_centro_custo, "nome_centro_custo": centro.nome if centro else "Sem centro de custo",
+            "id_centro_custo": id_centro, "nome_centro_custo": centro.nome if centro else "Sem centro de custo",
             "receitas": dados["receitas"], "despesas": dados["despesas"], "resultado": dados["receitas"] - dados["despesas"],
         })
     return resultado
@@ -182,8 +203,12 @@ def extrato_conta_financeira(db: Session, *, id_conta_financeira: int, data_inic
 # ==========================================
 # RELATÓRIO POR PROJETO
 # ==========================================
-def relatorio_por_projeto(db: Session, *, data_inicio: datetime, data_fim: datetime) -> list[dict]:
-    por_centro_custo = receitas_e_despesas_por_centro_custo(db, data_inicio=data_inicio, data_fim=data_fim)
+def relatorio_por_projeto(
+    db: Session, *, data_inicio: datetime, data_fim: datetime, id_conta_financeira: Optional[int] = None, id_centro_custo: Optional[int] = None,
+) -> list[dict]:
+    por_centro_custo = receitas_e_despesas_por_centro_custo(
+        db, data_inicio=data_inicio, data_fim=data_fim, id_conta_financeira=id_conta_financeira, id_centro_custo=id_centro_custo,
+    )
     centros = {c.id_centro_custo: c for c in db.query(CentroDeCusto).filter(CentroDeCusto.id_projeto.isnot(None)).all()}
     projetos = {p.id_projeto: p for p in db.query(ProjetoEvento).all()}
 
