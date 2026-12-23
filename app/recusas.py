@@ -37,6 +37,7 @@ _ROTAS_DE_APROVACAO = re.compile(
     r"|conselho-fiscal/auditoria-financeira/(?:titulos/\d+/decisao|aprovar-em-lote)"
     r"|deliberacoes/\d+/concluir"
     r"|processos-dissolucao/\d+/deliberar"
+    r"|mandatos(?:/\d+/encerrar)?"
     r")/?$"
 )
 

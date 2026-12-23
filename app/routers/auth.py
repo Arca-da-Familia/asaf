@@ -22,6 +22,7 @@ from app.models.associados import Associado, DocumentoAnexo, Endereco
 from app.models.core import CredencialWebAuthn, NivelAcesso, PermissaoSistema, TokenAcesso, Usuario, perfil_permissao
 from app.models.pessoas import Papel
 from app.services.ficha_360 import montar_ficha_360
+from app.services.mandatos import REGISTRAR_MANDATOS, pode_registrar_mandatos
 from app.services.matricula import proximo_numero_matricula
 from app.schemas.auth import (
     AlterarSenhaRequest,
@@ -64,6 +65,7 @@ from app.security import (
     criar_webauthn_pending_token,
     decodificar_mfa_pending_token,
     decodificar_webauthn_pending_token,
+    devolver_tentativa,
     encerrar_as_sessoes_de_antes_da_troca_da_senha,
     exigir_permissao,
     gerar_codigos_recuperacao,
@@ -73,12 +75,11 @@ from app.security import (
     nivel_efetivo_id,
     passo_totp_aceito,
     registrar_passo_totp,
-    registrar_tentativa_falha,
+    reservar_tentativa,
     revogar_codigos_recuperacao,
     revogar_refresh_token,
     segundo_passo_obrigatorio,
     usuario_cadastrando_o_segundo_passo,
-    usuario_esta_bloqueado,
     usuario_mesmo_com_pendencias,
     usuario_trocando_a_senha_provisoria,
     validar_refresh_token,
@@ -134,10 +135,11 @@ def _buscar_usuario_por_cpf(db: Session, cpf: str) -> Usuario:
     return usuario
 
 
-def _recusar_se_bloqueado(usuario: Usuario) -> None:
-    """A mesma recusa (429) nos três caminhos de entrada: senha, segundo passo e passkey."""
-    if usuario_esta_bloqueado(usuario):
-        segundos = max(1, int((usuario.bloqueado_ate - datetime.utcnow()).total_seconds()))
+def _contar_tentativa_ou_recusar(db: Session, usuario: Usuario) -> None:
+    """A mesma recusa (429) nos três caminhos de entrada: senha, segundo passo e passkey. A tentativa é contada antes de se conferir qualquer
+    coisa (v9.6t, ver `reservar_tentativa`): o limite vale também para requisições ao mesmo tempo."""
+    if not reservar_tentativa(db, usuario):
+        segundos = max(1, int((usuario.bloqueado_ate - datetime.utcnow()).total_seconds()) if usuario.bloqueado_ate else 1)
         minutos = max(1, (segundos + 59) // 60)
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -150,10 +152,9 @@ def _recusar_se_bloqueado(usuario: Usuario) -> None:
 def login(dados: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     usuario = _buscar_usuario_por_cpf(db, dados.cpf)
 
-    _recusar_se_bloqueado(usuario)
+    _contar_tentativa_ou_recusar(db, usuario)
 
     if not usuario.ativo or not verificar_senha(dados.senha, usuario.senha_hash or ""):
-        registrar_tentativa_falha(db, usuario)
         registrar_auditoria(
             db, None, "usuarios", "LOGIN_FALHA", id_registro_afetado=usuario.id_usuario,
             ip_origem=request.client.host if request.client else None,
@@ -163,6 +164,7 @@ def login(dados: LoginRequest, request: Request, response: Response, db: Session
     if usuario.mfa_ativado:
         # v9.6s (achado A2): com o segundo passo, a senha certa NÃO zera as tentativas erradas - só o acerto completo (o código, em
         # /login/mfa). Antes, quem sabia a senha refazia este passo a cada 4 códigos errados e nunca chegava ao bloqueio.
+        devolver_tentativa(db, usuario)
         return TokenResponse(
             access_token="",
             expires_in_minutos=0,
@@ -184,19 +186,17 @@ def login_mfa(dados: LoginMFARequest, request: Request, response: Response, db: 
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="MFA inválido.")
     # v9.6s (achado A2 da revisão de 23/11/2026): este passo contava o erro mas não olhava o bloqueio, e o acerto zerava o bloqueio. Agora a
     # conta bloqueada recebe aqui a MESMA recusa do 1º passo, antes de conferir qualquer código, e nunca é desbloqueada por este caminho.
-    _recusar_se_bloqueado(usuario)
+    _contar_tentativa_ou_recusar(db, usuario)
 
     if dados.codigo_recuperacao:
         # Código de recuperação substitui o TOTP (v0.2.2d) - é de uso único, queimado no uso.
         if not verificar_codigo_recuperacao(db, usuario, dados.codigo_recuperacao):
-            registrar_tentativa_falha(db, usuario)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Código de recuperação inválido.")
     else:
         # v9.6s (achado A2): o código do aplicativo vale UMA vez - só a janela de 30 s maior que a do último código aceito, gravada com uma
         # condição no banco (duas requisições ao mesmo tempo com o mesmo código: só uma entra).
         passo = passo_totp_aceito(usuario.mfa_secret, dados.codigo_totp, usuario.mfa_ultimo_passo_totp)
         if passo is None or not registrar_passo_totp(db, usuario, passo):
-            registrar_tentativa_falha(db, usuario)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Código TOTP inválido.")
 
     limpar_tentativas_falhas(db, usuario)
@@ -258,7 +258,10 @@ def me(usuario: Usuario = Depends(usuario_mesmo_com_pendencias), db: Session = D
         from app.services.mandatos import permissoes_por_mandatos_vigentes
 
         codigos_de_permissao |= permissoes_por_mandatos_vigentes(db, associado.id_associado)
-    mfa_obrigatorio = segundo_passo_obrigatorio(db, usuario)  # v9.6s: a mesma regra que o servidor cobra em toda rota (nível REAL)
+    # v9.6t: não é permissão que se atribua a um nível; o servidor a calcula pelo cargo em exercício, e o painel mostra (ou não) os botões de mandato
+    if pode_registrar_mandatos(db, usuario):
+        codigos_de_permissao.add(REGISTRAR_MANDATOS)
+    mfa_obrigatorio = segundo_passo_obrigatorio(db, usuario)  # v9.6s: a mesma regra que o servidor cobra em toda rota (nível REAL ou cargo)
 
     impersonando = None
     if usuario.id_nivel_impersonado and nivel_efetivo and nivel_real:
@@ -771,7 +774,7 @@ def webauthn_login_concluir(dados: WebAuthnLoginConcluirRequest, request: Reques
     usuario = db.query(Usuario).filter(Usuario.id_usuario == credencial.id_usuario).first()
     if usuario is None or not usuario.ativo:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Passkey inválida.")
-    _recusar_se_bloqueado(usuario)
+    _contar_tentativa_ou_recusar(db, usuario)
 
     try:
         verificado = webauthn.verify_authentication_response(
@@ -784,7 +787,6 @@ def webauthn_login_concluir(dados: WebAuthnLoginConcluirRequest, request: Reques
             require_user_verification=True,
         )
     except InvalidAuthenticationResponse as exc:
-        registrar_tentativa_falha(db, usuario)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=f"Passkey inválida: {exc}")
 
     # contador_assinatura detecta autenticador clonado: um valor que não avança (ou recua) em

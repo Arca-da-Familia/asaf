@@ -1,5 +1,5 @@
 from datetime import date
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, field_validator
 
@@ -23,9 +23,18 @@ class MandatoCriar(BaseModel):
         return v.strip().upper()
 
 
+class QuemAssumeAPresidencia(BaseModel):
+    """v9.6t - quem assume no mesmo ato em que o mandato do Presidente se encerra: o novo eleito ou um Vice-Presidente, interino (Estatuto, art. 21)."""
+    id_associado: int
+    forma: Literal["ELEITO", "INTERINO"]
+    # Opcional: o eleito usa DURACAO_MANDATO_ANOS; o interino, o fim do mandato de quem saiu.
+    data_fim_previsto: Optional[date] = None
+
+
 class MandatoEncerrar(BaseModel):
     motivo: str
     referencia_ato: Optional[str] = None
+    quem_assume: Optional[QuemAssumeAPresidencia] = None
 
     @field_validator("motivo")
     @classmethod

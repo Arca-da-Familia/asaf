@@ -180,13 +180,21 @@ def popular(client, db, admin_headers: dict | None = None, admin_senha: str | No
     roteiro.area("Associados", associados)
 
     # ---------------------------------------------------------------------------------------- mandatos (cargo -> permissões)
-    def mandatos():
-        for i, (orgao, cargo) in enumerate(CARGOS):
-            _ok(client.post("/api/mandatos/", headers=admin_headers, json={
+    # v9.6t: o administrador de teste não tem cargo, então só faz a primeira carga (até haver quem registre: o 1º Secretário, por último). O Presidente
+    # e o 2º Secretário tomam posse depois, registrados pelo 1º Secretário, como manda a regra.
+    PELO_SECRETARIO = [0, 4]
+
+    def dar_posse(indices, headers):
+        for i in indices:
+            orgao, cargo = CARGOS[i]
+            _ok(client.post("/api/mandatos/", headers=headers, json={
                 "id_associado": ids_associados[i], "orgao_codigo": orgao, "cargo_codigo": cargo,
                 "data_inicio": "2026-01-15", "ato_origem": "Ata de posse de teste (inventada)",
             }))
-        return "10 mandatos (7 da Diretoria Executiva + 3 do Conselho Fiscal)"
+
+    def mandatos():
+        dar_posse([i for i in range(len(CARGOS)) if i not in (*PELO_SECRETARIO, 3)] + [3], admin_headers)
+        return "8 mandatos da primeira carga (5 da Diretoria Executiva + 3 do Conselho Fiscal)"
 
     if ids_associados:
         roteiro.area("Mandatos da Diretoria e do Conselho Fiscal", mandatos)
@@ -220,6 +228,13 @@ def popular(client, db, admin_headers: dict | None = None, admin_senha: str | No
 
     if len(ids_associados) > 5:
         roteiro.area("Logins do Secretário e do Tesoureiro", logins)
+
+    def posse_pelo_secretario():
+        dar_posse(PELO_SECRETARIO, cabecalhos["secretario"])
+        return "o Presidente e o 2º Secretário, registrados pelo 1º Secretário"
+
+    if "secretario" in cabecalhos:
+        roteiro.area("Posse do Presidente e do 2º Secretário", posse_pelo_secretario)
 
     secretario, tesoureiro = cabecalhos.get("secretario", admin_headers), cabecalhos.get("tesoureiro", admin_headers)
 

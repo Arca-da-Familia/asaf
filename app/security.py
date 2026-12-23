@@ -14,7 +14,7 @@ import jwt
 import pyotp
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import or_, update
+from sqlalchemy import case, func, or_, text, update
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -158,17 +158,37 @@ def validar_senha_forte(senha: str) -> Optional[str]:
 # BLOQUEIO POR FORÇA BRUTA (guardado no banco, não em memória do processo -
 # funciona igual mesmo com várias réplicas do Container App)
 # ==========================================
-def usuario_esta_bloqueado(usuario: Usuario) -> bool:
-    if usuario.bloqueado_ate is None:
-        return False
-    return datetime.utcnow() < usuario.bloqueado_ate
-
-
-def registrar_tentativa_falha(db: Session, usuario: Usuario):
-    usuario.tentativas_falhas = (usuario.tentativas_falhas or 0) + 1
-    if usuario.tentativas_falhas >= MAX_TENTATIVAS_LOGIN:
-        usuario.bloqueado_ate = datetime.utcnow() + timedelta(minutes=BLOQUEIO_MINUTOS)
+def reservar_tentativa(db: Session, usuario: Usuario) -> bool:
+    """v9.6t (achado I4 da revisão de portão da v9.6s): conta a tentativa ANTES de conferir a senha, o código ou a passkey, com a soma e a
+    condição no próprio banco. De muitas requisições ao mesmo tempo, só as `MAX_TENTATIVAS_LOGIN` primeiras chegam a ser conferidas; as outras
+    recebem False (conta bloqueada). O acerto completo zera (`limpar_tentativas_falhas`); a senha certa com o segundo passo ainda por fazer
+    devolve só a sua (`devolver_tentativa`); o erro não precisa de mais nada: já está contado."""
+    agora = datetime.utcnow()
+    contadas = func.coalesce(Usuario.tentativas_falhas, 0) + 1
+    reservou = db.execute(
+        update(Usuario)
+        .where(Usuario.id_usuario == usuario.id_usuario, or_(Usuario.bloqueado_ate.is_(None), Usuario.bloqueado_ate <= agora))
+        .values(
+            tentativas_falhas=contadas,
+            bloqueado_ate=case((contadas >= MAX_TENTATIVAS_LOGIN, agora + timedelta(minutes=BLOQUEIO_MINUTOS)), else_=None),
+        )
+        .execution_options(synchronize_session=False)
+    ).rowcount
     db.commit()
+    db.refresh(usuario)
+    return reservou == 1
+
+
+def devolver_tentativa(db: Session, usuario: Usuario) -> None:
+    """Desfaz a reserva desta requisição (e o bloqueio que ela causou). Os erros contados antes, e os de outra requisição, continuam contados."""
+    db.execute(
+        update(Usuario)
+        .where(Usuario.id_usuario == usuario.id_usuario, Usuario.tentativas_falhas > 0)
+        .values(tentativas_falhas=Usuario.tentativas_falhas - 1, bloqueado_ate=None)
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    db.refresh(usuario)
 
 
 def limpar_tentativas_falhas(db: Session, usuario: Usuario):
@@ -454,22 +474,42 @@ def _usuario_do_token(credenciais: Optional[HTTPAuthorizationCredentials], db: S
 # pela API, a conta com a senha que a secretaria conhece, e a de nível Presidente sem o segundo passo, faziam tudo. Agora TODA rota com login
 # passa por este portão (`get_current_user`, e por ele `exigir_permissao`). Na mesma ordem do painel:
 #   1. senha provisória: só `/auth/me` e a troca da senha (ninguém cadastra o segundo passo com uma senha que outra pessoa conhece);
-#   2. segundo passo obrigatório do nível ainda não cadastrado: só `/auth/me` e o cadastro dele (`/auth/mfa/ativar` e `/auth/mfa/confirmar`).
+#   2. segundo passo obrigatório (do nível ou, desde a v9.6t, do cargo) ainda não cadastrado: só `/auth/me` e o cadastro dele (`/auth/mfa/ativar` e `/auth/mfa/confirmar`).
 # O resto recebe a MESMA recusa 403, antes de qualquer consulta da rota (igual para o registro que existe e o que não existe). Sair
 # (`/auth/logout`) não depende de login. A exigência do segundo passo é a do nível REAL (o "ver como" não a tira), como no `/auth/me`.
 # ==========================================
 RECUSA_SENHA_PROVISORIA = "A sua senha ainda é a provisória, que outra pessoa definiu. Troque a senha para continuar."
-RECUSA_SEGUNDO_PASSO_PENDENTE = "O seu nível de acesso exige a verificação em duas etapas. Cadastre o aplicativo autenticador para continuar."
+RECUSA_SEGUNDO_PASSO_PENDENTE = "O seu nível de acesso ou o seu cargo exige a verificação em duas etapas. Cadastre o aplicativo autenticador para continuar."
+
+
+# v9.6t (decisão do Presidente, 25/11/2026): o segundo passo é obrigatório para TODA pessoa com cargo ativo, "vinculado ao cargo da pessoa". A única
+# dispensa é a decisão dele de 05/10/2026: na homologação entra-se só com CPF e senha. O nome do banco é perguntado ao próprio Postgres; nenhuma tela,
+# catálogo ou variável de ambiente afrouxa a produção.
+BANCO_DE_HOMOLOGACAO = "asaf_hml"
+
+
+def _nome_do_banco(db: Session) -> Optional[str]:
+    return db.execute(text("SELECT current_database()")).scalar() if db.get_bind().dialect.name == "postgresql" else None
+
+
+def _tem_cargo_ativo(db: Session, usuario: Usuario) -> bool:
+    from app.models.associados import Associado
+    from app.services.mandatos import mandatos_vigentes_do_associado
+
+    associado = db.query(Associado).filter(Associado.id_usuario == usuario.id_usuario).first()
+    return associado is not None and bool(mandatos_vigentes_do_associado(db, associado.id_associado))
 
 
 def segundo_passo_obrigatorio(db: Session, usuario: Usuario) -> bool:
-    """O nível REAL da conta exige o segundo passo (MFA)? Mesma regra do `mfa_obrigatorio` do `/auth/me`."""
+    """O nível REAL da conta, ou um cargo em mandato vigente, exige o segundo passo (MFA)? Mesma regra do `mfa_obrigatorio` do `/auth/me`."""
     nivel = db.query(NivelAcesso).filter(NivelAcesso.id_nivel == usuario.id_nivel).first()
-    return bool(nivel.exige_mfa) if nivel else False
+    if nivel is not None and nivel.exige_mfa:
+        return True
+    return _tem_cargo_ativo(db, usuario) and _nome_do_banco(db) != BANCO_DE_HOMOLOGACAO
 
 
 def segundo_passo_pendente(db: Session, usuario: Usuario) -> bool:
-    return segundo_passo_obrigatorio(db, usuario) and not usuario.mfa_ativado
+    return not usuario.mfa_ativado and segundo_passo_obrigatorio(db, usuario)
 
 
 def _barrar_pendencias(db: Session, usuario: Usuario, libera_senha_provisoria: bool = False, libera_segundo_passo: bool = False) -> None:

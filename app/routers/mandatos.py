@@ -1,6 +1,7 @@
 """v2.1 (FASE 2) - Diretoria, Conselho Fiscal e mandatos: quem ocupa qual cargo, vacância e
-declaração de conflito de interesse. Permissão `governanca` (Presidente/Diretoria) para tudo que
-escreve; leitura liberada a qualquer usuário autenticado."""
+declaração de conflito de interesse. Registrar e encerrar mandato é do CARGO (v9.6t: o Presidente e o 1º
+Secretário em exercício, ver `app/services/mandatos.py::pode_registrar_mandatos`); a foto e o conflito de
+interesse, da permissão `governanca`; leitura liberada a qualquer usuário autenticado."""
 import calendar
 from datetime import datetime
 from typing import Optional
@@ -8,6 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.services.consentimentos import ApagarFotoDaDiretoria
@@ -16,11 +18,25 @@ from app.database import get_db
 from app.models.associados import Associado
 from app.models.core import Catalogo, OpcaoCatalogo
 from app.models.mandatos import DeclaracaoConflitoInteresse, Mandato
-from app.schemas.mandatos import DeclaracaoConflitoInteresseCriar, MandatoCriar, MandatoEncerrar
+from app.schemas.mandatos import DeclaracaoConflitoInteresseCriar, MandatoCriar, MandatoEncerrar, QuemAssumeAPresidencia
 from app.security import exigir_permissao, get_current_user
 from app.services import fotos_da_diretoria as servico_fotos
 from app.services.estatuto import obter_regra_vigente
-from app.services.mandatos import mandatos_que_ocupam_a_vaga, mandatos_vencendo, mandatos_vigentes_do_associado, vagas_do_cargo
+from app.services.fuso import para_belem
+from app.services.mandatos import (
+    ORGAO_DIRETORIA,
+    PRESIDENTE,
+    REGISTRADORES,
+    VICE_PRESIDENTES,
+    e_a_propria_pessoa,
+    em_exercicio_na_diretoria,
+    esperar_a_vez_nos_mandatos,
+    mandatos_que_ocupam_a_vaga,
+    mandatos_vencendo,
+    mandatos_vigentes_do_associado,
+    pode_registrar_mandatos,
+    vagas_do_cargo,
+)
 
 router = APIRouter()
 _permissao_governanca = exigir_permissao("governanca")
@@ -118,10 +134,28 @@ def apagar_foto_da_diretoria(
     return {"mensagem": "Foto apagada."}
 
 
-@router.post("/api/mandatos/", summary="Criar mandato (posse em cargo/órgão)")
-def criar_mandato(dados: MandatoCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_governanca)):
+RECUSA_DE_QUEM_NAO_REGISTRA = (
+    "Só o Presidente ou o 1º Secretário em exercício registra ou encerra mandatos (o 2º Secretário, quando não há 1º Secretário em exercício)."
+)
+RECUSA_DO_PROPRIO_MANDATO = (
+    "Ninguém registra o próprio mandato: o Presidente registra o do 1º Secretário, e o 1º Secretário registra o do Presidente."
+)
+
+
+def exigir_quem_registra_mandatos(db: Session, usuario) -> None:
+    """v9.6t - entra na fila dos mandatos e SÓ ENTÃO confere quem é (o cargo de quem espera pode ter acabado de se encerrar). Vem antes de se procurar
+    o mandato ou o associado: a recusa é igual para o que existe e o que não existe."""
+    esperar_a_vez_nos_mandatos(db)
+    if not pode_registrar_mandatos(db, usuario):
+        raise HTTPException(status_code=403, detail=RECUSA_DE_QUEM_NAO_REGISTRA)
+
+
+def dar_posse(db: Session, usuario, dados: MandatoCriar) -> Mandato:
+    """Registra o mandato SEM gravar em definitivo: quem chama já passou por `exigir_quem_registra_mandatos` e grava tudo de uma vez."""
     if not db.query(Associado).filter(Associado.id_associado == dados.id_associado).first():
         raise HTTPException(status_code=404, detail="Associado não encontrado.")
+    if e_a_propria_pessoa(db, usuario, dados.id_associado):
+        raise HTTPException(status_code=403, detail=RECUSA_DO_PROPRIO_MANDATO)
     _validar_codigo_catalogo(db, "orgao_direcao", dados.orgao_codigo)
     _validar_codigo_catalogo(db, "titulo_cargo", dados.cargo_codigo)
 
@@ -148,6 +182,7 @@ def criar_mandato(dados: MandatoCriar, request: Request, db: Session = Depends(g
             detail=(
                 f"O cargo já está ocupado no período ({len(ocupantes)} de {vagas} vaga(s)): encerre o mandato atual "
                 "(renúncia, destituição ou impedimento) antes de dar posse a outra pessoa."
+                + (" Na Presidência, quem assume é informado no próprio encerramento." if dados.cargo_codigo == PRESIDENTE else "")
             ),
         )
 
@@ -157,18 +192,27 @@ def criar_mandato(dados: MandatoCriar, request: Request, db: Session = Depends(g
         id_usuario_criacao=usuario.id_usuario,
     )
     db.add(mandato)
-    db.commit()
-    db.refresh(mandato)
+    db.flush()
+    return mandato
 
+
+def auditar_posse(db: Session, usuario, mandato: Mandato, request: Request, **mais) -> None:
     # v2.1 - "toda concessão/revogação vai para AuditLog": a concessão automática de permissão
     # pelo cargo (ver app.security.usuario_tem_permissao) é computada na leitura, sem evento
     # discreto no vencimento natural - o que É auditável e registrado aqui é a decisão humana que
     # criou o mandato (e, portanto, concedeu a permissão do cargo a partir de agora).
     registrar_auditoria(
         db, usuario, "mandatos", "CREATE", id_registro_afetado=mandato.id_mandato,
-        dados_depois={"id_associado": mandato.id_associado, "cargo_codigo": mandato.cargo_codigo, "orgao_codigo": mandato.orgao_codigo},
+        dados_depois={"id_associado": mandato.id_associado, "cargo_codigo": mandato.cargo_codigo, "orgao_codigo": mandato.orgao_codigo, **mais},
         ip_origem=request.client.host if request.client else None,
     )
+
+
+@router.post("/api/mandatos/", summary="Criar mandato (posse em cargo/órgão)")
+def criar_mandato(dados: MandatoCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(get_current_user)):
+    exigir_quem_registra_mandatos(db, usuario)
+    mandato = dar_posse(db, usuario, dados)
+    auditar_posse(db, usuario, mandato, request)  # grava a posse e a linha da Auditoria juntas
     return _serializar_mandato(mandato)
 
 
@@ -196,25 +240,69 @@ def alerta_mandatos_vencendo(dias: int = Query(90, ge=1, le=365), db: Session = 
     ]
 
 
-@router.post("/api/mandatos/{id_mandato}/encerrar", summary="Encerrar mandato antecipadamente (vacância)")
-def encerrar_mandato(id_mandato: int, dados: MandatoEncerrar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_governanca)):
+def _dar_posse_a_quem_assume(db: Session, usuario, sai: Mandato, quem: QuemAssumeAPresidencia, referencia_ato: Optional[str]) -> Mandato:
+    """Decisão do Presidente (25/11/2026): a Presidência nunca fica vaga. Quem assume é o novo eleito ou um Vice-Presidente em exercício, interino
+    (Estatuto, art. 21, parágrafo único), e a posse entra na MESMA transação do encerramento."""
+    if quem.id_associado == sai.id_associado:
+        raise HTTPException(status_code=400, detail="Quem deixa a Presidência não pode ser quem assume no mesmo ato.")
+    ato, fim = referencia_ato, quem.data_fim_previsto
+    if quem.forma == "INTERINO":
+        if not any(m.id_associado == quem.id_associado for m in em_exercicio_na_diretoria(db, *VICE_PRESIDENTES)):
+            raise HTTPException(status_code=400, detail="Só o 1º ou o 2º Vice-Presidente em exercício assume a Presidência interinamente (Estatuto, art. 21).")
+        ato = "Interino (Estatuto, art. 21, parágrafo único)" + (f" - {referencia_ato}" if referencia_ato else "")
+        if fim is None:  # até o fim do mandato de quem saiu, ou até começar o Presidente já registrado para o período seguinte
+            proximo = db.query(func.min(Mandato.data_inicio)).filter(
+                Mandato.orgao_codigo == ORGAO_DIRETORIA, Mandato.cargo_codigo == PRESIDENTE, Mandato.data_inicio > sai.data_fim_efetivo,
+                Mandato.data_fim_efetivo.is_(None),
+            ).scalar()
+            fim = min(filter(None, (sai.data_fim_previsto, proximo))).date()
+    return dar_posse(db, usuario, MandatoCriar(
+        id_associado=quem.id_associado, orgao_codigo=ORGAO_DIRETORIA, cargo_codigo=PRESIDENTE, data_inicio=para_belem(sai.data_fim_efetivo).date(),
+        data_fim_previsto=fim, ato_origem=ato,
+    ))
+
+
+@router.post("/api/mandatos/{id_mandato}/encerrar", summary="Encerrar mandato antecipadamente (vacância); o do Presidente, só com quem assume no mesmo ato")
+def encerrar_mandato(id_mandato: int, dados: MandatoEncerrar, request: Request, db: Session = Depends(get_db), usuario=Depends(get_current_user)):
+    exigir_quem_registra_mandatos(db, usuario)
     mandato = db.query(Mandato).filter(Mandato.id_mandato == id_mandato).first()
     if not mandato:
         raise HTTPException(status_code=404, detail="Mandato não encontrado.")
     if not mandato.vigente():
         raise HTTPException(status_code=400, detail="Mandato já não está vigente.")
+    da_presidencia = (mandato.orgao_codigo, mandato.cargo_codigo) == (ORGAO_DIRETORIA, PRESIDENTE)
+    if dados.quem_assume and not da_presidencia:
+        raise HTTPException(status_code=400, detail="Só o encerramento do mandato do Presidente informa quem assume no mesmo ato.")
 
     mandato.data_fim_efetivo = datetime.utcnow()
     mandato.motivo_encerramento = dados.motivo
     if dados.referencia_ato:
         mandato.ato_origem = dados.referencia_ato
-    db.commit()
+    db.flush()  # ainda sem gravar em definitivo: qualquer recusa daqui para a frente desfaz o encerramento
+    try:
+        quem_assumiu = _dar_posse_a_quem_assume(db, usuario, mandato, dados.quem_assume, dados.referencia_ato) if dados.quem_assume else None
+        if da_presidencia and not em_exercicio_na_diretoria(db, PRESIDENTE):
+            raise HTTPException(
+                status_code=400,
+                detail="A Presidência não pode ficar vaga: informe, no mesmo ato, quem assume (o novo Presidente eleito ou um Vice-Presidente, interinamente).",
+            )
+        if mandato.cargo_codigo in REGISTRADORES and not em_exercicio_na_diretoria(db, *REGISTRADORES):
+            raise HTTPException(status_code=400, detail="Registre antes o mandato do Presidente: sem ele, ninguém mais poderia registrar mandatos.")
+    except Exception:
+        db.rollback()
+        raise
 
+    # a primeira linha da Auditoria grava junto o encerramento e a posse de quem assumiu
     registrar_auditoria(
         db, usuario, "mandatos", "ENCERRADO", id_registro_afetado=mandato.id_mandato,
-        dados_depois={"motivo": dados.motivo, "referencia_ato": dados.referencia_ato},
+        dados_depois={
+            "motivo": dados.motivo, "referencia_ato": dados.referencia_ato,
+            **({"id_mandato_de_quem_assumiu": quem_assumiu.id_mandato} if quem_assumiu else {}),
+        },
         ip_origem=request.client.host if request.client else None,
     )
+    if quem_assumiu:
+        auditar_posse(db, usuario, quem_assumiu, request, forma=dados.quem_assume.forma, no_lugar_do_mandato=mandato.id_mandato)
 
     # Art. 26 do estatuto: sem substituto imediato no órgão/cargo, a Assembleia Geral precisa ser
     # convocada extraordinariamente para a recomposição - convocação em si é FASE 2.2 (Assembleia
@@ -242,6 +330,8 @@ def encerrar_mandato(id_mandato: int, dados: MandatoEncerrar, request: Request, 
     resposta = _serializar_mandato(mandato)
     resposta["vaga_aberta"] = vaga_aberta
     resposta["foto_apagada"] = foto_apagada
+    if quem_assumiu:
+        resposta["quem_assumiu"] = _serializar_mandato(quem_assumiu)
     if vaga_aberta:
         resposta["pendencia"] = "Art. 26 do estatuto exige Assembleia Geral Extraordinária para recomposição do órgão - convocação automática ainda não implementada (v2.2)."
     return resposta
