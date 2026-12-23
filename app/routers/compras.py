@@ -3,7 +3,9 @@ cadastral), alçadas de aprovação, delegação temporária, fluxo de compras
 (solicitação→cotação→aprovação→pagamento) e reembolso de despesa. Segue o mesmo padrão de
 autenticação/auditoria de todo o financeiro (`exigir_permissao("financeiro")`,
 `registrar_auditoria` em toda escrita)."""
-from datetime import datetime
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
@@ -20,6 +22,7 @@ from app.schemas.compras import (
     ReprovarSolicitacaoRequest, SolicitacaoCompraCriar,
 )
 from app.security import exigir_permissao
+from app.services.calendario import fuso_da_associacao
 from app.services.catalogos import validar_codigo_em_catalogo
 from app.services import compras, contabilidade, contas_a_pagar, fornecedores, reembolso
 
@@ -107,13 +110,24 @@ def listar_alcadas(db: Session = Depends(get_db), _usuario=Depends(_permissao_fi
     ]
 
 
-@router.post("/api/alcadas-aprovacao/", summary="Cadastrar Alçada de Aprovação")
-def cadastrar_alcada(dados: AlcadaAprovacaoCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
+def _conferir_alcada(db: Session, dados: AlcadaAprovacaoCriar) -> None:
     # cada cargo precisa ser um cargo de verdade do estatuto: um erro de digitação criaria uma faixa que ninguém consegue usar
     for cargo in dados.cargos_autorizados:
         validar_codigo_em_catalogo(db, "titulo_cargo", cargo.strip(), "Cargo")
     if dados.valor_maximo is not None and dados.valor_maximo < dados.valor_minimo:
         raise HTTPException(status_code=422, detail="O valor máximo não pode ser menor que o mínimo.")
+
+
+def _alcada_para_a_auditoria(alcada: AlcadaAprovacao) -> dict:
+    return {
+        "valor_minimo": str(alcada.valor_minimo), "valor_maximo": str(alcada.valor_maximo) if alcada.valor_maximo is not None else None,
+        "cargos_autorizados": alcada.cargos_autorizados, "exige_dupla_assinatura": alcada.exige_dupla_assinatura,
+    }
+
+
+@router.post("/api/alcadas-aprovacao/", summary="Cadastrar Alçada de Aprovação")
+def cadastrar_alcada(dados: AlcadaAprovacaoCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
+    _conferir_alcada(db, dados)
     nova = AlcadaAprovacao(
         valor_minimo=dados.valor_minimo, valor_maximo=dados.valor_maximo,
         cargos_autorizados=",".join(dados.cargos_autorizados), exige_dupla_assinatura=dados.exige_dupla_assinatura,
@@ -123,10 +137,29 @@ def cadastrar_alcada(dados: AlcadaAprovacaoCriar, request: Request, db: Session 
     db.refresh(nova)
     registrar_auditoria(
         db, usuario, "alcadas_aprovacao", "CREATE", id_registro_afetado=nova.id_alcada,
-        dados_depois={"valor_minimo": str(nova.valor_minimo), "valor_maximo": str(nova.valor_maximo) if nova.valor_maximo else None, "cargos_autorizados": nova.cargos_autorizados},
-        ip_origem=_ip_origem(request),
+        dados_depois=_alcada_para_a_auditoria(nova), ip_origem=_ip_origem(request),
     )
     return {"mensagem": "Alçada cadastrada.", "id_alcada": nova.id_alcada}
+
+
+@router.put("/api/alcadas-aprovacao/{id_alcada}", summary="Editar Alçada de Aprovação")
+def editar_alcada(id_alcada: int, dados: AlcadaAprovacaoCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
+    """v9.6f - vale para o que ainda espera assinatura e daqui para a frente: a compra já aprovada fica com as assinaturas que teve."""
+    alcada = db.query(AlcadaAprovacao).filter(AlcadaAprovacao.id_alcada == id_alcada).first()
+    if not alcada:
+        raise HTTPException(status_code=404, detail="Alçada não encontrada.")
+    _conferir_alcada(db, dados)
+    antes = _alcada_para_a_auditoria(alcada)
+    alcada.valor_minimo, alcada.valor_maximo = dados.valor_minimo, dados.valor_maximo
+    alcada.cargos_autorizados = ",".join(dados.cargos_autorizados)
+    alcada.exige_dupla_assinatura = dados.exige_dupla_assinatura
+    db.commit()
+    db.refresh(alcada)
+    registrar_auditoria(
+        db, usuario, "alcadas_aprovacao", "UPDATE", id_registro_afetado=alcada.id_alcada, dados_antes=antes,
+        dados_depois=_alcada_para_a_auditoria(alcada), ip_origem=_ip_origem(request),
+    )
+    return {"mensagem": "Alçada atualizada."}
 
 
 @router.put("/api/alcadas-aprovacao/{id_alcada}/ativo", summary="Ativar/Inativar Alçada de Aprovação")
@@ -180,6 +213,8 @@ def registrar_delegacao(dados: DelegacaoAprovacaoCriar, request: Request, db: Se
         data_inicio = datetime.fromisoformat(dados.data_inicio) if dados.data_inicio else datetime.utcnow()
     except ValueError:
         raise HTTPException(status_code=400, detail="Data inválida na delegação - use o seletor de data.")
+    if len(dados.data_fim) == 10:  # só o dia (é o que a tela manda): vale até o fim dele no relógio da associação
+        data_fim = data_fim.replace(hour=23, minute=59, second=59, tzinfo=fuso_da_associacao(db)).astimezone(timezone.utc).replace(tzinfo=None)
     if data_fim <= data_inicio:
         raise HTTPException(status_code=400, detail="Data de fim deve ser depois da data de início.")
     nova = DelegacaoAprovacao(
@@ -201,21 +236,16 @@ def registrar_delegacao(dados: DelegacaoAprovacaoCriar, request: Request, db: Se
 # SOLICITAÇÃO DE COMPRA (solicitação → cotação → aprovação → pagamento)
 # ==========================================
 @router.get("/api/solicitacoes-compra/", summary="Listar Solicitações de Compra")
-def listar_solicitacoes(status: str = None, db: Session = Depends(get_db), _usuario=Depends(_permissao_financeiro)):
-    consulta = db.query(SolicitacaoCompra)
-    if status:
-        consulta = consulta.filter(SolicitacaoCompra.status == status)
-    # v9.3b: a mais nova primeiro, com desempate pelo número (várias no mesmo dia): a tela divide a lista em páginas e a recém-criada tem de estar na 1ª
-    solicitacoes = consulta.order_by(SolicitacaoCompra.data_solicitacao.desc(), SolicitacaoCompra.id_solicitacao.desc()).all()
-    return [
-        {
-            "id_solicitacao": s.id_solicitacao, "descricao": s.descricao, "justificativa": s.justificativa,
-            "id_fornecedor": s.id_fornecedor, "valor_estimado": s.valor_estimado, "id_conta_contabil": s.id_conta_contabil,
-            "id_centro_custo": s.id_centro_custo, "status": s.status, "id_usuario_solicitante": s.id_usuario_solicitante,
-            "motivo_reprovacao": s.motivo_reprovacao, "id_titulo_gerado": s.id_titulo_gerado, "data_solicitacao": s.data_solicitacao,
-        }
-        for s in solicitacoes
-    ]
+def listar_solicitacoes(
+    status: Optional[str] = None, mes: Optional[str] = None, id_usuario_solicitante: Optional[int] = None, valor_min: Optional[Decimal] = None,
+    valor_max: Optional[Decimal] = None, so_minha_assinatura: bool = False, busca: Optional[str] = None,
+    db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro),
+):
+    """Sem `mes`, a lista de sempre. Com `mes` (AAAA-MM), o quadro do mês (v9.6f): ver `compras.quadro_de_compras`."""
+    return compras.quadro_de_compras(
+        db, id_usuario=usuario.id_usuario, status=status, mes=mes, id_usuario_solicitante=id_usuario_solicitante, valor_min=valor_min,
+        valor_max=valor_max, so_minha_assinatura=so_minha_assinatura, busca=busca,
+    )
 
 
 @router.post("/api/solicitacoes-compra/", summary="Criar Solicitação de Compra")

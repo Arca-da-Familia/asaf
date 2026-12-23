@@ -3,13 +3,15 @@ por alçada → pagamento → conciliação. Segregação de funções ("quem so
 própria solicitação") e conflito de interesse (`DeclaracaoConflitoInteresse`) checados aqui, no
 endpoint - nunca por convenção. Pagamento/conciliação reaproveitam `TituloFinanceiro`/
 `baixar_titulo` (v3.0) - uma compra aprovada só gera o título "A Pagar" de sempre."""
+import re
+from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import distinct, func, or_
+from sqlalchemy import and_, distinct, func, or_
 from sqlalchemy.orm import Session
 
 from app.config_cache import obter_configuracao
@@ -19,7 +21,7 @@ from app.models.core import Catalogo, OpcaoCatalogo, Usuario
 from app.models.financeiro import CentroDeCusto, Fornecedor, LancamentoContabil, TituloFinanceiro
 from app.models.mandatos import DeclaracaoConflitoInteresse
 from app.models.pessoas import Pessoa
-from app.services.calendario import fuso_da_associacao
+from app.services.calendario import fuso_da_associacao, instante_local
 from app.services.mandatos import mandatos_vigentes_do_associado
 from app.services.formato import reais
 
@@ -321,3 +323,176 @@ def solicitacoes_que_aguardam_a_assinatura(db: Session, id_usuario: int) -> list
             "faltam_cotacoes": faltam_cotacoes,
         })
     return resultado
+
+
+_JA_DECIDIDAS = ("Aprovada", "Paga", "Reprovada")
+_MES = re.compile(r"(2[01]\d{2})-(0[1-9]|1[0-2])", re.ASCII)
+
+
+def _limites_do_mes(db: Session, mes: str) -> tuple[datetime, datetime]:
+    """O começo do mês e o do mês seguinte no relógio da associação, em UTC sem fuso (como `data_solicitacao` é gravada): o pedido feito às 22h30 do
+    dia 31 em Belém é daquele mês, e não do seguinte."""
+    achado = _MES.fullmatch(mes)
+    if not achado:
+        raise HTTPException(status_code=400, detail="Mês inválido - use o formato AAAA-MM.")
+    primeiro = date(int(achado.group(1)), int(achado.group(2)), 1)
+    seguinte = (primeiro + timedelta(days=32)).replace(day=1)
+    fuso = fuso_da_associacao(db)
+    inicio, fim = (
+        datetime(d.year, d.month, 1, tzinfo=fuso).astimezone(timezone.utc).replace(tzinfo=None) for d in (primeiro, seguinte)
+    )
+    return inicio, fim
+
+
+def _nomes_dos_usuarios(db: Session, ids: set[int]) -> dict[int, str]:
+    """O nome do associado e, sem associado, o e-mail de acesso (a mesma regra da trilha de aprovações)."""
+    if not ids:
+        return {}
+    nomes = {u.id_usuario: u.email for u in db.query(Usuario).filter(Usuario.id_usuario.in_(ids)).all()}
+    nomes.update({a.id_usuario: a.nome_completo for a in db.query(Associado).filter(Associado.id_usuario.in_(ids)).all() if a.nome_completo})
+    return nomes
+
+
+def _etapa(solicitacao: SolicitacaoCompra, titulo: Optional[TituloFinanceiro]) -> str:
+    """"Paga" é lida do título gerado, nunca gravada no pedido: estornada a baixa, o título volta a pendente e o pedido volta a "aprovada" sozinho."""
+    if solicitacao.status == "Reprovada":
+        return "reprovada"
+    if solicitacao.status in ("Aprovada", "Paga"):
+        return "paga" if titulo is not None and titulo.status == "Pago" else "aprovada"
+    return "esperando"
+
+
+def _montar_pedidos(db: Session, solicitacoes: list[SolicitacaoCompra], id_usuario: int) -> list[dict]:
+    """Cada pedido com tudo o que o cartão mostra, lido em lote (nenhuma consulta por pedido). `posso_aprovar` passa por `_pode_aprovar`, a mesma regra
+    de `aprovar_solicitacao`, que revalida na hora."""
+    if not solicitacoes:
+        return []
+    ids = [s.id_solicitacao for s in solicitacoes]
+    assinaturas: dict[int, list[AprovacaoCompra]] = {}
+    for a in (
+        db.query(AprovacaoCompra).filter(AprovacaoCompra.id_solicitacao.in_(ids)).order_by(AprovacaoCompra.data_aprovacao, AprovacaoCompra.id_aprovacao)
+    ):
+        assinaturas.setdefault(a.id_solicitacao, []).append(a)
+    cotacoes: dict[int, list[CotacaoCompra]] = {}
+    for c in db.query(CotacaoCompra).filter(CotacaoCompra.id_solicitacao.in_(ids)).order_by(CotacaoCompra.valor, CotacaoCompra.id_cotacao):
+        cotacoes.setdefault(c.id_solicitacao, []).append(c)
+
+    ids_titulos = {s.id_titulo_gerado for s in solicitacoes if s.id_titulo_gerado}
+    titulos, pago_em = {}, {}
+    if ids_titulos:
+        titulos = {t.id_titulo: t for t in db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo.in_(ids_titulos)).all()}
+        pago_em = dict(
+            db.query(LancamentoContabil.id_titulo, func.max(LancamentoContabil.data_lancamento))
+            .filter(
+                LancamentoContabil.id_titulo.in_(ids_titulos), LancamentoContabil.tipo_origem == "BAIXA_TITULO", LancamentoContabil.estornado.is_(False),
+            )
+            .group_by(LancamentoContabil.id_titulo).all()
+        )
+    ids_fornecedores = {s.id_fornecedor for s in solicitacoes if s.id_fornecedor} | {c.id_fornecedor for lista in cotacoes.values() for c in lista}
+    fornecedores = dict(
+        db.query(Fornecedor.id_fornecedor, Fornecedor.razao_social).filter(Fornecedor.id_fornecedor.in_(ids_fornecedores)).all()
+    ) if ids_fornecedores else {}
+    nomes = _nomes_dos_usuarios(
+        db, {s.id_usuario_solicitante for s in solicitacoes if s.id_usuario_solicitante} | {a.id_usuario_aprovador for l in assinaturas.values() for a in l},
+    )
+    minimo_para_cotar = _valor_minimo_cotacao(db)
+    aprovador, ativas, opcoes = ler_aprovador(db, id_usuario), _alcadas_ativas(db), _opcoes_de_cargo(db)
+
+    pedidos = []
+    for s in solicitacoes:
+        titulo = titulos.get(s.id_titulo_gerado)
+        etapa = _etapa(s, titulo)
+        ja_assinaram = assinaturas.get(s.id_solicitacao, [])
+        as_cotacoes = cotacoes.get(s.id_solicitacao, [])
+        alcada, exigidas, posso, faltam = None, None, False, 0
+        if etapa == "esperando":
+            alcada = _alcada_entre(ativas, s.valor_estimado)
+            if s.valor_estimado >= minimo_para_cotar:
+                faltam = max(0, _QUANTIDADE_MINIMA_COTACOES - len({c.id_fornecedor for c in as_cotacoes}))
+            if alcada is not None:
+                exigidas = 2 if alcada.exige_dupla_assinatura else 1
+                if s.status == "Aguardando Aprovação" and all(a.id_usuario_aprovador != id_usuario for a in ja_assinaram):
+                    posso, _motivo, _delegacao = _pode_aprovar(
+                        db, id_usuario_aprovador=id_usuario, solicitacao=s, alcada=alcada, aprovador=aprovador, opcoes_de_cargo=opcoes,
+                    )
+        elif etapa != "reprovada":
+            exigidas = len(ja_assinaram)  # já decidida: valem as assinaturas que teve, mesmo que a faixa tenha mudado depois
+        pedidos.append({
+            "id_solicitacao": s.id_solicitacao, "descricao": s.descricao, "justificativa": s.justificativa,
+            "id_fornecedor": s.id_fornecedor, "valor_estimado": s.valor_estimado, "id_conta_contabil": s.id_conta_contabil,
+            "id_centro_custo": s.id_centro_custo, "status": s.status, "id_usuario_solicitante": s.id_usuario_solicitante,
+            "motivo_reprovacao": s.motivo_reprovacao, "id_titulo_gerado": s.id_titulo_gerado, "data_solicitacao": s.data_solicitacao,
+            "nome_solicitante": nomes.get(s.id_usuario_solicitante), "fornecedor": fornecedores.get(s.id_fornecedor), "etapa": etapa,
+            "aprovacoes": [
+                {"nome": nomes.get(a.id_usuario_aprovador), "data": a.data_aprovacao, "por_delegacao": a.id_delegacao_usada is not None} for a in ja_assinaram
+            ],
+            "exigidas": exigidas,
+            "alcada": {
+                "valor_minimo": alcada.valor_minimo, "valor_maximo": alcada.valor_maximo, "exige_dupla_assinatura": alcada.exige_dupla_assinatura,
+                "cargos": _lista_dos_cargos(db, set(alcada.cargos_autorizados.split(",")), opcoes),
+            } if alcada is not None else None,
+            "posso_aprovar": posso, "faltam_cotacoes": faltam,
+            "cotacoes": [{"id_cotacao": c.id_cotacao, "fornecedor": fornecedores.get(c.id_fornecedor), "valor": c.valor} for c in as_cotacoes],
+            "titulo": {
+                "id_titulo": titulo.id_titulo, "situacao": titulo.status, "vencimento": titulo.data_vencimento,
+                "pago_em": pago_em.get(titulo.id_titulo) if etapa == "paga" else None,
+            } if titulo is not None else None,
+        })
+    return pedidos
+
+
+def quadro_de_compras(
+    db: Session, *, id_usuario: int, status: Optional[str] = None, mes: Optional[str] = None, id_usuario_solicitante: Optional[int] = None,
+    valor_min: Optional[Decimal] = None, valor_max: Optional[Decimal] = None, so_minha_assinatura: bool = False, busca: Optional[str] = None,
+) -> list[dict] | dict:
+    """v9.6f - os pedidos de compra. Sem `mes`, a lista de sempre. Com `mes`, o quadro: os pedidos do mês, à parte os de meses ANTERIORES que ainda
+    esperam assinatura (a faixa amarela: não se esquece nenhum), quem pediu neles (para o filtro) e os meses que têm pedido (as "Arquivadas")."""
+    consulta = db.query(SolicitacaoCompra)
+    if status:
+        consulta = consulta.filter(SolicitacaoCompra.status == status)
+    sem_filtros = consulta
+    if id_usuario_solicitante is not None:
+        consulta = consulta.filter(SolicitacaoCompra.id_usuario_solicitante == id_usuario_solicitante)
+    if valor_min is not None:
+        consulta = consulta.filter(SolicitacaoCompra.valor_estimado >= valor_min)
+    if valor_max is not None:
+        consulta = consulta.filter(SolicitacaoCompra.valor_estimado <= valor_max)
+    if busca and busca.strip():
+        termo = busca.strip()
+        consulta = consulta.filter(or_(
+            SolicitacaoCompra.descricao.icontains(termo, autoescape=True),
+            SolicitacaoCompra.id_usuario_solicitante.in_(
+                db.query(Associado.id_usuario).join(Pessoa, Associado.id_pessoa == Pessoa.id_pessoa)
+                .filter(Associado.id_usuario.isnot(None), Pessoa.nome_completo.icontains(termo, autoescape=True))
+            ),
+            SolicitacaoCompra.id_fornecedor.in_(db.query(Fornecedor.id_fornecedor).filter(Fornecedor.razao_social.icontains(termo, autoescape=True))),
+        ))
+
+    def montar(solicitacoes) -> list[dict]:
+        pedidos = _montar_pedidos(db, solicitacoes, id_usuario)
+        return [p for p in pedidos if p["posso_aprovar"]] if so_minha_assinatura else pedidos
+
+    # v9.3b: a mais nova primeiro, com desempate pelo número (várias no mesmo dia)
+    da_mais_nova = (SolicitacaoCompra.data_solicitacao.desc(), SolicitacaoCompra.id_solicitacao.desc())
+    if mes is None:
+        return montar(consulta.order_by(*da_mais_nova).all())
+
+    inicio, fim = _limites_do_mes(db, mes)
+    no_mes = (SolicitacaoCompra.data_solicitacao >= inicio, SolicitacaoCompra.data_solicitacao < fim)
+    esquecidas = (SolicitacaoCompra.data_solicitacao < inicio, SolicitacaoCompra.status.notin_(_JA_DECIDIDAS))
+    ids_de_quem_pediu = {
+        i for (i,) in sem_filtros.with_entities(SolicitacaoCompra.id_usuario_solicitante).filter(or_(and_(*no_mes), and_(*esquecidas))).distinct() if i
+    }
+    fuso = fuso_da_associacao(db)
+    por_mes = Counter(
+        instante_local(quando, fuso).strftime("%Y-%m") for (quando,) in db.query(SolicitacaoCompra.data_solicitacao) if quando
+    )
+    return {
+        "mes": mes,
+        "itens": montar(consulta.filter(*no_mes).order_by(*da_mais_nova).all()),
+        "de_outros_meses": montar(consulta.filter(*esquecidas).order_by(SolicitacaoCompra.data_solicitacao, SolicitacaoCompra.id_solicitacao).all()),
+        "solicitantes": sorted(
+            ({"id_usuario": i, "nome": n} for i, n in _nomes_dos_usuarios(db, ids_de_quem_pediu).items()), key=lambda x: x["nome"].casefold(),
+        ),
+        "meses": [{"mes": m, "total": n} for m, n in sorted(por_mes.items(), reverse=True)],
+    }
