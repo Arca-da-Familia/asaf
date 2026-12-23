@@ -45,7 +45,7 @@ from app.schemas.financeiro import (
     TituloCriar, BaixarTitulo, SaidaRegistrar, TransferenciaCriar,
 )
 from app.security import exigir_alguma_permissao, exigir_permissao
-from app.services import armazenamento, auditoria_financeira, cpf_protegido, conciliacao, contabilidade, contribuicoes, lancamento_tardio, negociacao, pix as pix_service
+from app.services import armazenamento, auditoria_financeira, cpf_protegido, conciliacao, contabilidade, contribuicoes, estorno, lancamento_tardio, negociacao, pix as pix_service
 from app.services.busca import numero_que_cabe_no_banco
 from app.services.categoria_associado import recalcular_categoria_associado
 from app.services.formato import reais
@@ -861,35 +861,21 @@ def baixar_titulo(dados: BaixarTitulo, request: Request, db: Session = Depends(g
 def estornar_lancamento_endpoint(id_lancamento: int, dados: EstornoCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
     """v3.0 - imutabilidade: lançamento registrado nunca é editado nem apagado. Correção é
     estorno motivado (novo lançamento com cada partida invertida, mesmo valor) + o lançamento
-    original marcado `estornado`, nunca removido - ambos ficam visíveis no razão contábil."""
-    original = db.query(LancamentoContabil).filter(LancamentoContabil.id_lancamento == id_lancamento).first()
-    if not original:
-        raise HTTPException(status_code=404, detail="Lançamento não encontrado.")
-
-    # v5.4h: título aprovado pelo Conselho Fiscal está travado (só se estorna depois que um conselheiro reabrir a auditoria dele)
-    auditoria_financeira.exigir_titulo_destravado(db, original.id_titulo, "estornar o lançamento dele")
-    valor_original = contabilidade.valor_total_lancamento(original)
-    estorno = contabilidade.estornar_lancamento(db, original=original, motivo=dados.motivo, id_usuario=usuario.id_usuario)
-
-    titulo = None
-    if original.id_titulo:
-        titulo = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == original.id_titulo).first()
-        if titulo:
-            titulo.saldo_devedor += valor_original
-            if titulo.saldo_devedor > titulo.valor_original:
-                titulo.saldo_devedor = titulo.valor_original
-            titulo.status = "Pendente"
-    db.commit()
-    db.refresh(estorno)
+    original marcado `estornado`, nunca removido - ambos ficam visíveis no razão contábil. O que nasceu do lançamento (crédito, receita reconhecida,
+    doação) é desfeito junto, conforme a origem dele: app/services/estorno.py."""
+    original, lancado, desfeito = estorno.estornar(db, id_lancamento=id_lancamento, motivo=dados.motivo, id_usuario=usuario.id_usuario)
     registrar_auditoria(
         db, usuario, "lancamentos_contabeis", "ESTORNO", id_registro_afetado=original.id_lancamento,
         dados_antes={"estornado": False},
-        dados_depois={"id_lancamento_estorno": estorno.id_lancamento, "numero_sequencial": estorno.numero_sequencial, "motivo": dados.motivo},
-        ip_origem=_ip_origem(request),
+        dados_depois={"id_lancamento_estorno": lancado.id_lancamento, "numero_sequencial": lancado.numero_sequencial, "motivo": dados.motivo, **desfeito},
+        ip_origem=_ip_origem(request), confirmar=False,
     )
-    if titulo and titulo.id_associado:
-        recalcular_categoria_associado(db, titulo.id_associado)
-    return {"mensagem": "Lançamento estornado.", "id_lancamento_estorno": estorno.id_lancamento, "numero_sequencial": estorno.numero_sequencial}
+    db.commit()
+    if original.id_titulo:
+        id_associado = db.query(TituloFinanceiro.id_associado).filter(TituloFinanceiro.id_titulo == original.id_titulo).scalar()
+        if id_associado:
+            recalcular_categoria_associado(db, id_associado)
+    return {"mensagem": "Lançamento estornado.", "id_lancamento_estorno": lancado.id_lancamento, "numero_sequencial": lancado.numero_sequencial}
 
 
 # ==========================================

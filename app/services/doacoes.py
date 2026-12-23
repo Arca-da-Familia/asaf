@@ -13,14 +13,25 @@ from decimal import Decimal
 from typing import Optional
 
 from fastapi import HTTPException
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config_cache import obter_configuracao
 from app.models.compras import SolicitacaoCompra
 from app.models.doacoes import CampanhaArrecadacao, Doacao, RemanejamentoDestinacao
-from app.models.financeiro import CentroDeCusto, PlanoDeContas, TituloFinanceiro
+from app.models.financeiro import CentroDeCusto, LancamentoContabil, PlanoDeContas, TituloFinanceiro
 from app.services import contabilidade
 from app.services.formato import reais
+
+
+def doacao_estornada():
+    """Condição SQL: o lançamento desta doação foi estornado (o dinheiro não entrou ou foi devolvido). A doação continua no histórico, mas não conta como
+    arrecadação, não dá saldo à destinação e o recibo dela não vale."""
+    return (
+        select(LancamentoContabil.id_lancamento)
+        .where(LancamentoContabil.id_titulo == Doacao.id_titulo, LancamentoContabil.tipo_origem == "DOACAO", LancamentoContabil.estornado.is_(True))
+        .exists()
+    )
 
 
 def _proximo_numero_recibo(db: Session) -> int:
@@ -101,6 +112,8 @@ def _documento_escondido(documento: str) -> str:
 
 
 def gerar_texto_recibo(db: Session, doacao: Doacao, *, cpf_completo: bool = True) -> str:
+    if db.query(Doacao.id_doacao).filter(Doacao.id_doacao == doacao.id_doacao, doacao_estornada()).first():
+        raise HTTPException(status_code=409, detail=f"Esta doação foi estornada: o recibo nº {doacao.numero_recibo} não vale mais.")
     nome_instituicao = obter_configuracao(db, "NOME_INSTITUICAO", "ASAF - Associação Arca da Família")
     cnpj = obter_configuracao(db, "CNPJ", "") or "(CNPJ não configurado)"
     rodape = obter_configuracao(db, "TEXTO_PADRAO_DOCUMENTO", "") or ""
@@ -123,13 +136,13 @@ def gerar_texto_recibo(db: Session, doacao: Doacao, *, cpf_completo: bool = True
 
 
 def saldo_disponivel_centro_custo(db: Session, id_centro_custo: int) -> Decimal:
-    """Saldo restrito = doações monetárias recebidas com essa destinação + remanejamentos de
+    """Saldo restrito = doações monetárias recebidas com essa destinação (as estornadas não contam) + remanejamentos de
     entrada - remanejamentos de saída - valor das solicitações de compra já Aprovadas/Pagas
     contra esse centro de custo. Nunca inclui doação em Bens (não é dinheiro disponível pra
     gastar) nem solicitação ainda "Aguardando Aprovação" (só compromete saldo quando de fato
     aprovada)."""
     doacoes = db.query(Doacao).filter(
-        Doacao.id_centro_custo_destinacao == id_centro_custo, Doacao.tipo_doacao == "Monetaria",
+        Doacao.id_centro_custo_destinacao == id_centro_custo, Doacao.tipo_doacao == "Monetaria", ~doacao_estornada(),
     ).all()
     total_doado = sum((d.valor for d in doacoes), Decimal("0"))
 

@@ -31,7 +31,7 @@ def listar_campanhas(db: Session = Depends(get_db), _usuario=Depends(_permissao_
     resultado = []
     for c in campanhas:
         # "arrecadado" é dinheiro que entrou: doação em bens tem valor avaliado, mas não é arrecadação (mesma regra do saldo restrito do centro de custo)
-        arrecadado = sum((d.valor for d in db.query(Doacao).filter(Doacao.id_campanha == c.id_campanha, Doacao.tipo_doacao != "Bens").all()), 0)
+        arrecadado = sum((d.valor for d in db.query(Doacao).filter(Doacao.id_campanha == c.id_campanha, Doacao.tipo_doacao != "Bens", ~doacoes.doacao_estornada()).all()), 0)
         resultado.append({
             "id_campanha": c.id_campanha, "titulo": c.titulo, "descricao": c.descricao,
             "meta_valor": c.meta_valor, "prazo": c.prazo, "id_centro_custo": c.id_centro_custo,
@@ -86,9 +86,10 @@ def listar_doacoes(
         consulta = consulta.filter(Doacao.id_campanha == id_campanha)
     # v9.2c: com `pagina`, só aquela página (o total no cabeçalho X-Total-Count; app/paginacao.py)
     doacoes_lista = paginacao.aplicar(consulta.order_by(Doacao.data_doacao.desc(), Doacao.id_doacao.desc()), pagina, por_pagina, resposta)
+    estornadas = {i for (i,) in db.query(Doacao.id_doacao).filter(Doacao.id_doacao.in_([d.id_doacao for d in doacoes_lista]), doacoes.doacao_estornada()).all()}
     return [
         {
-            "id_doacao": d.id_doacao, "anonima": d.anonima, "nome_doador": d.nome_doador,
+            "id_doacao": d.id_doacao, "estornada": d.id_doacao in estornadas, "anonima": d.anonima, "nome_doador": d.nome_doador,
             # v7.3a: o CPF do doador escondido (o CNPJ de empresa, que é público, fica); o completo por "Mostrar o CPF" (Tesoureiros)
             "documento_doador": cpf_protegido.mascarar(d.documento_doador), "id_associado": d.id_associado,
             "tipo_doacao": d.tipo_doacao, "recorrente": d.recorrente, "valor": d.valor,

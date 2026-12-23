@@ -109,12 +109,12 @@ def campanha_que_recebe(db: Session, id_campanha: int, agora: Optional[datetime]
 
 
 def arrecadado_por_campanha(db: Session, ids: list[int]) -> dict[int, Decimal]:
-    """Dinheiro que entrou (doação em bens tem valor avaliado, mas não é arrecadação), só das doações CONFIRMADAS: a intenção nunca conta."""
+    """Dinheiro que entrou (doação em bens tem valor avaliado, mas não é arrecadação), só das doações CONFIRMADAS e não estornadas: a intenção nunca conta."""
     if not ids:
         return {}
     linhas = (
         db.query(Doacao.id_campanha, func.coalesce(func.sum(Doacao.valor), 0))
-        .filter(Doacao.id_campanha.in_(ids), Doacao.tipo_doacao != "Bens").group_by(Doacao.id_campanha).all()
+        .filter(Doacao.id_campanha.in_(ids), Doacao.tipo_doacao != "Bens", ~doacoes.doacao_estornada()).group_by(Doacao.id_campanha).all()
     )
     return {id_campanha: Decimal(str(total)) for id_campanha, total in linhas}
 
