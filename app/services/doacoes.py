@@ -68,7 +68,6 @@ def registrar_doacao(
             raise HTTPException(status_code=404, detail="Conta contábil de caixa/banco não encontrada.")
         contabilidade.exigir_tipo_conta(conta_caixa, ["Ativo"], "A conta de caixa/banco de uma doação")
 
-        exercicio = contabilidade.exigir_exercicio_aberto(db)
         titulo = TituloFinanceiro(
             tipo_titulo="A Receber", id_conta_contabil=id_conta_contabil, id_associado=id_associado,
             descricao=f"Doação #{doacao.id_doacao} — recibo nº {doacao.numero_recibo}",
@@ -79,7 +78,7 @@ def registrar_doacao(
         doacao.id_titulo = titulo.id_titulo
 
         contabilidade.criar_lancamento(
-            db, exercicio=exercicio, historico=f"Doação #{doacao.id_doacao} — recibo nº {doacao.numero_recibo}",
+            db, historico=f"Doação #{doacao.id_doacao} — recibo nº {doacao.numero_recibo}",
             tipo_origem="DOACAO", id_titulo=titulo.id_titulo, id_usuario=id_usuario,
             partidas=[
                 (int(id_conta_contabil_caixa), contabilidade.DEBITO, valor, id_centro_custo_destinacao),

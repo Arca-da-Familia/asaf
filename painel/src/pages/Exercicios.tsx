@@ -11,9 +11,10 @@ import { exercicioAbrirSchema } from '@/lib/schemas'
 
 // v2.5.8 (FASE 2.5 - Painel) - Exercícios contábeis (backend v3.0, só faltava a tela). Sem
 // PUT/DELETE no backend: só abrir (POST) e fechar (POST .../fechar) - nunca editar ou reabrir.
-// Regra de negócio real (app/services/contabilidade.py::exigir_exercicio_aberto): só pode
-// existir um exercício "Aberto" por vez - o backend recusa (400) uma segunda abertura, a
-// mensagem de erro real é mostrada, o painel não tenta adivinhar/bloquear antes.
+// Regra de negócio real (app/services/contabilidade.py::exigir_exercicio_aberto): cada
+// lançamento entra no exercício do ano da data dele; na virada do ano, o que termina e o seguinte
+// ficam abertos juntos, nunca mais que dois - o backend recusa (400) e a mensagem de erro real é
+// mostrada, o painel não tenta adivinhar/bloquear antes.
 export function ExerciciosPage() {
   const [mostrarForm, setMostrarForm] = useState(false)
   const queryClient = useQueryClient()
@@ -44,7 +45,7 @@ export function ExerciciosPage() {
     <>
       <PageHeader
         titulo="Exercícios contábeis"
-        descricao="Só um exercício pode ficar aberto por vez; fechá-lo bloqueia novos lançamentos nele."
+        descricao="Cada lançamento entra no exercício do ano da data dele. Na virada do ano, o que termina e o seguinte podem ficar abertos juntos; fechar um exercício bloqueia novos lançamentos nele."
         trilha={[
           { rotulo: 'Financeiro', href: '/financeiro' },
           { rotulo: 'Exercícios' },
