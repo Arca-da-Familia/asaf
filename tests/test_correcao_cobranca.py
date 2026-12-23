@@ -331,3 +331,68 @@ def test_c3_pagamento_antecipado_volta_a_ser_possivel_depois_do_desligamento(cli
     r = client.post(ROTA_BLOCO, json=pedido, headers=auth_headers)
     assert r.status_code == 200, r.text
     assert _resumo(db, associado) == [("2085-07", "2085-12", 540, 540, "Pendente")]
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# C5 - o semestre renegociado vira receita pelo que entrou nas parcelas, e só pelo que entrou
+# ---------------------------------------------------------------------------------------------------------------------------------------
+def _negociar(client, auth_headers, db, id_associado, ids_titulos, parcelas):
+    from app.models.financeiro import TituloFinanceiro
+
+    r = client.post("/api/negociacoes-divida/", json={
+        "id_associado": id_associado, "ids_titulos_originais": ids_titulos, "quantidade_parcelas": parcelas, "termo": "Parcelou o semestre na tesouraria.",
+    }, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    ids = [t.id_titulo for t in db.query(TituloFinanceiro).filter(
+        TituloFinanceiro.id_negociacao_parcela == r.json()["id_negociacao"]).order_by(TituloFinanceiro.id_titulo)]
+    db.rollback()
+    return ids
+
+
+def _semestre_em_aberto(client, auth_headers, db, exercicios, sufixo, ano):
+    exercicios.abrir(ano, date.today().year)
+    cenario = _mensal_e_semestral(client, auth_headers, sufixo)
+    cenario["caixa"] = _criar_conta(client, auth_headers, f"1.1.96{sufixo}", f"Caixa da correção {sufixo}", tipo="Ativo")
+    cenario["associado"] = _associado(client, auth_headers, cenario["categoria"], "Semestral")
+    _gerar(client, auth_headers, f"{ano}-01")
+    [cenario["id_titulo"]] = [t.id_titulo for t in _titulos(db, cenario["associado"])]
+    return cenario
+
+
+def test_c5_a_parcela_paga_vira_receita_e_a_que_falta_pagar_nao(client, auth_headers, db, exercicios):
+    c = _semestre_em_aberto(client, auth_headers, db, exercicios, "83", 2082)
+    primeira, segunda = _negociar(client, auth_headers, db, c["associado"], [c["id_titulo"]], 2)
+    _baixar(client, auth_headers, primeira, 270, c["caixa"])
+    assert _reconhecidos(_gerar(client, auth_headers, "2082-02"), primeira) == [("2082-01", Decimal("45")), ("2082-02", Decimal("45"))]
+    _gerar(client, auth_headers, "2082-06")
+    assert (_credito_menos_debito(db, c["receita"]), _credito_menos_debito(db, c["passivo"])) == (270, 0), "só o que entrou"
+    _baixar(client, auth_headers, segunda, 270, c["caixa"])
+    for _ in range(2):  # rodar de novo não reconhece outra vez
+        _gerar(client, auth_headers, "2082-12")
+    assert (_credito_menos_debito(db, c["receita"]), _credito_menos_debito(db, c["passivo"])) == (540, 0)
+
+
+def test_c5_o_que_foi_pago_antes_da_negociacao_e_a_segunda_negociacao_tambem_viram_receita(client, auth_headers, db, exercicios):
+    c = _semestre_em_aberto(client, auth_headers, db, exercicios, "84", 2081)
+    _baixar(client, auth_headers, c["id_titulo"], 100, c["caixa"])
+    primeira, segunda = _negociar(client, auth_headers, db, c["associado"], [c["id_titulo"]], 2)  # faltavam 440
+    _baixar(client, auth_headers, primeira, 20, c["caixa"])
+    [unica] = _negociar(client, auth_headers, db, c["associado"], [primeira, segunda], 1)  # faltavam 420
+    _gerar(client, auth_headers, "2081-06")
+    assert (_credito_menos_debito(db, c["receita"]), _credito_menos_debito(db, c["passivo"])) == (120, 0)
+    _baixar(client, auth_headers, unica, 420, c["caixa"])
+    _gerar(client, auth_headers, "2081-12")
+    assert (_credito_menos_debito(db, c["receita"]), _credito_menos_debito(db, c["passivo"])) == (540, 0)
+
+
+def test_c5_a_parcela_nao_conta_como_mes_cobrado_entre_dois_semestres(client, auth_headers, db, exercicios):
+    """Os dois semestres negociados juntos dão às parcelas um período que passa por cima de meses que ninguém cobrou."""
+    c = _semestre_em_aberto(client, auth_headers, db, exercicios, "85", 2079)
+    _gerar(client, auth_headers, "2080-07")
+    ids = [t.id_titulo for t in _titulos(db, c["associado"])]
+    [parcela] = _negociar(client, auth_headers, db, c["associado"], ids, 1)
+    exercicios.abrir(2080)
+    assert [d["valor"] for d in _do(_gerar(client, auth_headers, "2079-07"), c["associado"])] == [540.0]
+    _baixar(client, auth_headers, parcela, 1080, c["caixa"])
+    _gerar(client, auth_headers, "2080-12")
+    assert (_credito_menos_debito(db, c["receita"]), _credito_menos_debito(db, c["passivo"])) == (1080, 0)

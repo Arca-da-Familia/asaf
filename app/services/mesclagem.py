@@ -415,6 +415,7 @@ def _resolver_mensalidades(db: Session, mantido: Associado, absorvido: Associado
     titulos = db.query(TituloFinanceiro).filter(
         TituloFinanceiro.id_associado.in_([mantido.id_associado, absorvido.id_associado]),
         TituloFinanceiro.competencia.isnot(None),
+        TituloFinanceiro.id_negociacao_parcela.is_(None),  # a parcela não é outra mensalidade: quem conta é o título renegociado
     ).all()
 
     def meses(t):

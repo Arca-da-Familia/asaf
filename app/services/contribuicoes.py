@@ -232,6 +232,17 @@ def gerar_cobranca_bloco(
     return titulo
 
 
+def _plano_do_titulo(db: Session, titulo: TituloFinanceiro) -> Optional[PlanoDeContribuicao]:
+    """O plano do título; o da parcela de uma negociação é o do título renegociado que deu a ela a conta de receita a reconhecer."""
+    while titulo is not None and titulo.id_plano_contribuicao is None and titulo.id_negociacao_parcela is not None:
+        titulo = db.query(TituloFinanceiro).filter(
+            TituloFinanceiro.id_negociacao_origem == titulo.id_negociacao_parcela, TituloFinanceiro.id_conta_contabil == titulo.id_conta_contabil,
+        ).order_by(TituloFinanceiro.id_titulo).first()
+    if titulo is None or titulo.id_plano_contribuicao is None:
+        return None
+    return db.get(PlanoDeContribuicao, titulo.id_plano_contribuicao)
+
+
 def _exercicio_do_reconhecimento(db: Session, mes: str, competencia: str) -> tuple[Optional[Exercicio], str]:
     """Em que exercício (e em que mês) entra a receita de `mes`, na geração de `competencia`: no exercício aberto do ano do próprio mês; se esse
     ano já não aceita lançamento, como ajuste no mês da geração (a regra do `Exercicio`: ajuste de ano fechado só no exercício corrente).
@@ -258,10 +269,14 @@ def reconhecer_receita_diferida_do_mes(db: Session, *, competencia: str, avisos:
     pagamento ficavam todos no último mês, e um bloco pago depois de terminado nunca saía da receita a reconhecer). A soma nunca passa do valor
     do título: o último mês fica com o que sobrar.
 
+    O título do semestre renegociado vira receita pelo que de fato entrou: a parte paga nele antes da negociação e cada parcela paga (as parcelas
+    levam o período do título original, ver `app/services/negociacao.py`).
+
     Sem exercício aberto para o lançamento, nada falha: o mês continua por reconhecer, entra na próxima geração, e `avisos` recebe o motivo."""
     filtro = (
         TituloFinanceiro.competencia_fim.isnot(None),
-        TituloFinanceiro.status == "Pago",
+        TituloFinanceiro.status.in_(("Pago", "Renegociado")),
+        TituloFinanceiro.valor_original > TituloFinanceiro.saldo_devedor,
         TituloFinanceiro.competencia <= competencia,
     )
     blocos = db.query(TituloFinanceiro).filter(*filtro).order_by(TituloFinanceiro.id_titulo).all()
@@ -279,7 +294,7 @@ def reconhecer_receita_diferida_do_mes(db: Session, *, competencia: str, avisos:
     pendentes: list[tuple[TituloFinanceiro, list[str]]] = []
     for titulo in blocos:
         ja = feitos.get(titulo.id_titulo, {})
-        if sum(ja.values(), Decimal("0")) >= titulo.valor_original:
+        if sum(ja.values(), Decimal("0")) >= titulo.valor_original - titulo.saldo_devedor:
             continue  # já reconhecido por inteiro
         meses, mes = [], titulo.competencia
         while mes <= min(titulo.competencia_fim, competencia):
@@ -292,17 +307,14 @@ def reconhecer_receita_diferida_do_mes(db: Session, *, competencia: str, avisos:
         return []
 
     anos_sem_exercicio: set[int] = set()
-    planos: dict[int, PlanoDeContribuicao] = {}
     resultado = []
     for titulo, meses in pendentes:
-        plano = planos.get(titulo.id_plano_contribuicao)
-        if plano is None:
-            plano = db.query(PlanoDeContribuicao).filter(PlanoDeContribuicao.id_plano == titulo.id_plano_contribuicao).first()
-            planos[titulo.id_plano_contribuicao] = plano
+        plano = _plano_do_titulo(db, titulo)
+        recebido = titulo.valor_original - titulo.saldo_devedor
         total_meses = _quantidade_meses_entre(titulo.competencia, titulo.competencia_fim)
         soma = sum(feitos.get(titulo.id_titulo, {}).values(), Decimal("0"))
         for mes in meses:
-            restante = titulo.valor_original - soma
+            restante = recebido - soma
             if restante <= 0:
                 break
             exercicio, mes_do_lancamento = _exercicio_do_reconhecimento(db, mes, competencia)
@@ -313,7 +325,7 @@ def reconhecer_receita_diferida_do_mes(db: Session, *, competencia: str, avisos:
                 # último mês do bloco: absorve o arredondamento, pra soma bater exatamente com o total.
                 valor_fatia = restante
             else:
-                valor_fatia = min((titulo.valor_original / total_meses).quantize(Decimal("0.01")), restante)
+                valor_fatia = min((recebido / total_meses).quantize(Decimal("0.01")), restante)
 
             lancamento = contabilidade.criar_lancamento(
                 db, exercicio=exercicio,

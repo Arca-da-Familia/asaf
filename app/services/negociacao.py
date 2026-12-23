@@ -40,7 +40,9 @@ def negociar_divida(
     if not associado:
         raise HTTPException(status_code=404, detail="Associado não encontrado.")
 
-    titulos_originais = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo.in_(ids_titulos_originais)).all()
+    titulos_originais = (
+        db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo.in_(ids_titulos_originais)).order_by(TituloFinanceiro.id_titulo).all()
+    )
     if len(titulos_originais) != len(set(ids_titulos_originais)):
         raise HTTPException(status_code=404, detail="Um ou mais títulos não foram encontrados.")
     for titulo in titulos_originais:
@@ -65,7 +67,18 @@ def negociar_divida(
     # v3.2.2 - conta contábil das parcelas novas: reaproveita a do primeiro título original (na
     # prática, negociação sempre reúne débitos do mesmo plano/conta - misturar contas diferentes
     # numa única negociação é um caso de uso que ninguém pediu ainda).
-    id_conta_contabil = titulos_originais[0].id_conta_contabil
+    primeiro = titulos_originais[0]
+    id_conta_contabil = primeiro.id_conta_contabil
+    # título do semestre (ou de um pagamento antecipado): a conta dele é a de receita a reconhecer, e a parcela leva o período da dívida para virar
+    # receita mês a mês quando for paga, como o título original (app/services/contribuicoes.py::reconhecer_receita_diferida_do_mes). A parcela fica
+    # sem plano: quem diz que aqueles meses já foram cobrados é o título renegociado.
+    periodo = {}
+    if primeiro.competencia_fim:
+        com_competencia = [t for t in titulos_originais if t.competencia]
+        periodo = {
+            "competencia": min(t.competencia for t in com_competencia),
+            "competencia_fim": max(t.competencia_fim or t.competencia for t in com_competencia),
+        }
 
     valor_parcela = (valor_total / quantidade_parcelas).quantize(Decimal("0.01"))
     soma_parcelas = Decimal("0")
@@ -82,7 +95,7 @@ def negociar_divida(
             descricao=f"Parcela {numero}/{quantidade_parcelas} da negociação de dívida #{negociacao.id_negociacao}",
             valor_original=valor_desta_parcela, saldo_devedor=valor_desta_parcela,
             data_vencimento=_somar_meses_data(hoje, numero), status="Pendente",
-            id_negociacao_parcela=negociacao.id_negociacao,
+            id_negociacao_parcela=negociacao.id_negociacao, **periodo,
         ))
 
     for titulo in titulos_originais:
