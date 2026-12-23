@@ -537,6 +537,32 @@ describe('a página do título', () => {
     },
   )
 
+  it('a baixa estornada não usa o vermelho, que é só de atraso e de erro', async () => {
+    vi.mocked(api.obterTitulo).mockResolvedValue(
+      tituloDetalhado({
+        baixas: [
+          {
+            id_lancamento: 51,
+            numero_sequencial: 120,
+            tipo: 'baixa',
+            valor: 60,
+            forma_pagamento: 'Pix',
+            data: '2061-03-12T00:00:00',
+            lancado_em: '2061-03-12T15:00:00',
+            conta: null,
+            destinacao: null,
+            comprovante: null,
+            estornado: true,
+            motivo_estorno: 'valor errado',
+          },
+        ],
+      }),
+    )
+    desenhar('/financeiro/titulos/7')
+    const estornada = await screen.findByText('Estornada: valor errado')
+    expect(estornada).not.toHaveClass('text-destructive')
+  })
+
   it('"Usar crédito" só aparece quando o associado tem crédito', async () => {
     const { unmount } = desenhar('/financeiro/titulos/7')
     expect(

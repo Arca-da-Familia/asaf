@@ -222,7 +222,7 @@ export function DetalheDoTitulo({
                   </a>
                 )}
                 {b.estornado && (
-                  <p className="mt-1 font-medium text-destructive">
+                  <p className="mt-1 font-medium text-foreground">
                     Estornada{b.motivo_estorno ? `: ${b.motivo_estorno}` : ''}
                   </p>
                 )}
