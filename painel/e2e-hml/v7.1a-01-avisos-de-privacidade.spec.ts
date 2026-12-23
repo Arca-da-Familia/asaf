@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
 import {
+  abrirProposta,
   API_HML,
   cpfValido,
   entrar,
@@ -138,9 +139,7 @@ test('o pedido feito agora chega com a versão em vigor; o aviso de cada versão
 
   const cab = await entrarComToken(page, 'presidente')
   await page.goto('/associados/propostas')
-  const proposta = page.getByRole('listitem', {
-    name: `Proposta de ${PESSOA.nome}`,
-  })
+  const proposta = await abrirProposta(page, PESSOA.nome)
   await expect(proposta).toContainText(
     `Aviso de privacidade aceito (versão ${textos.FILIACAO.versao})`,
   )

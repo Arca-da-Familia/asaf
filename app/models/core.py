@@ -171,11 +171,18 @@ class Usuario(Base):
     # v0.1 - MFA (TOTP), obrigatório só para níveis administrativos/financeiros (ver plano v0.1.4)
     mfa_secret = Column(String, nullable=True)
     mfa_ativado = Column(Boolean, default=False)
+    # v9.6s (achado A2 da revisão de 23/11/2026) - a janela de 30 s do último código do autenticador aceito no login: o mesmo código (ou um
+    # mais velho) nunca vale de novo (app/security.py::passo_totp_aceito). Vazio enquanto a pessoa não entrou com o segundo passo.
+    mfa_ultimo_passo_totp = Column(Integer, nullable=True)
     # v3.0 (achado 2026-09-15) - True quando a senha foi definida por outra pessoa (secretaria
     # concedendo acesso a um associado, `POST /api/associados/{id}/conceder-acesso`), nunca pelo
     # próprio titular. `POST /auth/login` devolve essa flag pro front-end forçar troca no
     # primeiro acesso - zerada em `POST /auth/senha/alterar`.
     senha_provisoria = Column(Boolean, nullable=False, default=False)
+    # v9.6s (I1 da revisão de portão) - sobe a cada troca de senha e vai dentro do access token (`app/security.py::criar_access_token`): o token
+    # de versão anterior deixa de valer (`_usuario_do_token`). Sem isso, o token tirado antes da troca (inclusive por quem conhecia a senha
+    # provisória) seguia valendo até vencer. Token sem a versão (emitido antes desta versão do sistema) vale como 0.
+    versao_da_sessao = Column(Integer, nullable=False, default=0, server_default="0")
 
 class TokenAcesso(Base):
     __tablename__ = "tokens_acesso"

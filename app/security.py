@@ -5,13 +5,16 @@ segurança - merece estar isolado e fácil de auditar sozinho.
 """
 import os
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import bcrypt
 import jwt
+import pyotp
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import or_, update
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -175,6 +178,48 @@ def limpar_tentativas_falhas(db: Session, usuario: Usuario):
 
 
 # ==========================================
+# CÓDIGO DO APLICATIVO AUTENTICADOR (TOTP) DE USO ÚNICO - v9.6s (achado A2 da revisão de 23/11/2026)
+# O mesmo código de 6 dígitos valia duas vezes na mesma janela: quem o via (ou interceptava) entrava de novo. Guarda-se o número da janela de
+# 30 s do último código aceito por usuário e só se aceita janela MAIOR (RFC 6238, seção 5.2). A tolerância de relógio continua de uma janela
+# para cada lado, como antes.
+# ==========================================
+def _instante_atual() -> float:
+    """O relógio dos códigos (os testes o fixam para não depender da virada da janela de 30 s)."""
+    return time.time()
+
+
+def passo_totp_aceito(segredo: str, codigo: Optional[str], ultimo_passo: Optional[int]) -> Optional[int]:
+    """Devolve a janela em que o código bate (a atual, a anterior ou a seguinte) e que seja MAIOR que a última aceita; senão, None."""
+    if not segredo or not codigo:
+        return None
+    totp = pyotp.TOTP(segredo)
+    atual = int(_instante_atual()) // totp.interval
+    for passo in (atual - 1, atual, atual + 1):
+        if ultimo_passo is not None and passo <= ultimo_passo:
+            continue
+        if pyotp.utils.strings_equal(str(codigo), totp.generate_otp(passo)):
+            return passo
+    return None
+
+
+def registrar_passo_totp(db: Session, usuario: Usuario, passo: int) -> bool:
+    """Grava a janela aceita com uma condição no próprio banco (só se for maior que a gravada): de duas requisições ao mesmo tempo com o
+    mesmo código, só a primeira grava; a outra recebe False e é recusada."""
+    gravou = db.execute(
+        update(Usuario)
+        .where(
+            Usuario.id_usuario == usuario.id_usuario,
+            or_(Usuario.mfa_ultimo_passo_totp.is_(None), Usuario.mfa_ultimo_passo_totp < passo),
+        )
+        .values(mfa_ultimo_passo_totp=passo)
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    db.commit()
+    db.refresh(usuario)
+    return gravou == 1
+
+
+# ==========================================
 # JWT (access token stateless + refresh token opaco guardado em TokenAcesso)
 # ==========================================
 def criar_access_token(usuario: Usuario, id_nivel_impersonado: Optional[int] = None) -> str:
@@ -186,6 +231,8 @@ def criar_access_token(usuario: Usuario, id_nivel_impersonado: Optional[int] = N
     payload = {
         "id_usuario": usuario.id_usuario,
         "id_nivel": usuario.id_nivel,
+        # v9.6s (I1): a versão das sessões da conta; a troca da senha a faz subir e o token de versão anterior deixa de valer
+        "versao_da_sessao": usuario.versao_da_sessao or 0,
         "iat": agora,
         "exp": agora + timedelta(minutes=ACCESS_TOKEN_MINUTOS),
         "type": "access",
@@ -346,14 +393,16 @@ def revogar_refresh_token(db: Session, token: str):
     db.commit()
 
 
-def revogar_tokens_exceto(db: Session, usuario: Usuario, token_exceto: Optional[str]):
-    """Revoga todos os refresh tokens do usuário, preservando (opcionalmente) a sessão corrente.
-    Usado na troca de senha: derruba todas as outras sessões, mantém a atual."""
-    query = db.query(TokenAcesso).filter(TokenAcesso.id_usuario == usuario.id_usuario)
-    if token_exceto:
-        query = query.filter(TokenAcesso.token != token_exceto)
-    query.delete()
-    db.commit()
+def encerrar_as_sessoes_de_antes_da_troca_da_senha(db: Session, usuario: Usuario, refresh_que_fica: Optional[str] = None) -> None:
+    """A senha da conta mudou: TODO access token emitido antes deixa de valer (a versão das sessões sobe; achado I1 da revisão de portão da
+    v9.6s) e os refresh tokens são apagados, menos o da sessão de quem trocou (`refresh_que_fica`, o cookie dela), que segue renovando com
+    a versão nova. Não grava: entra na MESMA transação da senha nova, para nenhum refresh, entre uma coisa e outra, emitir um token da
+    versão nova a uma sessão que ia cair."""
+    usuario.versao_da_sessao = Usuario.versao_da_sessao + 1  # no próprio banco: duas trocas ao mesmo tempo sobem as duas
+    refresh = db.query(TokenAcesso).filter(TokenAcesso.id_usuario == usuario.id_usuario)
+    if refresh_que_fica:
+        refresh = refresh.filter(TokenAcesso.token != refresh_que_fica)
+    refresh.delete(synchronize_session=False)
 
 
 def decodificar_access_token(token: str) -> dict:
@@ -382,19 +431,91 @@ def decodificar_access_token_silencioso(token: str) -> Optional[dict]:
     return payload if payload.get("type") == "access" else None
 
 
-def get_current_user(
-    credenciais: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_scheme),
-    db: Session = Depends(get_db),
-) -> Usuario:
+def _usuario_do_token(credenciais: Optional[HTTPAuthorizationCredentials], db: Session) -> Usuario:
     if credenciais is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Não autenticado.")
     payload = decodificar_access_token(credenciais.credentials)
     usuario = db.query(Usuario).filter(Usuario.id_usuario == payload["id_usuario"]).first()
     if usuario is None or not usuario.ativo:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Usuário inválido ou inativo.")
+    # v9.6s (I1) - a senha mudou depois deste token: ele deixou de valer (o mesmo 401 do token vencido; o painel renova pelo cookie da sessão
+    # de quem trocou, que ficou). Token sem a versão (emitido antes da v9.6s) vale como a primeira.
+    if payload.get("versao_da_sessao", 0) != (usuario.versao_da_sessao or 0):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sessão expirada.")
     # v0.2.9 - atributo só em memória (nunca persistido): se o token carrega o claim do modo
     # "ver como", toda checagem de permissão desta requisição usa este nível, não o real.
     usuario.id_nivel_impersonado = payload.get("id_nivel_impersonado")
+    return usuario
+
+
+# ==========================================
+# PENDÊNCIAS DA CONTA, COBRADAS NO SERVIDOR - v9.6s (achados A3 e A4 da revisão de 23/11/2026)
+# A troca da senha provisória e o segundo passo obrigatório do nível eram cobrados só pela TELA (o painel leva às telas de troca e de cadastro):
+# pela API, a conta com a senha que a secretaria conhece, e a de nível Presidente sem o segundo passo, faziam tudo. Agora TODA rota com login
+# passa por este portão (`get_current_user`, e por ele `exigir_permissao`). Na mesma ordem do painel:
+#   1. senha provisória: só `/auth/me` e a troca da senha (ninguém cadastra o segundo passo com uma senha que outra pessoa conhece);
+#   2. segundo passo obrigatório do nível ainda não cadastrado: só `/auth/me` e o cadastro dele (`/auth/mfa/ativar` e `/auth/mfa/confirmar`).
+# O resto recebe a MESMA recusa 403, antes de qualquer consulta da rota (igual para o registro que existe e o que não existe). Sair
+# (`/auth/logout`) não depende de login. A exigência do segundo passo é a do nível REAL (o "ver como" não a tira), como no `/auth/me`.
+# ==========================================
+RECUSA_SENHA_PROVISORIA = "A sua senha ainda é a provisória, que outra pessoa definiu. Troque a senha para continuar."
+RECUSA_SEGUNDO_PASSO_PENDENTE = "O seu nível de acesso exige a verificação em duas etapas. Cadastre o aplicativo autenticador para continuar."
+
+
+def segundo_passo_obrigatorio(db: Session, usuario: Usuario) -> bool:
+    """O nível REAL da conta exige o segundo passo (MFA)? Mesma regra do `mfa_obrigatorio` do `/auth/me`."""
+    nivel = db.query(NivelAcesso).filter(NivelAcesso.id_nivel == usuario.id_nivel).first()
+    return bool(nivel.exige_mfa) if nivel else False
+
+
+def segundo_passo_pendente(db: Session, usuario: Usuario) -> bool:
+    return segundo_passo_obrigatorio(db, usuario) and not usuario.mfa_ativado
+
+
+def _barrar_pendencias(db: Session, usuario: Usuario, libera_senha_provisoria: bool = False, libera_segundo_passo: bool = False) -> None:
+    if usuario.senha_provisoria:
+        if libera_senha_provisoria:
+            return  # a senha vem primeiro; o segundo passo é cobrado depois que ela for trocada
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=RECUSA_SENHA_PROVISORIA)
+    if not libera_segundo_passo and segundo_passo_pendente(db, usuario):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=RECUSA_SEGUNDO_PASSO_PENDENTE)
+
+
+def get_current_user(
+    credenciais: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_scheme),
+    db: Session = Depends(get_db),
+) -> Usuario:
+    """O usuário logado SEM pendência na conta: é o que toda rota com login usa (direto ou por `exigir_permissao`)."""
+    usuario = _usuario_do_token(credenciais, db)
+    _barrar_pendencias(db, usuario)
+    return usuario
+
+
+def usuario_mesmo_com_pendencias(
+    credenciais: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_scheme),
+    db: Session = Depends(get_db),
+) -> Usuario:
+    """Só para `/auth/me`: o painel precisa saber da pendência para levar a pessoa à tela certa."""
+    return _usuario_do_token(credenciais, db)
+
+
+def usuario_trocando_a_senha_provisoria(
+    credenciais: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_scheme),
+    db: Session = Depends(get_db),
+) -> Usuario:
+    """Só para a troca da própria senha: liberada com a senha provisória (é a saída dela); com o segundo passo pendente, não."""
+    usuario = _usuario_do_token(credenciais, db)
+    _barrar_pendencias(db, usuario, libera_senha_provisoria=True)
+    return usuario
+
+
+def usuario_cadastrando_o_segundo_passo(
+    credenciais: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_scheme),
+    db: Session = Depends(get_db),
+) -> Usuario:
+    """Só para cadastrar o segundo passo (`/auth/mfa/ativar` e `/auth/mfa/confirmar`), depois de a senha provisória ter sido trocada."""
+    usuario = _usuario_do_token(credenciais, db)
+    _barrar_pendencias(db, usuario, libera_segundo_passo=True)
     return usuario
 
 
@@ -411,13 +532,12 @@ def get_current_user_opcional(
     if credenciais is None:
         return None
     try:
-        payload = decodificar_access_token(credenciais.credentials)
+        # v9.6s: as mesmas regras do `get_current_user` (token vencido, conta inativa, token de antes da troca da senha, pendência na conta);
+        # o que lá é recusa, aqui vale como quem não entrou
+        usuario = _usuario_do_token(credenciais, db)
+        _barrar_pendencias(db, usuario)
     except HTTPException:
         return None
-    usuario = db.query(Usuario).filter(Usuario.id_usuario == payload["id_usuario"]).first()
-    if usuario is None or not usuario.ativo:
-        return None
-    usuario.id_nivel_impersonado = payload.get("id_nivel_impersonado")
     return usuario
 
 
