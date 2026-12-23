@@ -161,7 +161,7 @@ def validar_senha_forte(senha: str) -> Optional[str]:
 def reservar_tentativa(db: Session, usuario: Usuario) -> bool:
     """v9.6t (achado I4 da revisão de portão da v9.6s): conta a tentativa ANTES de conferir a senha, o código ou a passkey, com a soma e a
     condição no próprio banco. De muitas requisições ao mesmo tempo, só as `MAX_TENTATIVAS_LOGIN` primeiras chegam a ser conferidas; as outras
-    recebem False (conta bloqueada). O acerto completo zera (`limpar_tentativas_falhas`); a senha certa com o segundo passo ainda por fazer
+    recebem False (conta bloqueada). O acerto completo zera (ao gravar a sessão); a senha certa com o segundo passo ainda por fazer
     devolve só a sua (`devolver_tentativa`); o erro não precisa de mais nada: já está contado."""
     agora = datetime.utcnow()
     contadas = func.coalesce(Usuario.tentativas_falhas, 0) + 1
@@ -191,10 +191,25 @@ def devolver_tentativa(db: Session, usuario: Usuario) -> None:
     db.refresh(usuario)
 
 
-def limpar_tentativas_falhas(db: Session, usuario: Usuario):
-    usuario.tentativas_falhas = 0
-    usuario.bloqueado_ate = None
-    db.commit()
+# Zera os erros contados e o bloqueio: o acerto completo (entrar, trocar a senha).
+SEM_ERROS = {"tentativas_falhas": 0, "bloqueado_ate": None}
+
+
+# ==========================================
+# A SESSÃO É DA SENHA COM QUE SE ENTROU - v9.6t
+# A troca da senha encerra as sessões da conta (`encerrar_as_sessoes_de_antes_da_troca_da_senha`), inclusive a que está sendo aberta ou renovada no
+# mesmo instante. Quem abre ou renova lê a versão das sessões ANTES de conferir a credencial e grava a sessão com a linha do usuário travada, na
+# mesma transação em que reconfere a versão; o access token leva a versão lida, nunca a de depois.
+# ==========================================
+def travar_se_a_senha_nao_mudou(db: Session, usuario: Usuario, versao: int, **valores) -> bool:
+    """Trava a linha do usuário até o fim da transação (um UPDATE: vale no Postgres e no SQLite) e grava `valores` nela. False: a senha mudou
+    depois que `versao` foi lida; quem chama recusa."""
+    return db.execute(
+        update(Usuario)
+        .where(Usuario.id_usuario == usuario.id_usuario, func.coalesce(Usuario.versao_da_sessao, 0) == versao)
+        .values(versao_da_sessao=versao, **valores)
+        .execution_options(synchronize_session=False)
+    ).rowcount == 1
 
 
 # ==========================================
@@ -242,8 +257,8 @@ def registrar_passo_totp(db: Session, usuario: Usuario, passo: int) -> bool:
 # ==========================================
 # JWT (access token stateless + refresh token opaco guardado em TokenAcesso)
 # ==========================================
-def criar_access_token(usuario: Usuario, id_nivel_impersonado: Optional[int] = None) -> str:
-    """`id_nivel_impersonado` só é usado pelo modo "ver como" (v0.2.9, POST /auth/impersonar):
+def criar_access_token(usuario: Usuario, id_nivel_impersonado: Optional[int] = None, versao_da_sessao: Optional[int] = None) -> str:
+    """`versao_da_sessao`: a que foi lida junto com a credencial (v9.6t); sem ela, a do objeto. `id_nivel_impersonado` só é usado pelo modo "ver como" (v0.2.9, POST /auth/impersonar):
     o token continua identificando o USUÁRIO real (id_usuario), só a checagem de permissão passa
     a olhar para este nível em vez do nível real — nunca o contrário, nunca eleva privilégio."""
     _checar_jwt_secret_configurado()
@@ -252,7 +267,7 @@ def criar_access_token(usuario: Usuario, id_nivel_impersonado: Optional[int] = N
         "id_usuario": usuario.id_usuario,
         "id_nivel": usuario.id_nivel,
         # v9.6s (I1): a versão das sessões da conta; a troca da senha a faz subir e o token de versão anterior deixa de valer
-        "versao_da_sessao": usuario.versao_da_sessao or 0,
+        "versao_da_sessao": (usuario.versao_da_sessao or 0) if versao_da_sessao is None else versao_da_sessao,
         "iat": agora,
         "exp": agora + timedelta(minutes=ACCESS_TOKEN_MINUTOS),
         "type": "access",
@@ -262,13 +277,15 @@ def criar_access_token(usuario: Usuario, id_nivel_impersonado: Optional[int] = N
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 
-def criar_mfa_pending_token(usuario: Usuario) -> str:
+def criar_mfa_pending_token(usuario: Usuario, versao_da_sessao: int) -> str:
     """Token de vida curta (5 min) emitido no 1º passo do login quando MFA está ativado -
-    permite o 2º passo (/auth/login/mfa) sem reenviar a senha, sem liberar acesso real."""
+    permite o 2º passo (/auth/login/mfa) sem reenviar a senha, sem liberar acesso real. Leva a versão das sessões lida com a senha (v9.6t): se ela
+    mudar entre os dois passos, o 2º é recusado."""
     _checar_jwt_secret_configurado()
     agora = datetime.now(timezone.utc)
     payload = {
         "id_usuario": usuario.id_usuario,
+        "versao_da_sessao": versao_da_sessao,
         "iat": agora,
         "exp": agora + timedelta(minutes=5),
         "type": "mfa_pending",
@@ -395,17 +412,28 @@ def criar_refresh_token(
     return token
 
 
-def validar_refresh_token(db: Session, token: str) -> Usuario:
+def validar_refresh_token(db: Session, token: str) -> tuple[Usuario, int]:
+    """O dono da sessão e a versão das sessões que o novo access token leva (v9.6t: lida com a linha do usuário travada, a mesma que a troca da
+    senha trava antes de apagar as sessões; se esta caiu, a renovação é recusada)."""
     registro = db.query(TokenAcesso).filter(TokenAcesso.token == token).first()
     if registro is None or registro.data_expiracao < datetime.utcnow():
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token inválido ou expirado.")
-    usuario = db.query(Usuario).filter(Usuario.id_usuario == registro.id_usuario).first()
+    db.execute(
+        update(Usuario).where(Usuario.id_usuario == registro.id_usuario).values(versao_da_sessao=Usuario.versao_da_sessao)
+        .execution_options(synchronize_session=False)
+    )
+    usuario = db.query(Usuario).filter(Usuario.id_usuario == registro.id_usuario).populate_existing().first()
     if usuario is None or not usuario.ativo:
+        db.rollback()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Usuário inválido ou inativo.")
+    versao = usuario.versao_da_sessao or 0
     # v0.2.5 - registra o último uso (aparece na tela de Sessões ativas).
-    registro.ultimo_uso_em = datetime.utcnow()
+    usou = db.query(TokenAcesso).filter(TokenAcesso.token == token).update({"ultimo_uso_em": datetime.utcnow()}, synchronize_session=False)
+    if usou != 1:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token inválido ou expirado.")
     db.commit()
-    return usuario
+    return usuario, versao
 
 
 def revogar_refresh_token(db: Session, token: str):
@@ -413,16 +441,21 @@ def revogar_refresh_token(db: Session, token: str):
     db.commit()
 
 
-def encerrar_as_sessoes_de_antes_da_troca_da_senha(db: Session, usuario: Usuario, refresh_que_fica: Optional[str] = None) -> None:
+def encerrar_as_sessoes_de_antes_da_troca_da_senha(db: Session, usuario: Usuario, refresh_que_fica: Optional[str] = None) -> int:
     """A senha da conta mudou: TODO access token emitido antes deixa de valer (a versão das sessões sobe; achado I1 da revisão de portão da
     v9.6s) e os refresh tokens são apagados, menos o da sessão de quem trocou (`refresh_que_fica`, o cookie dela), que segue renovando com
     a versão nova. Não grava: entra na MESMA transação da senha nova, para nenhum refresh, entre uma coisa e outra, emitir um token da
-    versão nova a uma sessão que ia cair."""
+    versão nova a uma sessão que ia cair. Devolve a versão nova."""
     usuario.versao_da_sessao = Usuario.versao_da_sessao + 1  # no próprio banco: duas trocas ao mesmo tempo sobem as duas
+    # v9.6t: a versão sobe (e trava a linha do usuário) ANTES de apagar as sessões: a que estava sendo aberta já foi gravada, e cai aqui, ou vai
+    # encontrar a versão nova, e é recusada
+    db.flush()
+    versao_nova = usuario.versao_da_sessao
     refresh = db.query(TokenAcesso).filter(TokenAcesso.id_usuario == usuario.id_usuario)
     if refresh_que_fica:
         refresh = refresh.filter(TokenAcesso.token != refresh_que_fica)
     refresh.delete(synchronize_session=False)
+    return versao_nova
 
 
 def decodificar_access_token(token: str) -> dict:
