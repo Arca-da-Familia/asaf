@@ -35,6 +35,7 @@ from app.schemas.portaria import TokenPortariaCriar
 from app.security import exigir_permissao, get_current_user
 from app.models.motores import CANCELADO, Inscricao, RegistroPresenca
 from app.services import certificados as servico_certificados
+from app.services import cobranca_evento as servico_cobranca_evento
 from app.services import cupons as servico_cupons
 from app.services import eventos
 from app.services import eventos_fotos as servico_de_fotos
@@ -553,16 +554,16 @@ def listar_cupons_evento_endpoint(id_evento: int, db: Session = Depends(get_db),
 
 @router.post("/api/eventos/{id_evento}/isencoes", summary="Conceder isenção justificada de taxa de inscrição")
 def conceder_isencao_evento_endpoint(id_evento: int, dados: IsencaoTaxaCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_projetos)):
-    isencao = servico_isencoes_taxa.conceder_isencao(
-        db, contexto_tipo="Evento", id_contexto=id_evento, id_pessoa=dados.id_pessoa, motivo=dados.motivo,
+    isencao, recado = servico_cobranca_evento.conceder_isencao(
+        db, evento=eventos.obter_evento(db, id_evento), id_pessoa=dados.id_pessoa, motivo=dados.motivo,
         percentual_isencao=dados.percentual_isencao, id_usuario_aprovador=usuario.id_usuario,
     )
     registrar_auditoria(
         db, usuario, "isencoes_taxa_contexto", "CREATE", id_registro_afetado=isencao.id_isencao,
-        dados_depois={"id_evento": id_evento, "id_pessoa": isencao.id_pessoa, "percentual_isencao": str(isencao.percentual_isencao)},
+        dados_depois={"id_evento": id_evento, "id_pessoa": isencao.id_pessoa, "percentual_isencao": str(isencao.percentual_isencao), "cobranca": recado or None},
         ip_origem=_ip_origem(request),
     )
-    return {"mensagem": "Isenção concedida.", "id_isencao": isencao.id_isencao}
+    return {"mensagem": f"Isenção concedida. {recado}".strip(), "id_isencao": isencao.id_isencao}
 
 
 @router.get("/api/eventos/{id_evento}/isencoes", summary="Listar isenções de taxa de inscrição do evento")

@@ -13,7 +13,7 @@ from app.services.catalogos import validar_codigo_em_catalogo
 
 def conceder_isencao(
     db: Session, *, contexto_tipo: str, id_contexto: int, id_pessoa: int, motivo: str,
-    percentual_isencao: Decimal, id_usuario_aprovador: Optional[int] = None,
+    percentual_isencao: Decimal, id_usuario_aprovador: Optional[int] = None, gravar: bool = True,
 ) -> IsencaoTaxaContexto:
     validar_codigo_em_catalogo(db, "motivo_isencao_taxa_evento", motivo, "Motivo de isenção")
     if not (Decimal("0") < percentual_isencao <= Decimal("100")):
@@ -23,6 +23,9 @@ def conceder_isencao(
         percentual_isencao=percentual_isencao, id_usuario_aprovador=id_usuario_aprovador,
     )
     db.add(isencao)
+    if not gravar:  # quem chama muda a cobrança na mesma operação e grava tudo junto
+        db.flush()
+        return isencao
     db.commit()
     db.refresh(isencao)
     return isencao

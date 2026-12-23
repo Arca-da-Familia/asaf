@@ -732,6 +732,42 @@ def test_e09_a_rotina_so_refaz_o_fechamento_quando_entra_ou_sai_dinheiro_e_nao_f
     assert float(ultimo["total_arrecadado"]) == 0.0
 
 
+def test_e10_isencao_concedida_depois_da_inscricao_vale_para_a_cobranca_ja_gerada(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, titulo_evento = _evento_pago(client, auth_headers, receita, valor=150)
+    insc = _inscrever(client, id_evento).json()  # quem é de fora só passa a existir no sistema ao se inscrever: a isenção só pode vir depois
+    dados = _insc(db, insc["id_inscricao"])
+    r = client.post(f"/api/eventos/{id_evento}/isencoes", json={"id_pessoa": dados.id_pessoa, "motivo": "OUTRO", "percentual_isencao": "100"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    titulo = _titulo(db, dados.id_titulo)
+    assert titulo.status == "Cancelado" and float(titulo.saldo) == 0.0, "a isenção de 100% foi concedida e a pessoa continua devendo a inscrição inteira"
+    assert _insc(db, insc["id_inscricao"]).id_titulo is None and "foi cancelada" in r.json()["mensagem"]
+
+
+def test_e10_isencao_parcial_troca_a_cobranca_e_nao_mexe_em_quem_ja_pagou(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=200)
+    codigo = f"METADE{uuid.uuid4().hex[:6].upper()}"
+    assert client.post(f"/api/eventos/{id_evento}/cupons", json={"codigo": codigo, "tipo_desconto": "percentual", "valor_desconto": "50"}, headers=auth_headers).status_code == 200
+
+    def isentar(id_pessoa, percentual):
+        r = client.post(f"/api/eventos/{id_evento}/isencoes", json={"id_pessoa": id_pessoa, "motivo": "OUTRO", "percentual_isencao": percentual}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        return r.json()["mensagem"]
+
+    com_cupom = _insc(db, _inscrever(client, id_evento, codigo_cupom=codigo).json()["id_inscricao"])  # R$ 100,00
+    assert "R$ 75,00" in isentar(com_cupom.id_pessoa, 25)
+    assert float(_titulo(db, _insc(db, com_cupom.id).id_titulo).valor) == 75.0 and _titulo(db, com_cupom.id_titulo).status == "Cancelado"
+    assert "R$ 50,00" in isentar(com_cupom.id_pessoa, 50)  # a maior isenção é a que vale, sobre o mesmo preço: nunca 50% em cima dos 25%
+    assert isentar(com_cupom.id_pessoa, 10) == "Isenção concedida."  # menor que a que ela já tem: nada muda
+    assert float(_titulo(db, _insc(db, com_cupom.id).id_titulo).valor) == 50.0
+
+    pagou = _insc(db, _inscrever(client, id_evento).json()["id_inscricao"])
+    _baixar(client, auth_headers, pagou.id_titulo, 200, caixa)
+    assert "já pagou" in isentar(pagou.id_pessoa, 100)
+    assert _insc(db, pagou.id).id_titulo == pagou.id_titulo and _titulo(db, pagou.id_titulo).status == "Pago"
+
+
 def test_e12_nova_edicao_de_evento_pago_nao_nasce_paga_no_site_e_gratuita_na_cobranca(client, auth_headers, db, exercicio_financeiro_aberto):
     receita, _ = _contas(client, auth_headers)
     id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)

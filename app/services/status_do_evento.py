@@ -108,7 +108,7 @@ def sem_fuso(momento: Optional[datetime]) -> Optional[datetime]:
     return momento.astimezone(timezone.utc).replace(tzinfo=None) if momento.tzinfo else momento
 
 
-def _inscricoes_do_evento(db: Session, evento: Evento, status: tuple) -> list:
+def inscricoes_do_evento(db: Session, evento: Evento, status: tuple) -> list:
     ids_sessoes = [i for (i,) in db.query(SessaoEvento.id_sessao).filter(SessaoEvento.id_evento == evento.id_evento).all()]
     consulta = db.query(Inscricao).filter(Inscricao.status.in_(status))
     de_evento = (Inscricao.contexto_tipo == "Evento") & (Inscricao.id_contexto == evento.id_evento)
@@ -120,7 +120,7 @@ def _inscricoes_do_evento(db: Session, evento: Evento, status: tuple) -> list:
 
 def tem_inscritos_ativos(db: Session, evento: Evento) -> bool:
     """Alguém inscrito (ou na lista de espera) que precisaria saber de uma mudança no evento."""
-    return bool(_inscricoes_do_evento(db, evento, (PRE_INSCRITO, CONFIRMADO, LISTA_DE_ESPERA)))
+    return bool(inscricoes_do_evento(db, evento, (PRE_INSCRITO, CONFIRMADO, LISTA_DE_ESPERA)))
 
 
 def _formatar(momento: datetime) -> str:
@@ -180,7 +180,7 @@ def _texto_do_aviso(
 def _avisar_inscritos(db: Session, evento: Evento, *, situacao_nova: str, motivo: Optional[str], inicio_anterior: Optional[datetime]) -> dict:
     """Um e-mail por endereço (uma família inscrita junta recebe um só), em melhor esforço: e-mail que falha nunca desfaz a mudança de status. O resultado conta o que aconteceu de
     verdade (a secretaria vê no painel quantos avisos saíram e quantos inscritos ficaram sem e-mail)."""
-    inscricoes = _inscricoes_do_evento(db, evento, (PRE_INSCRITO, CONFIRMADO, LISTA_DE_ESPERA))
+    inscricoes = inscricoes_do_evento(db, evento, (PRE_INSCRITO, CONFIRMADO, LISTA_DE_ESPERA))
     ids_pessoas = {i.id_pessoa for i in inscricoes}
     emails_por_pessoa = {
         id_pessoa: (email or "").strip().lower()
@@ -219,7 +219,7 @@ def _avisar_inscritos(db: Session, evento: Evento, *, situacao_nova: str, motivo
 
 
 def _todas_menos_as_canceladas(db: Session, evento: Evento) -> list:
-    return _inscricoes_do_evento(db, evento, (PRE_INSCRITO, CONFIRMADO, LISTA_DE_ESPERA, PRESENTE, AUSENTE))
+    return inscricoes_do_evento(db, evento, (PRE_INSCRITO, CONFIRMADO, LISTA_DE_ESPERA, PRESENTE, AUSENTE))
 
 
 def _inscricoes_pagas(db: Session, evento: Evento) -> int:
@@ -302,7 +302,7 @@ def alterar_status(
             evento.data_hora_fim = nova_fim if nova_fim is not None else (nova_inicio + duracao if duracao is not None else None)
             # quem tinha sido promovido da fila e ainda não confirmou ganha prazo novo: o prazo antigo venceu enquanto o evento estava parado
             prazo_horas = int(obter_configuracao(db, "PRAZO_CONFIRMACAO_LISTA_ESPERA_HORAS", "24") or "24")
-            for inscricao in _inscricoes_do_evento(db, evento, (PRE_INSCRITO,)):
+            for inscricao in inscricoes_do_evento(db, evento, (PRE_INSCRITO,)):
                 if inscricao.prazo_confirmacao is not None:
                     inscricao.prazo_confirmacao = agora + timedelta(hours=prazo_horas)
 

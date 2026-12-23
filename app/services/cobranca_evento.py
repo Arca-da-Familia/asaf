@@ -13,13 +13,16 @@ from sqlalchemy.orm import Session
 from app.models.associados import Associado
 from app.models.eventos import STATUS_EVENTO_CANCELADO, Evento
 from app.models.financeiro import TituloFinanceiro
-from app.models.motores import CONFIRMADO, PRE_INSCRITO, Inscricao
+from app.models.financeiro_evento import IsencaoTaxaContexto
+from app.models.motores import AUSENTE, CONFIRMADO, PRE_INSCRITO, PRESENTE, Inscricao
 from app.services import cupons as servico_cupons
 from app.services import isencoes_taxa
 from app.services import precos_evento
 from app.services import reembolso_cancelamento
+from app.services import status_do_evento as servico_status_do_evento
 from app.services import vagas as servico_vagas
 from app.services.categoria_associado import recalcular_categoria_associado
+from app.services.formato import reais
 
 CONTEXTO_EVENTO = "Evento"
 
@@ -82,6 +85,38 @@ def cobrar_inscricao(db: Session, *, evento: Evento, inscricao: Inscricao, codig
         db, evento=evento, id_pessoa=inscricao.id_pessoa, codigo_cupom=codigo_cupom, pelo_site=inscricao.token_cancelamento is not None,
     )
     return gerar_titulo_inscricao(db, evento=evento, inscricao=inscricao, id_pessoa=inscricao.id_pessoa, valor=calculo["valor_final"])
+
+
+def conceder_isencao(
+    db: Session, *, evento: Evento, id_pessoa: int, motivo: str, percentual_isencao: Decimal, id_usuario_aprovador: Optional[int] = None,
+) -> tuple[IsencaoTaxaContexto, str]:
+    """A isenção vale também para quem já está inscrito: a cobrança que ainda não foi paga é trocada por outra com o valor novo (ou some, na isenção de 100%), mantendo o preço e o
+    cupom do dia da inscrição. Devolve a isenção e o que a secretaria precisa saber sobre a cobrança (texto vazio se não havia nenhuma)."""
+    contexto = {"contexto_tipo": CONTEXTO_EVENTO, "id_contexto": evento.id_evento, "id_pessoa": id_pessoa}
+    recados = []
+    with servico_vagas.tudo_ou_nada(db):
+        evento = servico_status_do_evento.travar_evento(db, CONTEXTO_EVENTO, evento.id_evento)
+        antes = isencoes_taxa.percentual_isento(db, **contexto)
+        isencao = isencoes_taxa.conceder_isencao(db, **contexto, motivo=motivo, percentual_isencao=percentual_isencao, id_usuario_aprovador=id_usuario_aprovador, gravar=False)
+        depois = isencoes_taxa.percentual_isento(db, **contexto)
+        inscricoes = [i for i in servico_status_do_evento.inscricoes_do_evento(db, evento, (PRE_INSCRITO, CONFIRMADO, PRESENTE, AUSENTE)) if i.id_pessoa == id_pessoa]
+        for inscricao in inscricoes if depois > antes else []:
+            titulo = reembolso_cancelamento.travar_titulo(db, inscricao.id_titulo_cobranca)
+            if titulo is None or titulo.status in ("Cancelado", "Renegociado"):
+                continue
+            if inscricao.token_cancelamento and _associado_da_pessoa(db, id_pessoa):
+                recados.append("A inscrição foi feita pelo site, sem conferir a identidade, e a cobrança dela não mudou: se foi a própria pessoa, cancele e refaça a inscrição pelo painel.")
+                continue
+            if reembolso_cancelamento.valor_pago(db, titulo) > 0:
+                recados.append("Esta pessoa já pagou a inscrição (ou uma parte), e a cobrança não mudou: trate a devolução com a tesouraria.")
+                continue
+            novo_valor = (titulo.valor_original * (Decimal("100") - depois) / (Decimal("100") - antes)).quantize(Decimal("0.01"))
+            encerrar_cobranca(titulo)
+            inscricao.id_titulo_cobranca = None
+            nova = gerar_titulo_inscricao(db, evento=evento, inscricao=inscricao, id_pessoa=id_pessoa, valor=novo_valor)
+            recados.append(f"A cobrança desta pessoa passou para {reais(nova.valor_original)}." if nova else "A cobrança desta pessoa foi cancelada.")
+    atualizar_situacao_dos_associados(db, inscricoes)
+    return isencao, " ".join(recados)
 
 
 def encerrar_cobranca(titulo: TituloFinanceiro) -> None:
