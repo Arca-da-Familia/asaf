@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { urlArquivo, type TituloDetalhado } from '@/lib/api'
 import { formatarData, formatarDia } from '@/lib/datas'
 import { formatarReais } from '@/lib/lugares-da-visao-geral'
-import { ehEntrada } from '@/lib/titulos'
+import { ehEntrada, useEhCelular } from '@/lib/titulos'
 import { cn } from '@/lib/utils'
 
 function Dado({ rotulo, children }: { rotulo: string; children: ReactNode }) {
@@ -44,6 +44,44 @@ export function DetalheDoTitulo({
   const entrada = ehEntrada(titulo.tipo_titulo)
   const quem = titulo.associado?.nome ?? titulo.fornecedor?.razao_social
   const auditoria = titulo.auditoria
+  const celular = useEhCelular()
+  const largo = cn('min-h-11 sm:min-h-9', celular && 'w-full')
+  // no computador, logo abaixo do nome do título; no celular, no fim dos dados e na largura toda (como nos dois desenhos)
+  const botoes = titulo.pode_dar_baixa &&
+    (aoDarBaixa || aoVerPix || aoUsarCredito) && (
+      <div className="flex flex-wrap gap-2">
+        {aoDarBaixa && (
+          <Button type="button" onClick={aoDarBaixa} className={largo}>
+            <Check aria-hidden="true" />
+            Dar baixa
+          </Button>
+        )}
+        {entrada && aoVerPix && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={aoVerPix}
+            className={largo}
+          >
+            <QrCode aria-hidden="true" />
+            {celular ? 'Ver Pix (copia e cola)' : 'Ver Pix'}
+          </Button>
+        )}
+        {entrada &&
+          aoUsarCredito &&
+          titulo.associado &&
+          titulo.credito_disponivel > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={aoUsarCredito}
+              className={largo}
+            >
+              Aplicar crédito
+            </Button>
+          )}
+      </div>
+    )
   return (
     <article className="flex flex-col gap-5">
       {/* como no desenho do título aberto: as etiquetas, a descrição e quem à esquerda; o valor grande à direita (verde no que entra) */}
@@ -77,44 +115,7 @@ export function DetalheDoTitulo({
         </p>
       </header>
 
-      {titulo.pode_dar_baixa && (aoDarBaixa || aoVerPix || aoUsarCredito) && (
-        <div className="flex flex-wrap gap-2">
-          {aoDarBaixa && (
-            <Button
-              type="button"
-              onClick={aoDarBaixa}
-              className="min-h-11 sm:min-h-9"
-            >
-              <Check aria-hidden="true" />
-              Dar baixa
-            </Button>
-          )}
-          {entrada && aoVerPix && (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={aoVerPix}
-              className="min-h-11 sm:min-h-9"
-            >
-              <QrCode aria-hidden="true" />
-              Ver Pix
-            </Button>
-          )}
-          {entrada &&
-            aoUsarCredito &&
-            titulo.associado &&
-            titulo.credito_disponivel > 0 && (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={aoUsarCredito}
-                className="min-h-11 sm:min-h-9"
-              >
-                Usar crédito ({formatarReais(titulo.credito_disponivel)})
-              </Button>
-            )}
-        </div>
-      )}
+      {!celular && botoes}
 
       <dl
         className={cn(
@@ -179,6 +180,8 @@ export function DetalheDoTitulo({
           depois do pagamento. O Conselho Fiscal vê esta marca na Auditoria.
         </p>
       )}
+
+      {celular && botoes}
 
       <section aria-labelledby={`baixas-${titulo.id_titulo}`}>
         <h3

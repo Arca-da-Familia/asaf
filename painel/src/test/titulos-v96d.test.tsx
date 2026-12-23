@@ -537,6 +537,23 @@ describe('a página do título', () => {
     },
   )
 
+  it('no celular, os botões ficam no fim dos dados, com "Ver Pix (copia e cola)"', async () => {
+    ehCelular = true
+    desenhar('/financeiro/titulos/7')
+    const nota = await screen.findByText('Nota fiscal')
+    const baixar = screen.getByRole('button', { name: 'Dar baixa' })
+    const pix = screen.getByRole('button', { name: 'Ver Pix (copia e cola)' })
+    for (const [antes, depois] of [
+      [nota, baixar],
+      [baixar, pix],
+      [pix, screen.getByRole('region', { name: 'Baixas' })],
+    ] as const)
+      expect(
+        antes.compareDocumentPosition(depois) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy()
+  })
+
   it('a baixa estornada não usa o vermelho, que é só de atraso e de erro', async () => {
     vi.mocked(api.obterTitulo).mockResolvedValue(
       tituloDetalhado({
@@ -563,14 +580,14 @@ describe('a página do título', () => {
     expect(estornada).not.toHaveClass('text-destructive')
   })
 
-  it('"Usar crédito" só aparece quando o associado tem crédito', async () => {
+  it('"Aplicar crédito" só aparece quando o associado tem crédito', async () => {
     const { unmount } = desenhar('/financeiro/titulos/7')
     expect(
       await screen.findByRole('button', { name: 'Dar baixa' }),
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Ver Pix' })).toBeInTheDocument()
     expect(
-      screen.queryByRole('button', { name: /Usar crédito/ }),
+      screen.queryByRole('button', { name: /crédito/ }),
     ).not.toBeInTheDocument()
     unmount()
 
@@ -579,9 +596,7 @@ describe('a página do título', () => {
     )
     desenhar('/financeiro/titulos/7')
     expect(
-      await screen.findByRole('button', {
-        name: /^Usar crédito \(R\$\s25,00\)$/,
-      }),
+      await screen.findByRole('button', { name: 'Aplicar crédito' }),
     ).toBeInTheDocument()
   })
 
@@ -645,7 +660,9 @@ describe('a janela da baixa (computador)', () => {
       { id_credito: 2, valor: 25, origem: 'Pagou a mais em fevereiro' },
     ] as Awaited<ReturnType<typeof api.listarCreditosAssociado>>)
     desenhar('/financeiro/titulos/7')
-    await u.click(await screen.findByRole('button', { name: /Usar crédito/ }))
+    await u.click(
+      await screen.findByRole('button', { name: 'Aplicar crédito' }),
+    )
     const janela = await screen.findByRole('alertdialog')
     const aba = within(janela).getByRole('tab', {
       name: /^Usar crédito · R\$\s25,00$/,
@@ -870,6 +887,18 @@ describe('a tela da baixa (celular)', () => {
     expect(
       screen.queryByRole('button', { name: 'Usar crédito' }),
     ).not.toBeInTheDocument()
+    // os campos na ordem do desenho do celular: valor, forma, conta, data e, por último, o comprovante
+    const campos = [
+      'Valor pago (R$) *',
+      'Forma de pagamento *',
+      'Conta que recebeu *',
+      'Data (vazia = hoje)',
+      'Destinação (centro de custo)',
+      'Comprovante (opcional)',
+    ].map((rotulo) => screen.getByLabelText(rotulo))
+    expect(
+      Array.from(container.querySelectorAll('form input, form select')),
+    ).toEqual(campos)
     // o botão de confirmar é o último campo do formulário (no fim, longe da borda de baixo)
     const botoes = screen.getAllByRole('button')
     const confirmar = screen.getByRole('button', { name: 'Confirmar baixa' })

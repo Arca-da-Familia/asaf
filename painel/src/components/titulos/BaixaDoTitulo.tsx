@@ -234,6 +234,43 @@ export function FormularioDaBaixa({
           valor !== null && Number(valor) > titulo.saldo_devedor
         const ocupado = form.formState.isSubmitting || baixar.isPending
         const id = `baixa-${titulo.id_titulo}`
+        // na janela, a data e depois a conta; na tela do celular, a conta e depois a data (a ordem de cada desenho)
+        const campoDaData = (
+          <Campo
+            id={`${id}-data`}
+            rotulo="Data (vazia = hoje)"
+            erro={erros.data_competencia?.message}
+          >
+            <input
+              id={`${id}-data`}
+              type="date"
+              {...form.register('data_competencia')}
+              className={CAMPO}
+            />
+          </Campo>
+        )
+        const campoDaConta = (
+          <Campo
+            id={`${id}-conta`}
+            rotulo={
+              entrada ? 'Conta que recebeu *' : 'De onde saiu o dinheiro *'
+            }
+            erro={erros.id_conta_contabil_contrapartida?.message}
+          >
+            <select
+              id={`${id}-conta`}
+              {...form.register('id_conta_contabil_contrapartida')}
+              className={CAMPO}
+            >
+              <option value="">Conta de banco ou caixa…</option>
+              {contasDeDinheiro.map((c) => (
+                <option key={c.id_conta} value={c.id_conta}>
+                  {c.codigo_contabil} — {c.descricao_conta}
+                </option>
+              ))}
+            </select>
+          </Campo>
+        )
         return (
           <>
             <Campo
@@ -268,38 +305,8 @@ export function FormularioDaBaixa({
                 ))}
               </select>
             </Campo>
-            <Campo
-              id={`${id}-data`}
-              rotulo="Data (vazia = hoje)"
-              erro={erros.data_competencia?.message}
-            >
-              <input
-                id={`${id}-data`}
-                type="date"
-                {...form.register('data_competencia')}
-                className={CAMPO}
-              />
-            </Campo>
-            <Campo
-              id={`${id}-conta`}
-              rotulo={
-                entrada ? 'Conta que recebeu *' : 'De onde saiu o dinheiro *'
-              }
-              erro={erros.id_conta_contabil_contrapartida?.message}
-            >
-              <select
-                id={`${id}-conta`}
-                {...form.register('id_conta_contabil_contrapartida')}
-                className={CAMPO}
-              >
-                <option value="">Conta de banco ou caixa…</option>
-                {contasDeDinheiro.map((c) => (
-                  <option key={c.id_conta} value={c.id_conta}>
-                    {c.codigo_contabil} — {c.descricao_conta}
-                  </option>
-                ))}
-              </select>
-            </Campo>
+            {naPagina ? campoDaConta : campoDaData}
+            {naPagina ? campoDaData : campoDaConta}
             <Campo
               id={`${id}-destinacao`}
               rotulo="Destinação (centro de custo)"
