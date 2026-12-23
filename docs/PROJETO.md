@@ -7,9 +7,9 @@
 ## Status atual
 
 - Fase: Execução
-- % concluído: ~15% (no marco de 01/01/2027, 2 das 13 versões do básico estão no ar; as FASES 0 a 8 já foram concluídas)
+- % concluído: ~23% (no marco de 01/01/2027, 3 das 13 versões do básico estão no ar; as FASES 0 a 8 já foram concluídas)
 - Próximo marco: Entrada em uso — era 01/01/2027; adiada, data nova a definir pelo Presidente
-- Atrasos / alertas: cerca de 20 dias (de 26/11 a 22/12 o serviço ficou parado por falta de cota dos agentes de IA); a v9.6s (segurança de acesso) está pronta para a homologação; faltam 15 das 23 decisões da rodada 10 do desenho
+- Atrasos / alertas: cerca de 20 dias (de 26/11 a 22/12 o serviço ficou parado por falta de cota dos agentes de IA); a v9.6s (segurança de acesso) entrou no ar em 23/12/2026; faltam 15 das 23 decisões da rodada 10 do desenho
 - IDP: a medir | IDC: a medir (as tarefas ainda não têm estimativa em horas; passam a ter quando o backlog for para as issues do GitHub)
 
 ## Termo de abertura
@@ -56,7 +56,7 @@ Plano aprovado pelo Presidente em 25/11/2026 (detalhe no `PLANO_PROJETO.md`, ite
 
 | Marco | Entregas | Data prevista | Status |
 |---|---|---|---|
-| Segurança de acesso | v9.6s; v9.6c com as correções do portão | 30/11/2026 | atrasado (v9.6s pronta para a homologação) |
+| Segurança de acesso | v9.6s; v9.6c com as correções do portão | 30/11/2026 | atrasado (v9.6s no ar em 23/12/2026; v9.6c em correção) |
 | Cargos e Títulos | v9.6t (cargos); v9.6d (Títulos); defeitos de dinheiro já achados | 06/12/2026 | em andamento |
 | Cobrança e exercício | v9.6e, v9.6h, a parte da v9.6m que põe o lançamento no ano pela data | 13/12/2026 | a fazer |
 | Compras e rotinas | v9.6f, v9.6g, v9.6i | 20/12/2026 | a fazer |
