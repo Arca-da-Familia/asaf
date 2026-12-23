@@ -72,6 +72,20 @@ def evento_do_contexto(db: Session, contexto_tipo: str, id_contexto: int) -> Opt
     return None
 
 
+def evento_ja_aconteceu(evento: Evento, agora: Optional[datetime] = None) -> bool:
+    """Passou do fim do evento (ou do início, se não tem fim): não se inscreve mais por fora."""
+    fim = evento.data_hora_fim or evento.data_hora_inicio
+    return fim is not None and fim < (agora or datetime.utcnow())
+
+
+def encerrado_para_o_inscrito(evento: Evento) -> bool:
+    """Depois que o evento aconteceu, o link do e-mail não cancela nem confirma mais nada: a página e o servidor usam esta mesma conta. O evento que a ASAF cancelou não aconteceu:
+    quem pagou pode usar o link para receber de volta mesmo depois da data."""
+    if evento.status == STATUS_EVENTO_CANCELADO:
+        return False
+    return evento.status == STATUS_EVENTO_REALIZADO or evento_ja_aconteceu(evento)
+
+
 def travar_evento(db: Session, contexto_tipo: str, id_contexto: int) -> Optional[Evento]:
     """Uma mudança de inscrição por vez em cada evento: segura a linha do evento até o fim da operação e devolve o evento relido (vaga, cupom, cobrança e devolução são
     decididos com o que está gravado agora). O SQLite dos testes ignora a trava; no Postgres ela vale. `None` se o contexto não é de evento."""

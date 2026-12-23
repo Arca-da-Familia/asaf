@@ -34,7 +34,7 @@ from app.services.catalogos import validar_codigo_em_catalogo
 from app.services.documentos_verificacao import exigir_texto_sem_dado_pessoal
 from app.services.projetos import associado_do_usuario_ou_403
 from app.services.protecao_publica import gerar_codigo_checkin, gerar_token_cancelamento
-from app.services.status_do_evento import exigir_evento_aceita_inscricao, sem_fuso, tem_inscritos_ativos
+from app.services.status_do_evento import evento_ja_aconteceu, exigir_evento_aceita_inscricao, sem_fuso, tem_inscritos_ativos
 from app.config_cache import obter_configuracao
 
 TIPO_PAPEL_PARTICIPANTE_EXTERNO = "participante_externo"
@@ -427,12 +427,6 @@ def listar_cotas(db: Session, *, contexto_tipo: str, id_contexto: int) -> list[C
 # INSCRIÇÃO PÚBLICA COM DEDUPLICAÇÃO (v4.6) - formulário do site, sem login. Rate limiting e
 # honeypot são checados no router (antes de chegar aqui); aqui é regra de negócio pura.
 # ==========================================
-def evento_ja_aconteceu(evento: Evento, agora: Optional[datetime] = None) -> bool:
-    """Passou do fim do evento (ou do início, se não tem fim): não se inscreve mais por fora."""
-    fim = evento.data_hora_fim or evento.data_hora_inicio
-    return fim is not None and fim < (agora or datetime.utcnow())
-
-
 def _texto_email_confirmacao(db: Session, *, evento: Evento, codigo_checkin: str, token_cancelamento: str, status: str) -> str:
     # v5.5c - o link leva à página `/cancelar-inscricao/` do site (config `URL_BASE_SITE_PUBLICO`, depois a variável de ambiente, depois o site de produção)
     linha_cancelamento = f"Para cancelar sua inscrição, acesse: {link_para_cancelar_inscricao(db, token_cancelamento)}"

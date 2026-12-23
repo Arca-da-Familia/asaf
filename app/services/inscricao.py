@@ -141,11 +141,13 @@ def confirmar_por_token(db: Session, *, token_cancelamento: str) -> Inscricao:
         raise HTTPException(status_code=400, detail="Você ainda está na lista de espera: se uma vaga abrir e chegar a sua vez, você recebe um e-mail.")
     if inscricao.status not in _TRANSICOES_VALIDAS or CONFIRMADO not in _TRANSICOES_VALIDAS[inscricao.status]:
         raise HTTPException(status_code=400, detail=f"Não é possível confirmar uma inscrição com status '{inscricao.status}'.")
-    from app.services.status_do_evento import evento_do_contexto
+    from app.services.status_do_evento import encerrado_para_o_inscrito, evento_do_contexto
 
     evento_da_inscricao = evento_do_contexto(db, inscricao.contexto_tipo, inscricao.id_contexto)
     if evento_da_inscricao is not None and evento_da_inscricao.status == "Cancelado":
         raise HTTPException(status_code=400, detail="Este evento foi cancelado: não há mais o que confirmar.")
+    if evento_da_inscricao is not None and encerrado_para_o_inscrito(evento_da_inscricao):
+        raise HTTPException(status_code=400, detail="Este evento já aconteceu: não há mais o que confirmar.")
     _trocar_status(db, inscricao, CONFIRMADO)
     inscricao.prazo_confirmacao = None
     db.commit()
@@ -166,7 +168,7 @@ def resumo_publico_da_inscricao(db: Session, inscricao: Inscricao) -> dict:
     """O mesmo resumo, para quem já provou ser dono da inscrição (o link secreto da v5.5c ou a conta de visitante da v5.6b): o evento, o primeiro nome, a situação e o que dá para fazer."""
     from app.models.eventos import Evento, SessaoEvento
     from app.models.pessoas import Pessoa
-    from app.services.eventos import evento_ja_aconteceu
+    from app.services.status_do_evento import encerrado_para_o_inscrito
 
     sessao = None
     if inscricao.contexto_tipo == "SessaoEvento":
@@ -175,7 +177,7 @@ def resumo_publico_da_inscricao(db: Session, inscricao: Inscricao) -> dict:
     else:
         evento = db.query(Evento).filter(Evento.id_evento == inscricao.id_contexto).first()
     pessoa = db.query(Pessoa).filter(Pessoa.id_pessoa == inscricao.id_pessoa).first()
-    encerrado = bool(evento and evento_ja_aconteceu(evento))
+    encerrado = bool(evento and encerrado_para_o_inscrito(evento))
     transicoes = _TRANSICOES_VALIDAS.get(inscricao.status, set())
     return {
         "status": inscricao.status,

@@ -534,6 +534,41 @@ def test_e07c_clique_duplo_no_cancelar_gera_um_reembolso_so(client, auth_headers
     assert [r[0] for r in _reembolsos_de(db, id_titulo)] == segunda, "dois cliques geraram dois títulos de reembolso para um pagamento só"
 
 
+def test_e08_depois_do_evento_realizado_o_link_nao_gera_reembolso(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    r = client.put(f"/api/eventos/{id_evento}/reembolso-config", json={"prazo_cancelamento_horas": 24, "percentual_reembolso_cancelamento": 50}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    insc = _inscrever(client, id_evento).json()
+    id_titulo = _insc(db, insc["id_inscricao"]).id_titulo
+    _baixar(client, auth_headers, id_titulo, 100, caixa)
+    # simula o tempo: o evento foi ontem (a data de início passa a ser 1 dia atrás) e a secretaria o marcou como realizado
+    db.rollback()
+    db.query(Evento).filter(Evento.id_evento == id_evento).update({Evento.data_hora_inicio: datetime.utcnow() - timedelta(days=1)})
+    db.commit()
+    r = client.post(f"/api/eventos/{id_evento}/status", json={"status": "Realizado"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    resumo = client.get(f"/api/publico/inscricoes/{insc['token_cancelamento']}", headers=_ip()).json()
+    cancelamento = _cancelar_pelo_link(client, insc["token_cancelamento"])
+    assert cancelamento.status_code == 400 and "já aconteceu" in cancelamento.json()["detail"], "o evento já aconteceu: o link não pode gerar devolução"
+    assert resumo["pode_cancelar"] is False and resumo["pode_confirmar"] is False  # a página e o servidor dizem a mesma coisa
+    assert client.post(f"/api/publico/inscricoes/{insc['token_cancelamento']}/confirmar", headers=_ip()).status_code == 400
+    assert _reembolsos_de(db, id_titulo) == []
+
+
+def test_e08_evento_cancelado_pela_asaf_ainda_devolve_depois_da_data(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    insc = _inscrever(client, id_evento).json()
+    _baixar(client, auth_headers, _insc(db, insc["id_inscricao"]).id_titulo, 100, caixa)
+    assert client.post(f"/api/eventos/{id_evento}/status", json={"status": "Cancelado", "motivo": "Cancelado pela ASAF"}, headers=auth_headers).status_code == 200
+    db.query(Evento).filter(Evento.id_evento == id_evento).update({Evento.data_hora_inicio: datetime.utcnow() - timedelta(days=1)})  # a data passou, e o evento não aconteceu
+    db.commit()
+    resumo = client.get(f"/api/publico/inscricoes/{insc['token_cancelamento']}", headers=_ip()).json()
+    assert resumo["pode_cancelar"] is True and resumo["evento_encerrado"] is False
+    assert float(_cancelar_pelo_link(client, insc["token_cancelamento"]).json()["reembolso"]["valor"]) == 100.0
+
+
 def _centro(client, auth_headers, nome, id_evento=None):
     corpo = {"codigo": f"P1D-{uuid.uuid4().hex[:6]}", "nome": nome}
     if id_evento is not None:

@@ -229,7 +229,7 @@ def promover_proximo_da_espera(db: Session, *, contexto_tipo: str, id_contexto: 
     if not servico_status_do_evento.evento_em_andamento_normal(db, contexto_tipo, id_contexto):
         return None  # v5.5d - evento cancelado, adiado ou realizado: a vaga que abre não chama ninguém da fila
     evento = servico_status_do_evento.evento_do_contexto(db, contexto_tipo, id_contexto)
-    if evento is not None and (evento.data_hora_fim or evento.data_hora_inicio) < datetime.utcnow():
+    if evento is not None and servico_status_do_evento.evento_ja_aconteceu(evento):
         return None  # o evento já aconteceu: ninguém é chamado (nem cobrado) para ele
     proximo = (
         db.query(Inscricao)
@@ -346,7 +346,9 @@ def _cancelar_na_mesma_operacao(db: Session, *, token_cancelamento: str) -> tupl
     contexto = db.query(Inscricao.contexto_tipo, Inscricao.id_contexto).filter(Inscricao.token_cancelamento == token_cancelamento).first()
     if contexto is None:
         raise HTTPException(status_code=404, detail="Link de cancelamento inválido.")
-    servico_status_do_evento.travar_evento(db, *contexto)
+    evento = servico_status_do_evento.travar_evento(db, *contexto)
+    if evento is not None and servico_status_do_evento.encerrado_para_o_inscrito(evento):
+        raise HTTPException(status_code=400, detail="Este evento já aconteceu: a inscrição não pode mais ser cancelada por este link. Se precisar, fale com a secretaria da ASAF.")
     alvo = db.query(Inscricao).filter(Inscricao.token_cancelamento == token_cancelamento).populate_existing().one()
     status_anterior, contexto_tipo, id_contexto, categoria_cota = alvo.status, alvo.contexto_tipo, alvo.id_contexto, alvo.categoria_cota
 
