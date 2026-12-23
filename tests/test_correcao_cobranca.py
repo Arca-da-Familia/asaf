@@ -543,3 +543,25 @@ def test_c8_so_a_tesouraria_gera_cobranca_e_mexe_em_plano_isencao_e_campanha(cli
         cabecalho = _headers(_criar_usuario_com_permissao(db, permissao))
         assert [client.request(metodo, rota, json=corpo, headers=cabecalho).status_code for metodo, rota, corpo in escritas] == [403] * len(escritas), permissao
     assert [client.request(metodo, rota, json=corpo).status_code for metodo, rota, corpo in escritas] == [401] * len(escritas)
+
+
+def test_c5_na_juncao_de_cadastros_a_parcela_nao_e_outra_mensalidade(client, auth_headers, db):
+    """O semestre renegociado de um cadastro e a mensalidade pendente do outro são o mesmo mês: fica o renegociado, e as parcelas dele não contam."""
+    from app.models.financeiro import NegociacaoDivida, TituloFinanceiro
+    from tests.test_qualidade_cadastro import _dois_associados, _juntar, _plano as _plano_direto, _titulo
+
+    antigo, novo, id_fila = _dois_associados(client, db, "Parcelado")
+    original = _titulo(db, antigo.id_associado, "Renegociado", "2026-07", _plano_direto(db), competencia_fim="2026-12")
+    negociacao = NegociacaoDivida(id_associado=antigo.id_associado, valor_total=30, quantidade_parcelas=2, termo="Termo de teste")
+    db.add(negociacao)
+    db.commit()
+    parcelas = [_titulo(db, antigo.id_associado, "Pendente", "2026-07", None, competencia_fim="2026-12") for _ in range(2)]
+    db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo.in_(parcelas)).update({"id_negociacao_parcela": negociacao.id_negociacao})
+    db.commit()
+    repetida = _titulo(db, novo.id_associado, "Pendente", "2026-11", _plano_direto(db))
+
+    r = _juntar(client, auth_headers, antigo, novo, id_fila, "Parcelado N. da Silva")
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    status = {t.id_titulo: t.status for t in db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo.in_([original, repetida, *parcelas]))}
+    assert status == {original: "Renegociado", repetida: "Cancelado", **{p: "Pendente" for p in parcelas}}
