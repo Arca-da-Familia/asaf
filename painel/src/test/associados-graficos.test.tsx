@@ -227,8 +227,8 @@ describe('Gráficos dos associados (v9.5h)', () => {
     const escondida = within(quadro).getByRole('table', {
       name: 'Tamanho do quadro',
     })
-    expect(escondida).toHaveClass('sr-only')
-    expect(escondida).not.toHaveClass('w-full')
+    // quem esconde é a caixa: na tabela, o sr-only não vale para a largura e a página rolaria de lado
+    expect(escondida.parentElement).toHaveClass('sr-only')
     await u.click(within(quadro).getByRole('button', { name: 'Ver em tabela' }))
     const tabela = within(quadro).getByRole('table', {
       name: 'Tamanho do quadro',
