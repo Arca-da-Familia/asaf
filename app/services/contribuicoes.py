@@ -300,7 +300,8 @@ def reconhecer_receita_diferida_do_mes(db: Session, *, competencia: str, avisos:
         TituloFinanceiro.valor_original > TituloFinanceiro.saldo_devedor,
         TituloFinanceiro.competencia <= competencia,
     )
-    blocos = db.query(TituloFinanceiro).filter(*filtro).order_by(TituloFinanceiro.id_titulo).all()
+    # as linhas ficam seguras até o fim (o título antes do exercício, a mesma ordem do estorno): quem está estornando o pagamento termina antes
+    blocos = db.query(TituloFinanceiro).filter(*filtro).order_by(TituloFinanceiro.id_titulo).with_for_update().populate_existing().all()
     if not blocos:
         return []
     feitos: dict[int, dict[str, Decimal]] = {}

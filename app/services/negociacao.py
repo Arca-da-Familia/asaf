@@ -40,8 +40,10 @@ def negociar_divida(
     if not associado:
         raise HTTPException(status_code=404, detail="Associado não encontrado.")
 
+    # as linhas ficam seguras até o fim: o pagamento que está entrando termina antes, e a negociação já vê o saldo que ele deixou
     titulos_originais = (
-        db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo.in_(ids_titulos_originais)).order_by(TituloFinanceiro.id_titulo).all()
+        db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo.in_(ids_titulos_originais)).order_by(TituloFinanceiro.id_titulo)
+        .with_for_update().populate_existing().all()
     )
     if len(titulos_originais) != len(set(ids_titulos_originais)):
         raise HTTPException(status_code=404, detail="Um ou mais títulos não foram encontrados.")
