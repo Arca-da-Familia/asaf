@@ -29,7 +29,7 @@ from app.auditoria import registrar_auditoria
 from app.models.associados import Associado
 from app.models.core import AuditLog, Usuario
 from app.models.financeiro import (
-    CentroDeCusto, CreditoAssociado, Exercicio, Fornecedor, LancamentoContabil, NegociacaoDivida, PlanoDeContas, PlanoDeContribuicao,
+    CentroDeCusto, CreditoAssociado, Fornecedor, LancamentoContabil, NegociacaoDivida, PlanoDeContas, PlanoDeContribuicao,
     TituloFinanceiro,
 )
 from app.schemas.financeiro import BaixarTitulo
@@ -60,14 +60,27 @@ class ResultadoDaBaixa:
     excedente: Decimal
 
 
-def aplicar_baixa(db: Session, *, exercicio: Exercicio, titulo: TituloFinanceiro, dados: BaixarTitulo, id_usuario: Optional[int]) -> ResultadoDaBaixa:
-    """Dá a baixa (total ou parcial) de `titulo`: muda o saldo, cria o lançamento em partida dobrada e, se pagou a mais, o crédito do associado. Recusa
-    com a mesma mensagem de sempre (título pago, renegociado, conta errada, comprovante que falta). Não confirma a transação."""
+def titulo_travado(db: Session, id_titulo: int) -> Optional[TituloFinanceiro]:
+    """O título com a linha segura até o fim da transação: dois pagamentos ao mesmo tempo passam um de cada vez, e o segundo já vê o saldo do primeiro."""
+    return db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == id_titulo).with_for_update().populate_existing().first()
+
+
+def exigir_titulo_em_aberto(titulo: TituloFinanceiro) -> None:
+    """Só o título com dívida em aberto recebe pagamento (baixa, crédito, Pix)."""
     if titulo.status == "Pago":
         raise HTTPException(status_code=400, detail="Este título já está totalmente pago.")
     if titulo.status == "Renegociado":
         # a dívida passou para as parcelas da negociação: pagar o original cobraria duas vezes
         raise HTTPException(status_code=400, detail="Este título foi renegociado: a dívida passou para as parcelas da negociação. Dê a baixa nas parcelas.")
+    if titulo.status == "Cancelado":
+        raise HTTPException(status_code=400, detail="Este título foi cancelado e não recebe pagamento. Se o dinheiro entrou mesmo, lance um título novo e dê a baixa nele.")
+
+
+def aplicar_baixa(db: Session, *, titulo: TituloFinanceiro, dados: BaixarTitulo, id_usuario: Optional[int]) -> ResultadoDaBaixa:
+    """Dá a baixa (total ou parcial) de `titulo`: muda o saldo, cria o lançamento em partida dobrada e, se pagou a mais, o crédito do associado. Recusa
+    com a mesma mensagem de sempre (título pago, renegociado, cancelado, conta errada, comprovante que falta). O exercício é o do ano da data da baixa
+    (`contabilidade.criar_lancamento`). Não confirma a transação."""
+    exigir_titulo_em_aberto(titulo)
     excedente = Decimal("0")
     conta_adiantamento = None
     if dados.valor_pago > titulo.saldo_devedor:
@@ -121,7 +134,7 @@ def aplicar_baixa(db: Session, *, exercicio: Exercicio, titulo: TituloFinanceiro
             partidas.append((conta_adiantamento.id_conta, contabilidade.CREDITO, excedente, dados.id_centro_custo))
 
     lancamento = contabilidade.criar_lancamento(
-        db, exercicio=exercicio, historico=f"Baixa do título #{titulo.id_titulo} — {titulo.descricao}",
+        db, historico=f"Baixa do título #{titulo.id_titulo} — {titulo.descricao}",
         tipo_origem="BAIXA_TITULO", partidas=partidas, id_titulo=titulo.id_titulo,
         id_usuario=id_usuario, forma_pagamento=dados.forma_pagamento,
         data_competencia=dados.data_competencia, comprovante=dados.comprovante,
@@ -152,11 +165,10 @@ def lancar_e_baixar(
     """Grava o título novo e dá a baixa dele numa transação só, com as duas entradas da Auditoria (`BAIXA_TITULO` e `REGISTRAR_SAIDA` ou
     `REGISTRAR_ENTRADA`). Qualquer recusa ou falha no meio desfaz tudo. `baixa` são os campos de `BaixarTitulo` (sem o `id_titulo`, que nasce aqui)."""
     try:
-        exercicio = contabilidade.exigir_exercicio_aberto(db)
         db.add(titulo)
         db.flush()
         dados_baixa = BaixarTitulo(id_titulo=titulo.id_titulo, **baixa)
-        resultado = aplicar_baixa(db, exercicio=exercicio, titulo=titulo, dados=dados_baixa, id_usuario=usuario.id_usuario)
+        resultado = aplicar_baixa(db, titulo=titulo, dados=dados_baixa, id_usuario=usuario.id_usuario)
         registrar_auditoria(
             db, usuario, TABELA_DOS_LANCAMENTOS, ACAO_BAIXA, id_registro_afetado=resultado.lancamento.id_lancamento,
             dados_depois=dados_da_baixa_para_auditoria(titulo, resultado.lancamento, dados_baixa.valor_pago, resultado.excedente),
