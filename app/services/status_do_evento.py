@@ -71,6 +71,15 @@ def evento_do_contexto(db: Session, contexto_tipo: str, id_contexto: int) -> Opt
     return None
 
 
+def travar_evento(db: Session, contexto_tipo: str, id_contexto: int) -> Optional[Evento]:
+    """Uma mudança de inscrição por vez em cada evento: segura a linha do evento até o fim da operação e devolve o evento relido (vaga, cupom, cobrança e devolução são
+    decididos com o que está gravado agora). O SQLite dos testes ignora a trava; no Postgres ela vale. `None` se o contexto não é de evento."""
+    evento = evento_do_contexto(db, contexto_tipo, id_contexto)
+    if evento is None:
+        return None
+    return db.query(Evento).filter(Evento.id_evento == evento.id_evento).populate_existing().with_for_update().one()
+
+
 def evento_em_andamento_normal(db: Session, contexto_tipo: str, id_contexto: int) -> bool:
     """Falso só quando o contexto é de um evento que NÃO está Programado (cancelado, adiado, realizado): aí a fila de espera não anda e o prazo de confirmação não vence."""
     evento = evento_do_contexto(db, contexto_tipo, id_contexto)

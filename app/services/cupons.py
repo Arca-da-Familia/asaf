@@ -51,12 +51,9 @@ def listar_cupons(db: Session, *, contexto_tipo: str, id_contexto: int) -> list[
     )
 
 
-def validar_e_aplicar_cupom(db: Session, *, contexto_tipo: str, id_contexto: int, codigo: str, valor_base: Decimal) -> tuple[Decimal, CupomDesconto]:
+def obter_cupom_valido(db: Session, *, contexto_tipo: str, id_contexto: int, codigo: str) -> CupomDesconto:
     """Valida o cupom contra o contexto certo (um cupom do evento X nunca serve pro evento Y,
-    mesmo que o código coincida) e devolve (valor_com_desconto, cupom) - o incremento de
-    `usos_atuais` é um UPDATE atômico condicionado (mesmo padrão de `app/services/vagas.py::
-    reservar_vaga`: `WHERE usos_atuais < limite_uso`), nunca um SELECT-conta-depois-UPDATE que
-    teria brecha de corrida sob dois usos simultâneos do último cupom disponível."""
+    mesmo que o código coincida), sem gastar uso nenhum: serve também para quem vai para a lista de espera."""
     agora = datetime.utcnow()
     cupom = (
         db.query(CupomDesconto)
@@ -72,20 +69,27 @@ def validar_e_aplicar_cupom(db: Session, *, contexto_tipo: str, id_contexto: int
         raise HTTPException(status_code=400, detail="Este cupom ainda não está vigente.")
     if cupom.data_vigencia_fim and agora > cupom.data_vigencia_fim:
         raise HTTPException(status_code=400, detail="Este cupom expirou.")
+    if cupom.limite_uso is not None and cupom.usos_atuais >= cupom.limite_uso:
+        raise HTTPException(status_code=400, detail="Este cupom já atingiu o limite de usos.")
+    return cupom
 
+
+def validar_e_aplicar_cupom(db: Session, *, contexto_tipo: str, id_contexto: int, codigo: str, valor_base: Decimal) -> tuple[Decimal, CupomDesconto]:
+    """Valida o cupom (`obter_cupom_valido`), gasta um uso e devolve (valor_com_desconto, cupom). Não
+    grava: o uso vale junto com a inscrição e a cobrança, ou não vale. O incremento de `usos_atuais` é um UPDATE atômico condicionado (mesmo padrão de `app/services/vagas.py::
+    reservar_vaga`: `WHERE usos_atuais < limite_uso`), nunca um SELECT-conta-depois-UPDATE que
+    teria brecha de corrida sob dois usos simultâneos do último cupom disponível."""
+    cupom = obter_cupom_valido(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, codigo=codigo)
     if cupom.limite_uso is not None:
         atualizadas = db.query(CupomDesconto).filter(
             CupomDesconto.id_cupom == cupom.id_cupom, CupomDesconto.usos_atuais < CupomDesconto.limite_uso,
         ).update({CupomDesconto.usos_atuais: CupomDesconto.usos_atuais + 1}, synchronize_session=False)
         if atualizadas == 0:
-            db.rollback()
             raise HTTPException(status_code=400, detail="Este cupom já atingiu o limite de usos.")
     else:
         db.query(CupomDesconto).filter(CupomDesconto.id_cupom == cupom.id_cupom).update(
             {CupomDesconto.usos_atuais: CupomDesconto.usos_atuais + 1}, synchronize_session=False,
         )
-    db.commit()
-    db.refresh(cupom)
 
     if cupom.tipo_desconto == TIPO_DESCONTO_PERCENTUAL:
         valor_final = valor_base * (Decimal("100") - cupom.valor_desconto) / Decimal("100")

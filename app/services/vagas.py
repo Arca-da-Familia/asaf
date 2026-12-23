@@ -13,6 +13,7 @@ Cota por categoria (`CotaInscricaoEvento`) é opcional por evento/sessão: exist
 pra um contexto, ELA passa a controlar a vaga de cada categoria; sem nenhuma cota configurada, o
 limite genérico do evento/sessão (`Evento.vagas`/`SessaoEvento.vagas`) vale pra todo mundo, como
 já era desde a v4.5 (só que agora de verdade, não só como metadado)."""
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Optional
@@ -35,6 +36,18 @@ CATEGORIA_ASSOCIADO = "ASSOCIADO"
 CATEGORIA_COMUNIDADE_EXTERNA = "COMUNIDADE_EXTERNA"
 
 _MODELO_POR_CONTEXTO = {"Evento": (Evento, "id_evento"), "SessaoEvento": (SessaoEvento, "id_sessao")}
+
+
+@contextmanager
+def tudo_ou_nada(db: Session):
+    """A vaga, a inscrição, o cupom, a cobrança e a devolução são gravados juntos no fim; se algo é recusado no meio, nada fica. As funções deste módulo que
+    mexem em vaga só preparam a mudança: quem grava é quem abriu este bloco. E-mail, só depois dele."""
+    try:
+        yield
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
 
 
 def categoria_da_pessoa(db: Session, *, id_pessoa: int) -> str:
@@ -62,7 +75,6 @@ def reservar_vaga(db: Session, *, contexto_tipo: str, id_contexto: int, categori
             CotaInscricaoEvento.contexto_tipo == contexto_tipo, CotaInscricaoEvento.id_contexto == id_contexto,
             CotaInscricaoEvento.categoria == categoria, CotaInscricaoEvento.vagas_ocupadas < CotaInscricaoEvento.vagas_limite,
         ).update({CotaInscricaoEvento.vagas_ocupadas: CotaInscricaoEvento.vagas_ocupadas + 1}, synchronize_session=False)
-        db.commit()
         return (atualizadas > 0), categoria
 
     modelo, campo_id = _MODELO_POR_CONTEXTO[contexto_tipo]
@@ -74,7 +86,6 @@ def reservar_vaga(db: Session, *, contexto_tipo: str, id_contexto: int, categori
     atualizadas = db.query(modelo).filter(
         campo_pk == id_contexto, modelo.vagas_ocupadas < modelo.vagas,
     ).update({modelo.vagas_ocupadas: modelo.vagas_ocupadas + 1}, synchronize_session=False)
-    db.commit()
     return (atualizadas > 0), None
 
 
@@ -88,7 +99,6 @@ def liberar_vaga(db: Session, *, contexto_tipo: str, id_contexto: int, categoria
             CotaInscricaoEvento.contexto_tipo == contexto_tipo, CotaInscricaoEvento.id_contexto == id_contexto,
             CotaInscricaoEvento.categoria == categoria_cota, CotaInscricaoEvento.vagas_ocupadas > 0,
         ).update({CotaInscricaoEvento.vagas_ocupadas: CotaInscricaoEvento.vagas_ocupadas - 1}, synchronize_session=False)
-        db.commit()
         return
 
     modelo, campo_id = _MODELO_POR_CONTEXTO[contexto_tipo]
@@ -99,7 +109,6 @@ def liberar_vaga(db: Session, *, contexto_tipo: str, id_contexto: int, categoria
     db.query(modelo).filter(campo_pk == id_contexto, modelo.vagas_ocupadas > 0).update(
         {modelo.vagas_ocupadas: modelo.vagas_ocupadas - 1}, synchronize_session=False,
     )
-    db.commit()
 
 
 def inscrever_com_controle_de_vaga(
@@ -110,23 +119,21 @@ def inscrever_com_controle_de_vaga(
 ) -> Inscricao:
     """Ponto de entrada único pra inscrever alguém respeitando vaga/cota - acima do limite, vira
     LISTA_DE_ESPERA automaticamente, nunca um erro pra quem se inscreve (a pessoa está na fila,
-    não foi recusada)."""
+    não foi recusada). Chamar dentro de `tudo_ou_nada`: a inscrição recusada (já inscrita, pessoa
+    inexistente...) desfaz também a vaga reservada para ela."""
+    evento = servico_status_do_evento.travar_evento(db, contexto_tipo, id_contexto)
+    if evento is not None:
+        servico_status_do_evento.exigir_evento_aceita_inscricao(evento)  # de novo, com o evento já travado: ele pode ter sido cancelado agora
     categoria = categoria_da_pessoa(db, id_pessoa=id_pessoa)
     conseguiu, categoria_cota = reservar_vaga(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria=categoria)
     status_inicial = PRE_INSCRITO if conseguiu else LISTA_DE_ESPERA
-    try:
-        return servico_inscricao.inscrever(
-            db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, id_pessoa=id_pessoa,
-            respostas_formulario=respostas_formulario, codigo_checkin=codigo_checkin,
-            token_cancelamento=token_cancelamento, consentimento_lgpd_versao=consentimento_lgpd_versao,
-            status_inicial=status_inicial, categoria_cota=categoria_cota, identificador_grupo=identificador_grupo,
-            email_da_inscricao=email_da_inscricao,
-        )
-    except HTTPException:
-        # a inscrição foi recusada (já inscrita, pessoa inexistente...): a vaga reservada para ela volta, senão cada tentativa repetida comeria uma vaga
-        if conseguiu:
-            liberar_vaga(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
-        raise
+    return servico_inscricao.inscrever(
+        db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, id_pessoa=id_pessoa,
+        respostas_formulario=respostas_formulario, codigo_checkin=codigo_checkin,
+        token_cancelamento=token_cancelamento, consentimento_lgpd_versao=consentimento_lgpd_versao,
+        status_inicial=status_inicial, categoria_cota=categoria_cota, identificador_grupo=identificador_grupo,
+        email_da_inscricao=email_da_inscricao, gravar=False,
+    )
 
 
 # Quem está nestes status ocupa uma vaga do evento/sessão; lista de espera e cancelado não ocupam.
@@ -137,41 +144,47 @@ def alterar_status_com_controle_de_vaga(db: Session, *, id_inscricao: int, novo_
     """Mudança de status feita por quem opera o painel, com o mesmo controle de vaga do cancelamento por link: quem deixa de ocupar vaga (cancelado,
     volta à lista de espera) a devolve e o próximo da fila é promovido; quem passa a ocupar (cancelado que volta, espera confirmada à mão) só entra
     se houver vaga livre. Sem isto o contador ficava parado (2/2 depois de cancelar) e a fila nunca andava pelo painel."""
-    alvo = db.query(Inscricao).filter(Inscricao.id_inscricao == id_inscricao).first()
+    promovida = None
+    with tudo_ou_nada(db):
+        atualizada, promovida = _alterar_status_na_mesma_operacao(db, id_inscricao=id_inscricao, novo_status=novo_status)
+    _avisar_quem_foi_chamado(db, promovida)
+    return atualizada
+
+
+def _alterar_status_na_mesma_operacao(db: Session, *, id_inscricao: int, novo_status: str) -> tuple[Inscricao, Optional[Inscricao]]:
+    """(a inscrição, quem foi chamado da fila para o lugar dela)"""
+    contexto = db.query(Inscricao.contexto_tipo, Inscricao.id_contexto).filter(Inscricao.id_inscricao == id_inscricao).first()
+    if contexto is not None:
+        servico_status_do_evento.travar_evento(db, *contexto)
+    alvo = db.query(Inscricao).filter(Inscricao.id_inscricao == id_inscricao).populate_existing().first()
     if alvo is None or alvo.contexto_tipo not in _MODELO_POR_CONTEXTO or novo_status not in servico_inscricao._TRANSICOES_VALIDAS.get(alvo.status, set()):
         # inscrição inexistente, de um contexto sem controle de vaga (projeto...) ou transição inválida: o caminho padrão, sem tocar em contador nenhum
-        return servico_inscricao.alterar_status(db, id_inscricao=id_inscricao, novo_status=novo_status)
+        return servico_inscricao.alterar_status(db, id_inscricao=id_inscricao, novo_status=novo_status, gravar=False), None
 
     anterior, contexto_tipo, id_contexto, categoria_cota = alvo.status, alvo.contexto_tipo, alvo.id_contexto, alvo.categoria_cota
     ocupava, vai_ocupar = anterior in _OCUPAM_VAGA, novo_status in _OCUPAM_VAGA
 
-    reservou = False
     if vai_ocupar and not ocupava:
         conseguiu, nova_categoria_cota = reservar_vaga(
             db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria=categoria_da_pessoa(db, id_pessoa=alvo.id_pessoa),
         )
         if not conseguiu:
             raise HTTPException(status_code=400, detail="Não há vaga livre neste evento: a pessoa continua onde estava. Libere uma vaga (cancelando outra inscrição) e tente de novo.")
-        reservou = True
-        categoria_cota = nova_categoria_cota
         alvo.categoria_cota = nova_categoria_cota
-    try:
-        atualizada = servico_inscricao.alterar_status(db, id_inscricao=id_inscricao, novo_status=novo_status)
-    except HTTPException:
-        if reservou:
-            liberar_vaga(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
-        raise
+    atualizada = servico_inscricao.alterar_status(db, id_inscricao=id_inscricao, novo_status=novo_status, gravar=False)
 
+    promovida = None
     if ocupava and not vai_ocupar:
         liberar_vaga(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
-        promover_proximo_da_espera(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
-    return atualizada
+        promovida = promover_proximo_da_espera(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
+    return atualizada, promovida
 
 
 def promover_proximo_da_espera(db: Session, *, contexto_tipo: str, id_contexto: int, categoria_cota: Optional[str]) -> Optional[Inscricao]:
     """Promove o próximo da lista de espera (FIFO por `data_inscricao`) pra uma vaga que acabou
     de abrir NA MESMA categoria/bucket (`categoria_cota` igual - nunca promove alguém de uma
-    categoria pra vaga liberada de outra)."""
+    categoria pra vaga liberada de outra). Não grava nem avisa: quem chama grava tudo junto e depois
+    usa `_avisar_quem_foi_chamado`."""
     if not servico_status_do_evento.evento_em_andamento_normal(db, contexto_tipo, id_contexto):
         return None  # v5.5d - evento cancelado, adiado ou realizado: a vaga que abre não chama ninguém da fila
     proximo = (
@@ -193,9 +206,13 @@ def promover_proximo_da_espera(db: Session, *, contexto_tipo: str, id_contexto: 
     prazo_horas = int(obter_configuracao(db, "PRAZO_CONFIRMACAO_LISTA_ESPERA_HORAS", "24") or "24")
     proximo.status = PRE_INSCRITO
     proximo.prazo_confirmacao = datetime.utcnow() + timedelta(hours=prazo_horas)
-    db.commit()
-    db.refresh(proximo)
+    db.flush()
+    return proximo
 
+
+def _avisar_quem_foi_chamado(db: Session, proximo: Optional[Inscricao]) -> None:
+    if proximo is None:
+        return
     try:
         pessoa = db.query(Pessoa).filter(Pessoa.id_pessoa == proximo.id_pessoa).first()
         if pessoa and pessoa.email_contato:
@@ -211,8 +228,6 @@ def promover_proximo_da_espera(db: Session, *, contexto_tipo: str, id_contexto: 
     except Exception:
         pass  # e-mail é conveniência, nunca trava a promoção em si (mesma decisão da v4.6)
 
-    return proximo
-
 
 def promover_a_espera_apos_mudar_o_limite(db: Session, *, id_evento: int) -> int:
     """v5.5d - a secretaria aumentou o limite de vagas do evento (ou tirou o limite): quem estava na lista de espera é chamado, na ordem, até encher de novo. Sem isto, quem se
@@ -220,10 +235,14 @@ def promover_a_espera_apos_mudar_o_limite(db: Session, *, id_evento: int) -> int
     foram chamados."""
     if _existe_alguma_cota(db, contexto_tipo="Evento", id_contexto=id_evento):
         return 0
-    chamados = 0
-    while promover_proximo_da_espera(db, contexto_tipo="Evento", id_contexto=id_evento, categoria_cota=None) is not None:
-        chamados += 1
-    return chamados
+    chamados = []
+    with tudo_ou_nada(db):
+        servico_status_do_evento.travar_evento(db, "Evento", id_evento)
+        while (chamado := promover_proximo_da_espera(db, contexto_tipo="Evento", id_contexto=id_evento, categoria_cota=None)) is not None:
+            chamados.append(chamado)
+    for chamado in chamados:
+        _avisar_quem_foi_chamado(db, chamado)
+    return len(chamados)
 
 
 def _reembolsar_inscricao_se_devido(db: Session, *, inscricao: Inscricao, contexto_tipo: str, id_contexto: int):
@@ -266,21 +285,32 @@ def _reembolsar_inscricao_se_devido(db: Session, *, inscricao: Inscricao, contex
 
 def cancelar_e_promover_por_token(db: Session, *, token_cancelamento: str) -> tuple[Inscricao, Optional["TituloFinanceiro"]]:
     """Autocancelamento (v4.6) agora libera a vaga de verdade e promove o próximo da fila."""
-    alvo = db.query(Inscricao).filter(Inscricao.token_cancelamento == token_cancelamento).first()
-    if not alvo:
+    promovida = None
+    with tudo_ou_nada(db):
+        cancelada, titulo_reembolso, promovida = _cancelar_na_mesma_operacao(db, token_cancelamento=token_cancelamento)
+    _avisar_quem_foi_chamado(db, promovida)
+    return cancelada, titulo_reembolso
+
+
+def _cancelar_na_mesma_operacao(db: Session, *, token_cancelamento: str) -> tuple[Inscricao, Optional["TituloFinanceiro"], Optional[Inscricao]]:
+    contexto = db.query(Inscricao.contexto_tipo, Inscricao.id_contexto).filter(Inscricao.token_cancelamento == token_cancelamento).first()
+    if contexto is None:
         raise HTTPException(status_code=404, detail="Link de cancelamento inválido.")
+    servico_status_do_evento.travar_evento(db, *contexto)
+    alvo = db.query(Inscricao).filter(Inscricao.token_cancelamento == token_cancelamento).populate_existing().one()
     status_anterior, contexto_tipo, id_contexto, categoria_cota = alvo.status, alvo.contexto_tipo, alvo.id_contexto, alvo.categoria_cota
 
     titulo_reembolso = None
     if status_anterior in (PRE_INSCRITO, CONFIRMADO):
         titulo_reembolso = _reembolsar_inscricao_se_devido(db, inscricao=alvo, contexto_tipo=contexto_tipo, id_contexto=id_contexto)
 
-    cancelada = servico_inscricao.cancelar_por_token(db, token_cancelamento=token_cancelamento)
+    cancelada = servico_inscricao.cancelar_por_token(db, token_cancelamento=token_cancelamento, gravar=False)
 
+    promovida = None
     if status_anterior in (PRE_INSCRITO, CONFIRMADO):
         liberar_vaga(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
-        promover_proximo_da_espera(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
-    return cancelada, titulo_reembolso
+        promovida = promover_proximo_da_espera(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
+    return cancelada, titulo_reembolso, promovida
 
 
 def expirar_promocoes_vencidas(db: Session) -> list[dict]:
@@ -288,19 +318,23 @@ def expirar_promocoes_vencidas(db: Session) -> list[dict]:
     vaga pro próximo da fila - chamado periodicamente (ver scripts/expirar_promocoes_vagas.py e
     o workflow agendado), nunca só quando alguém abre a tela por acaso."""
     agora = datetime.utcnow()
-    vencidas = db.query(Inscricao).filter(
-        Inscricao.status == PRE_INSCRITO, Inscricao.prazo_confirmacao.isnot(None), Inscricao.prazo_confirmacao < agora,
-    ).all()
+    prazo_vencido = (Inscricao.status == PRE_INSCRITO, Inscricao.prazo_confirmacao.isnot(None), Inscricao.prazo_confirmacao < agora)
+    vencidas = db.query(Inscricao.id_inscricao, Inscricao.contexto_tipo, Inscricao.id_contexto).filter(*prazo_vencido).all()
 
     resultado = []
-    for insc in vencidas:
-        if not servico_status_do_evento.evento_em_andamento_normal(db, insc.contexto_tipo, insc.id_contexto):
+    for id_inscricao, contexto_tipo, id_contexto in vencidas:
+        if not servico_status_do_evento.evento_em_andamento_normal(db, contexto_tipo, id_contexto):
             continue  # v5.5d - evento parado (adiado, cancelado, realizado): o prazo de confirmação não vence
-        contexto_tipo, id_contexto, categoria_cota = insc.contexto_tipo, insc.id_contexto, insc.categoria_cota
-        servico_inscricao.alterar_status(db, id_inscricao=insc.id_inscricao, novo_status=CANCELADO)
-        insc.prazo_confirmacao = None
-        db.commit()
-        liberar_vaga(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
-        promovido = promover_proximo_da_espera(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
-        resultado.append({"id_inscricao": insc.id_inscricao, "id_promovido": promovido.id_inscricao if promovido else None})
+        with tudo_ou_nada(db):
+            servico_status_do_evento.travar_evento(db, contexto_tipo, id_contexto)
+            insc = db.query(Inscricao).filter(Inscricao.id_inscricao == id_inscricao, *prazo_vencido).populate_existing().first()
+            if insc is None:
+                continue  # confirmou (ou desistiu) enquanto a rotina rodava
+            categoria_cota = insc.categoria_cota
+            insc.prazo_confirmacao = None
+            servico_inscricao.alterar_status(db, id_inscricao=id_inscricao, novo_status=CANCELADO, gravar=False)
+            liberar_vaga(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
+            promovido = promover_proximo_da_espera(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
+        _avisar_quem_foi_chamado(db, promovido)
+        resultado.append({"id_inscricao": id_inscricao, "id_promovido": promovido.id_inscricao if promovido else None})
     return resultado

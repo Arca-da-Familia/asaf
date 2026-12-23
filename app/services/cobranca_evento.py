@@ -1,6 +1,7 @@
 """v4.9 (FASE 4) - cobrança de inscrição de evento: compõe faixa de preço vigente (por categoria/
 data) → cupom → isenção justificada, nessa ordem, e gera o título "A Receber" que
-`vincular_cobranca` (v4.0, nunca chamado automaticamente até esta versão) liga à inscrição.
+fica ligado à inscrição (`Inscricao.id_titulo_cobranca`). Nada aqui grava sozinho: a cobrança
+vale junto com a inscrição ou não vale (app/services/vagas.py::tudo_ou_nada).
 Evento sem `valor_base` continua gratuito, comportamento preservado - nenhum caminho de
 inscrição cobra nada a mais do que antes desta versão."""
 from decimal import Decimal
@@ -14,7 +15,6 @@ from app.models.eventos import Evento
 from app.models.financeiro import TituloFinanceiro
 from app.models.motores import Inscricao
 from app.services import cupons as servico_cupons
-from app.services import inscricao as servico_inscricao
 from app.services import isencoes_taxa
 from app.services import precos_evento
 from app.services import vagas as servico_vagas
@@ -67,7 +67,6 @@ def gerar_titulo_inscricao(
     )
     db.add(titulo)
     db.flush()
-    servico_inscricao.vincular_cobranca(db, id_inscricao=inscricao.id_inscricao, id_titulo=titulo.id_titulo)
-    db.commit()
-    db.refresh(titulo)
+    inscricao.id_titulo_cobranca = titulo.id_titulo
+    db.flush()
     return titulo

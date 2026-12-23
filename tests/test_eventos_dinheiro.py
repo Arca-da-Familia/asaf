@@ -169,6 +169,49 @@ def test_e01_inscricao_publica_nao_aceita_sessao_de_outro_evento(client, auth_he
     assert gravada is None
 
 
+def test_e03a_cupom_recusado_nao_deixa_inscricao_gravada_sem_cobranca(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100, vagas=5)
+    cpf = _cpf_unico()
+    r = _inscrever(client, id_evento, cpf=cpf, codigo_cupom="NAOEXISTE")
+    gravada = _insc_do_cpf(db, cpf, "Evento", id_evento)
+    db.rollback()
+    ocupadas = db.query(Evento.vagas_ocupadas).filter(Evento.id_evento == id_evento).scalar()
+    na_auditoria = 0 if gravada is None else db.query(AuditLog).filter(AuditLog.tabela_afetada == "inscricoes", AuditLog.id_registro_afetado == gravada.id).count()
+    db.rollback()
+    de_novo = _inscrever(client, id_evento, cpf=cpf)  # a pessoa tenta de novo, agora sem cupom
+    assert r.status_code in (400, 404)
+    assert gravada is None or gravada.status == CANCELADO or gravada.id_titulo is not None, "a resposta foi erro, mas a pessoa ficou inscrita num evento pago sem cobrança"
+
+
+def test_e03b_grupo_com_cupom_de_um_uso_nao_grava_pela_metade(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    codigo = f"UMUSO{uuid.uuid4().hex[:6].upper()}"
+    r = client.post(f"/api/eventos/{id_evento}/cupons", json={"codigo": codigo, "tipo_desconto": "percentual", "valor_desconto": "50", "limite_uso": 1}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    cpfs = [_cpf_unico(), _cpf_unico(), _cpf_unico()]
+    r = _inscrever(
+        client, id_evento, cpf=cpfs[0], codigo_cupom=codigo,
+        participantes_adicionais=[{"nome_completo": "Segundo da Família", "cpf": cpfs[1]}, {"nome_completo": "Terceiro da Família", "cpf": cpfs[2]}],
+    )
+    situacao = []
+    for cpf in cpfs:
+        i = _insc_do_cpf(db, cpf, "Evento", id_evento)
+        situacao.append(None if i is None else (i.status, None if i.id_titulo is None else _titulo(db, i.id_titulo).valor))
+    assert r.status_code == 200 or all(s is None for s in situacao), "a resposta foi erro, mas parte da família ficou inscrita (um deles sem cobrança)"
+
+
+def test_e03c_associado_logado_com_cupom_errado_nao_fica_inscrito_sem_cobranca(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100, visibilidade="Interna")
+    cabecalhos, _id_associado, cpf = _associado_com_acesso(client, auth_headers, db)
+    r = client.post(f"/api/eventos/{id_evento}/inscricao?codigo_cupom=ERRADO", headers=cabecalhos)
+    gravada = _insc_do_cpf(db, cpf, "Evento", id_evento)
+    assert r.status_code in (400, 404)
+    assert gravada is None or gravada.status == CANCELADO or gravada.id_titulo is not None
+
+
 def _centro(client, auth_headers, nome, id_evento=None):
     corpo = {"codigo": f"P1D-{uuid.uuid4().hex[:6]}", "nome": nome}
     if id_evento is not None:

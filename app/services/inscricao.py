@@ -38,6 +38,8 @@ def inscrever(
     identificador_grupo: Optional[str] = None,
     # v5.6b - o e-mail digitado na inscrição pública (a chave da conta de visitante); quem inscreve pelo painel não passa
     email_da_inscricao: Optional[str] = None,
+    # quem inscreve em evento junta a vaga, a inscrição e a cobrança numa operação só e grava no fim (app/services/vagas.py::tudo_ou_nada)
+    gravar: bool = True,
 ) -> Inscricao:
     email_da_inscricao = email_da_inscricao.strip().lower() if email_da_inscricao else None
     if not db.query(Pessoa).filter(Pessoa.id_pessoa == id_pessoa).first():
@@ -60,9 +62,7 @@ def inscrever(
             existente.token_cancelamento = token_cancelamento
             existente.consentimento_lgpd_versao = consentimento_lgpd_versao
             existente.email_da_inscricao = email_da_inscricao
-        db.commit()
-        db.refresh(existente)
-        return existente
+        return _gravar(db, existente, gravar)
 
     inscricao = Inscricao(
         contexto_tipo=contexto_tipo, id_contexto=id_contexto, id_pessoa=id_pessoa, status=status_inicial,
@@ -73,7 +73,7 @@ def inscrever(
     )
     db.add(inscricao)
     try:
-        db.commit()
+        return _gravar(db, inscricao, gravar)
     except IntegrityError:
         # a mesma pessoa foi inscrita neste mesmo instante por outra requisição (clique duplo): vale a primeira; esta é recusada como qualquer repetição
         db.rollback()
@@ -83,11 +83,18 @@ def inscrever(
         if vencedora is None:
             raise
         raise HTTPException(status_code=400, detail=f"Esta pessoa já está inscrita neste contexto (status '{vencedora.status}').")
-    db.refresh(inscricao)
+
+
+def _gravar(db: Session, inscricao: Inscricao, gravar: bool) -> Inscricao:
+    if gravar:
+        db.commit()
+        db.refresh(inscricao)
+    else:
+        db.flush()
     return inscricao
 
 
-def alterar_status(db: Session, *, id_inscricao: int, novo_status: str) -> Inscricao:
+def alterar_status(db: Session, *, id_inscricao: int, novo_status: str, gravar: bool = True) -> Inscricao:
     if novo_status not in STATUS_INSCRICAO:
         raise HTTPException(status_code=400, detail=f"Status inválido - use um de: {', '.join(sorted(STATUS_INSCRICAO))}.")
     inscricao = db.query(Inscricao).filter(Inscricao.id_inscricao == id_inscricao).first()
@@ -95,13 +102,20 @@ def alterar_status(db: Session, *, id_inscricao: int, novo_status: str) -> Inscr
         raise HTTPException(status_code=404, detail="Inscrição não encontrada.")
     if novo_status not in _TRANSICOES_VALIDAS[inscricao.status]:
         raise HTTPException(status_code=400, detail=f"Não é possível mudar de '{inscricao.status}' para '{novo_status}'.")
-    inscricao.status = novo_status
-    db.commit()
-    db.refresh(inscricao)
-    return inscricao
+    _trocar_status(db, inscricao, novo_status)
+    return _gravar(db, inscricao, gravar)
 
 
-def cancelar_por_token(db: Session, *, token_cancelamento: str) -> Inscricao:
+def _trocar_status(db: Session, inscricao: Inscricao, novo_status: str) -> None:
+    """A troca só vale se a inscrição ainda está na situação que foi lida: de duas mudanças ao mesmo tempo (clique duplo, portaria e painel), uma vence e a outra é recusada."""
+    db.flush()
+    mudou = db.query(Inscricao).filter(Inscricao.id_inscricao == inscricao.id_inscricao, Inscricao.status == inscricao.status).update({Inscricao.status: novo_status})
+    if not mudou:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="A situação desta inscrição acabou de mudar: recarregue a página e confira.")
+
+
+def cancelar_por_token(db: Session, *, token_cancelamento: str, gravar: bool = True) -> Inscricao:
     """v4.6 - autocancelamento pelo link enviado por e-mail (inscrição pública, sem login) - o
     token é o que autentica quem pode cancelar, nunca o id_inscricao sequencial (que qualquer um
     poderia adivinhar/incrementar)."""
@@ -112,10 +126,8 @@ def cancelar_por_token(db: Session, *, token_cancelamento: str) -> Inscricao:
         raise HTTPException(status_code=400, detail="Esta inscrição já estava cancelada.")
     if inscricao.status not in _TRANSICOES_VALIDAS or CANCELADO not in _TRANSICOES_VALIDAS[inscricao.status]:
         raise HTTPException(status_code=400, detail=f"Não é possível cancelar uma inscrição com status '{inscricao.status}'.")
-    inscricao.status = CANCELADO
-    db.commit()
-    db.refresh(inscricao)
-    return inscricao
+    _trocar_status(db, inscricao, CANCELADO)
+    return _gravar(db, inscricao, gravar)
 
 
 def confirmar_por_token(db: Session, *, token_cancelamento: str) -> Inscricao:
@@ -134,7 +146,7 @@ def confirmar_por_token(db: Session, *, token_cancelamento: str) -> Inscricao:
     evento_da_inscricao = evento_do_contexto(db, inscricao.contexto_tipo, inscricao.id_contexto)
     if evento_da_inscricao is not None and evento_da_inscricao.status == "Cancelado":
         raise HTTPException(status_code=400, detail="Este evento foi cancelado: não há mais o que confirmar.")
-    inscricao.status = CONFIRMADO
+    _trocar_status(db, inscricao, CONFIRMADO)
     inscricao.prazo_confirmacao = None
     db.commit()
     db.refresh(inscricao)

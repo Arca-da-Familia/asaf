@@ -50,6 +50,5 @@ def gerar_reembolso(
         id_titulo_reembolso_de=titulo_original.id_titulo,
     )
     db.add(reembolso)
-    db.commit()
-    db.refresh(reembolso)
+    db.flush()  # quem cancela grava a devolução junto com o cancelamento
     return reembolso
