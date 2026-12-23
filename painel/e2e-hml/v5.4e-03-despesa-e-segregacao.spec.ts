@@ -9,6 +9,7 @@ import {
 
 import {
   API_HML,
+  autorizacaoDaSessao,
   campo,
   entrar,
   escolherPorTexto,
@@ -37,7 +38,9 @@ import {
 //    solicitou -> associado do aprovador -> conflito de interesse -> cargo da alçada (ou delegação) -> já aprovou. Cada recusa abaixo cai na
 //    ordem certa porque o roteiro prepara só o que falta.
 //  - A base de teste nasce SEM fornecedor e SEM alçada: este roteiro cria os seus (nomes e CNPJs com a RODADA) e as faixas de valor.
-//  - O que NÃO cabe pela tela: o formulário de compra não escolhe fornecedor nem centro de custo; a declaração de conflito de interesse não
+//  - v9.6f (o quadro de Compras e a régua das Alçadas): "Aprovar" só aparece para quem o servidor diz que pode assinar. Por isso cada recusa se confere
+//    em duas partes: o botão NÃO existe na tela, e o mesmo pedido mandado direto à API é recusado com a mensagem certa (`recusaAoAprovar`).
+//  - O que NÃO cabe pela tela: o formulário de compra não escolhe centro de custo; a declaração de conflito de interesse não
 //    escolhe fornecedor (vale para QUALQUER compra); a delegação não tem como ser revogada. Por isso o roteiro deixa a delegação (curta, 2 dias)
 //    só para a Gisele, e as faixas "de lixo" que as tentativas inválidas criarem ficam INATIVAS ao fim.
 //
@@ -291,7 +294,31 @@ const linhaDaAuditoria = (
   filtros: { registro?: number; quem?: string } = {},
 ): Locator => linhasDaAuditoria(page, acao, filtros).first()
 
-// ------------------------------------------------------------------------------------------------ Compras
+// ------------------------------------------------------------------------------------------------ Compras (o quadro por etapa, v9.6f)
+/** O cartão do pedido no quadro. */
+const pedidoDe = (page: Page, descricao: string): Locator =>
+  page.locator('[data-pedido]').filter({ hasText: descricao })
+
+/** Abre o quadro já com a busca pelo pedido (cada coluna mostra 10 de cada vez) e devolve o cartão dele. */
+async function abrirCompra(page: Page, descricao: string): Promise<Locator> {
+  await abrirTela(
+    page,
+    `/financeiro/compras?busca=${encodeURIComponent(descricao)}`,
+    'Compras',
+  )
+  const cartao = pedidoDe(page, descricao)
+  await expect(cartao).toHaveCount(1)
+  await expect(cartao).toBeVisible()
+  return cartao
+}
+
+const esperaAssinatura = (cartao: Locator): Promise<void> =>
+  expect(cartao).toHaveAttribute('data-etapa', 'esperando')
+
+/** O aviso do que acabou de acontecer (no alto da tela). */
+const avisoDeCompras = (page: Page): Locator =>
+  page.locator('[data-aviso-compras]')
+
 /** Abre "Nova solicitação", preenche (a conta é a de despesa do semeador), envia e devolve o número da solicitação criada. */
 async function criarSolicitacao(
   page: Page,
@@ -299,14 +326,12 @@ async function criarSolicitacao(
 ): Promise<number> {
   await page.getByRole('button', { name: 'Nova solicitação' }).click()
   const form = formularioDe(page, 'Criar solicitação')
-  await expect(form.getByPlaceholder('Descrição da compra')).toBeVisible()
-  await form.getByPlaceholder('Descrição da compra').fill(d.descricao)
-  await form.getByPlaceholder('Valor estimado').fill(d.valor)
-  await escolherContaDeDespesa(form.locator('select'))
+  await expect(form.getByLabel('O que comprar')).toBeVisible()
+  await form.getByLabel('O que comprar').fill(d.descricao)
+  await form.getByLabel('Valor estimado (R$)').fill(d.valor)
+  await escolherContaDeDespesa(form.getByLabel('Conta contábil (Despesa)'))
   if (d.justificativa) {
-    await form
-      .getByPlaceholder('Justificativa (opcional)')
-      .fill(d.justificativa)
+    await form.getByLabel('Por quê (opcional)').fill(d.justificativa)
   }
   const resposta = await acionar(
     page,
@@ -315,78 +340,132 @@ async function criarSolicitacao(
     form.getByRole('button', { name: 'Criar solicitação' }),
   )
   const id = await idDe(resposta, 'id_solicitacao')
-  await expect(form).toHaveCount(0) // o formulário se fecha sozinho
-  const cartao = cartaoDe(page, d.descricao)
-  await expect(cartao).toBeVisible()
-  await expect(
-    cartao.getByText('Aguardando Aprovação', { exact: true }),
-  ).toBeVisible()
+  await expect(form).toHaveCount(0) // a janela se fecha sozinha
+  await expect(avisoDeCompras(page)).toContainText(
+    'Solicitação de compra criada.',
+  )
+  // o pedido novo é o mais recente do mês: entra no alto da coluna
+  await esperaAssinatura(pedidoDe(page, d.descricao))
   return id
 }
 
-/** Abre o painel "Cotações / Aprovar" do cartão (se já estiver aberto, não faz nada). */
-async function abrirPainelDaCompra(cartao: Locator): Promise<void> {
-  // logo depois da entrada a tela ainda se refaz (a sessão é confirmada e a lista, relida), o que fecha um painel recém-aberto: abre de novo
-  // até ele ficar aberto, em vez de clicar uma vez só
-  await expect(async () => {
-    const abrir = cartao.getByRole('button', { name: 'Cotações / Aprovar' })
-    if ((await abrir.count()) > 0) await abrir.click()
-    await expect(
-      cartao.getByRole('button', { name: 'Ocultar', exact: true }),
-    ).toBeVisible({ timeout: 3_000 })
-  }).toPass({ timeout: 30_000 })
-  await expect(cartao.getByText('Cotações', { exact: true })).toBeVisible()
+/** "Abrir" no cartão: a janela com a regra da alçada, quem assinou, quem falta e as cotações. */
+async function abrirPedido(page: Page, descricao: string): Promise<Locator> {
+  await pedidoDe(page, descricao)
+    .getByRole('button', { name: `Abrir ${descricao}` })
+    .click()
+  const janela = page.getByRole('alertdialog', { name: descricao })
+  await expect(janela).toBeVisible()
+  return janela
 }
 
-/** Aperta "Aprovar" e devolve a resposta (200 = aprovação registrada; 400/403 = recusa, com a mensagem logo abaixo do botão). */
-async function tentarAprovarCompra(
+async function fecharJanela(janela: Locator): Promise<void> {
+  await janela.getByRole('button', { name: 'Fechar', exact: true }).click()
+  await expect(janela).toHaveCount(0)
+}
+
+/** "Aprovar" no cartão (200) e a mensagem no aviso do alto da tela. */
+async function aprovarCompra(
   page: Page,
-  cartao: Locator,
-): Promise<Resposta> {
-  await abrirPainelDaCompra(cartao)
-  return acionar(
+  descricao: string,
+  mensagem?: string,
+): Promise<void> {
+  const resposta = await acionar(
     page,
     'POST',
     /\/api\/solicitacoes-compra\/\d+\/aprovar$/,
-    cartao.getByRole('button', { name: 'Aprovar', exact: true }),
+    pedidoDe(page, descricao).getByRole('button', {
+      name: `Aprovar ${descricao}`,
+    }),
   )
+  expect(resposta.status(), await resposta.text()).toBe(200)
+  await expect(avisoDeCompras(page)).toContainText(mensagem ?? descricao)
 }
 
-/** Registra uma cotação pelo painel; devolve o número da cotação. */
+/**
+ * Quem não pode assinar: a tela não oferece "Aprovar" (nem no cartão nem na janela do pedido) e o mesmo pedido mandado direto à API é recusado com o
+ * código e a mensagem certos. O pedido continua esperando.
+ */
+async function recusaAoAprovar(
+  page: Page,
+  id: number,
+  descricao: string,
+  codigo: number,
+  mensagem: string | RegExp,
+): Promise<void> {
+  const autorizacao = await autorizacaoDaSessao(
+    page,
+    `/financeiro/compras?busca=${encodeURIComponent(descricao)}`,
+  )
+  const cartao = pedidoDe(page, descricao)
+  await expect(cartao).toBeVisible()
+  await expect(cartao.getByRole('button', { name: /^Aprovar/ })).toHaveCount(0)
+  const janela = await abrirPedido(page, descricao)
+  await expect(
+    janela.getByRole('button', { name: 'Aprovar', exact: true }),
+  ).toHaveCount(0)
+  await fecharJanela(janela)
+  const resposta = await page.request.post(
+    `${API_HML}/api/solicitacoes-compra/${id}/aprovar`,
+    { headers: { Authorization: autorizacao } },
+  )
+  expect(resposta.status(), await resposta.text()).toBe(codigo)
+  const { detail } = (await resposta.json()) as { detail: string }
+  if (typeof mensagem === 'string') expect(detail).toContain(mensagem)
+  else expect(detail).toMatch(mensagem)
+  await esperaAssinatura(await abrirCompra(page, descricao))
+}
+
+/** Registra uma cotação na janela do pedido; devolve o número da cotação. */
 async function adicionarCotacao(
   page: Page,
-  cartao: Locator,
+  descricao: string,
   fornecedor: string,
   valor: string,
 ): Promise<number> {
-  await abrirPainelDaCompra(cartao)
-  const form = formularioDe(page, 'Adicionar cotação', cartao)
-  await escolherOpcao(form.locator('select'), fornecedor)
-  await form.getByPlaceholder('Valor', { exact: true }).fill(valor)
+  const janela = await abrirPedido(page, descricao)
+  const linhas = janela
+    .getByRole('region', { name: 'Cotações' })
+    .getByRole('listitem')
+  const antes = await linhas.count()
+  const form = formularioDe(page, 'Adicionar cotação', janela)
+  await escolherOpcao(form.getByLabel('Fornecedor'), fornecedor)
+  await form.getByLabel('Valor (R$)').fill(valor)
   const resposta = await acionar(
     page,
     'POST',
     /\/api\/solicitacoes-compra\/\d+\/cotacoes$/,
     form.getByRole('button', { name: 'Adicionar cotação' }),
   )
-  return idDe(resposta, 'id_cotacao')
+  const id = await idDe(resposta, 'id_cotacao')
+  await expect(linhas).toHaveCount(antes + 1)
+  await expect(
+    linhas.filter({
+      hasText: Number(valor).toLocaleString('pt-BR', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }),
+    }),
+  ).not.toHaveCount(0)
+  await fecharJanela(janela)
+  return id
 }
 
-/** Reprova pelo painel (motivo curto demais é recusado na tela primeiro) e confere "Reprovada" + o motivo no cartão. */
+/** Reprova pela janela do pedido (motivo curto demais é recusado na tela primeiro) e confere a coluna "Reprovadas" com o motivo. */
 async function reprovarCompra(
   page: Page,
-  cartao: Locator,
+  descricao: string,
   motivo: string,
 ): Promise<void> {
-  await abrirPainelDaCompra(cartao)
-  await cartao.getByRole('button', { name: 'Reprovar', exact: true }).click()
-  const form = formularioDe(page, 'Confirmar reprovação', cartao)
-  await form.getByPlaceholder('Motivo da reprovação').fill('ab')
+  const pedido = await abrirPedido(page, descricao)
+  await pedido.getByRole('button', { name: 'Reprovar…', exact: true }).click()
+  const form = formularioDe(page, 'Confirmar reprovação')
+  await form.getByLabel('Motivo da reprovação').fill('ab')
   await form.getByRole('button', { name: 'Confirmar reprovação' }).click()
   await expect(
     form.getByRole('alert').filter({ hasText: 'Informe o motivo.' }),
   ).toBeVisible()
-  await form.getByPlaceholder('Motivo da reprovação').fill(motivo)
+  await form.getByLabel('Motivo da reprovação').fill(motivo)
   const resposta = await acionar(
     page,
     'POST',
@@ -394,36 +473,46 @@ async function reprovarCompra(
     form.getByRole('button', { name: 'Confirmar reprovação' }),
   )
   expect(resposta.status()).toBe(200)
-  await expect(cartao.getByText('Reprovada', { exact: true })).toBeVisible()
-  await expect(cartao).toContainText(`Motivo: ${motivo}`)
+  const naColuna = page
+    .getByRole('region', { name: 'Reprovadas' })
+    .locator('[data-pedido]')
+    .filter({ hasText: descricao })
+  await expect(naColuna).toContainText(`Motivo: ${motivo}`)
+}
+
+/** A compra aprovada mudou de coluna e diz que virou título. */
+async function conferirAprovada(page: Page, descricao: string): Promise<void> {
+  const cartao = page
+    .getByRole('region', { name: 'Aprovadas' })
+    .locator('[data-pedido]')
+    .filter({ hasText: descricao })
+  await expect(cartao).toHaveAttribute('data-etapa', 'aprovada')
+  await expect(cartao).toContainText('Virou título a pagar')
+  await expect(cartao.getByRole('button', { name: /^Aprovar/ })).toHaveCount(0)
 }
 
 /**
- * Em uma compra já decidida, "Ver aprovações" mostra a trilha (quem aprovou, pelo nome, e quando; "(por delegação)" quando foi no lugar de quem tem o
- * cargo). É aí que se confere que quem solicitou NÃO está entre quem aprovou. Tudo em `expect.soft`: é a tela nova da v5.4e.
+ * A janela do pedido mostra a trilha (quem aprovou, pelo nome, e quando; "(por delegação)" quando foi no lugar de quem tem o cargo). É aí que se
+ * confere que quem solicitou NÃO está entre quem aprovou. Tudo em `expect.soft`.
  */
 async function conferirTrilhaDeAprovacao(
-  cartao: Locator,
+  page: Page,
+  descricao: string,
   esperados: { nome: string; porDelegacao?: boolean }[],
   ausentes: string[],
 ): Promise<void> {
-  const abrir = cartao.getByRole('button', {
-    name: 'Ver aprovações',
-    exact: true,
-  })
-  await expect
-    .soft(abrir, 'a compra decidida deve oferecer "Ver aprovações"')
-    .toBeVisible()
-  if (!(await abrir.isVisible())) return
-  await abrir.click()
+  const janela = await abrirPedido(page, descricao)
+  const passos = janela
+    .getByRole('region', { name: 'Assinaturas' })
+    .getByRole('listitem')
   for (const e of esperados) {
     await expect
       .soft(
-        cartao.getByText(
-          new RegExp(
-            `${e.nome}.* — \\d{2}/\\d{2}/\\d{4}${e.porDelegacao ? '.*\\(por delegação\\)' : ''}`,
+        passos.filter({
+          hasText: new RegExp(
+            `${e.nome}.* aprovou em \\d{2}/\\d{2}/\\d{4}${e.porDelegacao ? '.*\\(por delegação\\)' : ''}`,
           ),
-        ),
+        }),
         `a trilha de aprovação tem de mostrar ${e.nome}${e.porDelegacao ? ' "(por delegação)"' : ''}, com a data`,
       )
       .toBeVisible()
@@ -431,11 +520,12 @@ async function conferirTrilhaDeAprovacao(
   for (const nome of ausentes) {
     await expect
       .soft(
-        cartao.getByText(new RegExp(`${nome}.* — \\d{2}/\\d{2}/\\d{4}`)),
+        passos.filter({ hasText: new RegExp(`${nome}.* aprovou em`) }),
         `quem solicitou (${nome}) não pode estar entre quem aprovou`,
       )
       .toHaveCount(0)
   }
+  await fecharJanela(janela)
 }
 
 /** Abre a lista de Títulos e devolve o cartão do título pela descrição (espera a lista chegar). */
@@ -517,50 +607,48 @@ async function encerrarConflitosDe(page: Page, nomes: RegExp): Promise<number> {
 // ------------------------------------------------------------------------------------------------ o que o roteiro deixa para trás
 // Faixas de alçada de lixo (valores acima de R$ 9.000.000,00, que nenhuma compra de teste alcança) e a faixa de R$ 1,00 a R$ 50,00 do
 // roteiro "faixa inativada deixa de valer": nunca podem ficar ATIVAS, senão a recusa "sem alçada" deixa de acontecer nas rodadas seguintes.
-const ALCADAS_DE_TESTE = /R\$\s9\.000\.\d{3},00|R\$\s1,00\saté\sR\$\s50,00/
+const ALCADAS_DE_TESTE = /R\$\s9\.000\.\d{3},00|R\$\s1,00\sa\sR\$\s(50|49),00/
 // v9.3s: as três faixas "de verdade" que o roteiro cria a cada rodada. As das rodadas anteriores são inativadas antes de criar as novas: senão a
 // homologação acumula três faixas em vigor por rodada (a tela chegou a 10,6 alturas de notebook)
 const ALCADAS_DO_ROTEIRO =
-  /R\$\s100,00\saté\sR\$\s999,99|R\$\s1\.000,00\saté\sR\$\s4\.999,99|R\$\s5\.000,00\saté\ssem\steto/
+  /R\$\s100,00\sa\sR\$\s999,99|R\$\s1\.000,00\sa\sR\$\s4\.999,99|R\$\s5\.000,00\sa\ssem\steto/
 
-/** Inativa (pela tela) toda faixa ATIVA que casa com o padrão (de início, as de teste). Devolve quantas. v9.3s: as ativas ficam na aba "Em vigor",
- * 10 por página — percorre as páginas. */
+/** As faixas em vigor na régua (v9.6f: da menor à maior, sem páginas; as inativas ficam no fim, em "Faixas inativas"). */
+const faixasDaRegua = (page: Page): Locator =>
+  page
+    .getByRole('region', { name: 'Faixas de valor' })
+    .locator('ol [data-alcada]')
+
+/** "Editar" na faixa: a janela com os valores, de onde ela também é inativada. */
+async function abrirFaixa(page: Page, faixa: Locator): Promise<Locator> {
+  await faixa.getByRole('button', { name: /^Editar a faixa de/ }).click()
+  const janela = page.getByRole('alertdialog', { name: 'Editar alçada' })
+  await expect(janela).toBeVisible()
+  return janela
+}
+
+/** Inativa (pela tela) toda faixa ATIVA que casa com o padrão (de início, as de teste). Devolve quantas. */
 async function inativarAlcadasDeTeste(
   page: Page,
   padrao: RegExp = ALCADAS_DE_TESTE,
 ): Promise<number> {
   const carregou = aguardar(page, 'GET', /\/api\/alcadas-aprovacao\/$/)
-  await abrirTela(page, '/financeiro/alcadas-aprovacao', 'Alçadas de Aprovação')
+  await abrirTela(page, '/financeiro/alcadas-aprovacao', 'Alçadas de aprovação')
   const lista = (await (await carregou).json()) as { ativo: boolean }[]
-  // a tela antiga não tem "Carregando": até a lista chegar ela mostra "Em vigor (0)". Espera a aba mostrar o número que o servidor devolveu
-  // (em 23/11/2026 o robô contou antes da lista aparecer, achou 0 faixas e reprovou)
-  const emVigorNoServidor = lista.filter((a) => a.ativo).length
-  await expect(
-    page.getByRole('tab', {
-      name: `Em vigor (${emVigorNoServidor})`,
-      exact: true,
-    }),
-  ).toHaveAttribute('aria-selected', 'true')
-  const ativas = () =>
-    cartaoDe(page, padrao).filter({
-      has: page.getByText('Ativa', { exact: true }),
-    })
-  const proxima = page
-    .getByRole('navigation', { name: 'Páginas das alçadas' })
-    .getByRole('button', { name: 'Próxima página' })
+  // espera a régua mostrar o que o servidor devolveu antes de contar
+  await expect(faixasDaRegua(page)).toHaveCount(
+    lista.filter((a) => a.ativo).length,
+  )
+  const alvos = faixasDaRegua(page).filter({ hasText: padrao })
   let inativadas = 0
-  for (let volta = 0; volta < 60; volta += 1) {
-    if ((await ativas().count()) > 0) {
-      // espera ESTA faixa sair da aba (a contagem da página pode não mudar: a lista anda e outra faixa da página seguinte entra no lugar)
-      const alvo = ativas().first()
-      const numero = await alvo.getAttribute('data-alcada')
-      await alvo.getByRole('button', { name: 'Inativar', exact: true }).click()
-      await expect(page.locator(`[data-alcada="${numero}"]`)).toHaveCount(0)
-      inativadas += 1
-      continue
-    }
-    if ((await proxima.count()) === 0 || (await proxima.isDisabled())) break
-    await proxima.click()
+  while (inativadas < 60 && (await alvos.count()) > 0) {
+    const alvo = alvos.first()
+    const numero = await alvo.getAttribute('data-alcada')
+    const janela = await abrirFaixa(page, alvo)
+    await janela.getByRole('button', { name: 'Inativar', exact: true }).click()
+    await expect(janela).toHaveCount(0)
+    await expect(page.locator(`ol [data-alcada="${numero}"]`)).toHaveCount(0)
+    inativadas += 1
   }
   return inativadas
 }
@@ -1044,7 +1132,7 @@ test('Alçadas de aprovação: faixas com cargo e dupla assinatura, recusas na t
     description: `${velhas} faixa(s) das rodadas anteriores inativada(s) antes de criar as desta rodada`,
   })
   const antes = await abrirAuditoria(page, 'alcadas_aprovacao')
-  await abrirTela(page, '/financeiro/alcadas-aprovacao', 'Alçadas de Aprovação')
+  await abrirTela(page, '/financeiro/alcadas-aprovacao', 'Alçadas de aprovação')
 
   const formulario = () => formularioDe(page, 'Cadastrar alçada')
   const abrirFormulario = async () => {
@@ -1072,8 +1160,8 @@ test('Alçadas de aprovação: faixas com cargo e dupla assinatura, recusas na t
   }) => {
     await abrirFormulario()
     const f = formulario()
-    await f.getByPlaceholder('Valor mínimo').fill(d.minimo)
-    await f.getByPlaceholder('Valor máximo (vazio = sem teto)').fill(d.maximo)
+    await f.getByLabel('Valor mínimo (R$)').fill(d.minimo)
+    await f.getByLabel('Valor máximo (R$)').fill(d.maximo)
     await marcarCargos(d.cargos)
     await f.getByLabel('Exige dupla assinatura').setChecked(d.dupla ?? false)
   }
@@ -1172,7 +1260,9 @@ test('Alçadas de aprovação: faixas com cargo e dupla assinatura, recusas na t
     })
     if (virgula.ok()) {
       aceitasDeLixo.push(await idDe(virgula, 'id_alcada'))
-      const linha = cartaoDe(page, 'R$ 9.000.200,00').first()
+      const linha = faixasDaRegua(page)
+        .filter({ hasText: 'R$ 9.000.200,00' })
+        .first()
       await expect(linha).toBeVisible()
       await expect
         .soft(
@@ -1230,11 +1320,11 @@ test('Alçadas de aprovação: faixas com cargo e dupla assinatura, recusas na t
       'id_alcada',
     )
     await expect(formulario()).toHaveCount(0)
-    const faixa1 = cartaoDe(page, 'R$ 100,00 até R$ 999,99')
-      .filter({ hasText: 'Cargos: Presidente' })
-      .first()
-    await expect(faixa1.getByText('Ativa', { exact: true })).toBeVisible()
-    await expect(faixa1).not.toContainText('dupla assinatura')
+    const faixa = (id: number) =>
+      faixasDaRegua(page).and(page.locator(`[data-alcada="${id}"]`))
+    await expect(faixa(idFaixa1)).toContainText('R$ 100,00 a R$ 999,99')
+    await expect(faixa(idFaixa1)).toContainText('Presidente')
+    await expect(faixa(idFaixa1)).toContainText('uma assinatura')
 
     idFaixa2 = await idDe(
       await enviar({
@@ -1245,11 +1335,8 @@ test('Alçadas de aprovação: faixas com cargo e dupla assinatura, recusas na t
       'id_alcada',
     )
     await expect(formulario()).toHaveCount(0)
-    await expect(
-      cartaoDe(page, 'R$ 1.000,00 até R$ 4.999,99')
-        .filter({ hasText: 'Cargos: Presidente' })
-        .first(),
-    ).toBeVisible()
+    await expect(faixa(idFaixa2)).toContainText('R$ 1.000,00 a R$ 4.999,99')
+    await expect(faixa(idFaixa2)).toContainText('Presidente')
 
     idFaixa3 = await idDe(
       await enviar({
@@ -1261,59 +1348,61 @@ test('Alçadas de aprovação: faixas com cargo e dupla assinatura, recusas na t
       'id_alcada',
     )
     await expect(formulario()).toHaveCount(0)
-    await expect(
-      cartaoDe(page, 'R$ 5.000,00 até sem teto')
-        .filter({
-          hasText: 'Cargos: Presidente, 1º Tesoureiro · exige dupla assinatura',
-        })
-        .first(),
-    ).toBeVisible()
+    await expect(faixa(idFaixa3)).toContainText('R$ 5.000,00 a sem teto')
+    await expect(faixa(idFaixa3)).toContainText('Presidente e 1º Tesoureiro')
+    await expect(faixa(idFaixa3)).toContainText('dupla assinatura')
     await ver(page, info, 'tres faixas de alcada criadas')
   })
 
-  await test.step('uma faixa inativada deixa de valer: Inativar muda a situação e o botão', async () => {
-    const minima = () => cartaoDe(page, /R\$\s1,00\saté\sR\$\s50,00/)
-    const ativas = () =>
-      minima().filter({ has: page.getByText('Ativa', { exact: true }) })
-    const inativas = () =>
-      minima().filter({ has: page.getByText('Inativa', { exact: true }) })
+  await test.step('"Editar" muda a faixa; inativada, ela sai da régua e fica em "Faixas inativas"', async () => {
     idFaixaMinima = await idDe(
       await enviar({ minimo: '1', maximo: '50', cargos: ['Presidente'] }),
       'id_alcada',
     )
     await expect(formulario()).toHaveCount(0)
-    // v9.3s: em vigor e inativas ficam em abas; a faixa é achada pelo número dela
+    // a faixa é achada pelo número dela
     const minha = page.locator(`[data-alcada="${idFaixaMinima}"]`)
-    await expect(minha).toContainText('Ativa')
-    await expect(ativas()).toHaveCount(1)
-    await ver(page, info, 'faixa de R$ 1,00 a R$ 50,00 ativa')
+    await expect(minha).toContainText('R$ 1,00 a R$ 50,00')
+    // valores sem faixa nenhuma aparecem na régua: ninguém consegue aprovar
+    await expect(
+      page.locator('[data-buraco]').filter({ hasText: 'ninguém pode aprovar' }),
+    ).not.toHaveCount(0)
+    await ver(page, info, 'faixa de R$ 1,00 a R$ 50,00 na regua')
+
+    const janela = await abrirFaixa(page, minha)
+    await expect(janela.getByLabel('Valor máximo (R$)')).toHaveValue('50,00')
+    await janela.getByLabel('Valor máximo (R$)').fill('49,00')
+    const editou = await acionar(
+      page,
+      'PUT',
+      /\/api\/alcadas-aprovacao\/\d+$/,
+      janela.getByRole('button', { name: 'Salvar alçada' }),
+    )
+    expect(editou.status(), await editou.text()).toBe(200)
+    await expect(page.locator('[data-aviso-alcada]')).toContainText(
+      'Faixa de R$ 1,00 a R$ 49,00 atualizada.',
+    )
+    await expect(minha).toContainText('R$ 1,00 a R$ 49,00')
+
+    const outraVez = await abrirFaixa(page, minha)
     const inativou = await acionar(
       page,
       'PUT',
       /\/api\/alcadas-aprovacao\/\d+\/ativo$/,
-      minha.getByRole('button', { name: 'Inativar', exact: true }),
+      outraVez.getByRole('button', { name: 'Inativar', exact: true }),
     )
     expect(inativou.status()).toBe(200)
     await expect(page.locator('[data-aviso-alcada]')).toContainText(
-      'Faixa de R$ 1,00 até R$ 50,00 inativada — ela agora está na aba Inativas.',
+      'Faixa de R$ 1,00 a R$ 49,00 inativada: ela agora está em Faixas inativas.',
     )
     await expect(minha).toHaveCount(0)
-    await expect(ativas()).toHaveCount(0)
-    await page.getByRole('tab', { name: /^Inativas/ }).click()
-    await expect(page.getByRole('tab', { name: /^Inativas/ })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    )
-    await expect(minha).toContainText('Inativa')
-    await expect(inativas().first()).toBeVisible()
+    await page.getByRole('button', { name: /^Faixas inativas/ }).click()
+    // a mais recente primeiro
+    await expect(minha).toBeVisible()
     await expect(
-      minha.getByRole('button', { name: 'Reativar', exact: true }),
+      minha.getByRole('button', { name: /^Reativar a faixa de/ }),
     ).toBeVisible()
-    await ver(
-      page,
-      info,
-      'faixa inativada: some das ativas, botao vira Reativar',
-    )
+    await ver(page, info, 'faixa inativada: sai da regua e pode ser reativada')
   })
 
   const inativadasDeLixo = await inativarAlcadasDeTeste(page)
@@ -1324,8 +1413,8 @@ test('Alçadas de aprovação: faixas com cargo e dupla assinatura, recusas na t
 
   await test.step('Auditoria: cada faixa criada e a inativação; as recusas não deixaram rastro', async () => {
     const depois = await abrirAuditoria(page, 'alcadas_aprovacao')
-    // criadas: 4 faixas de verdade + as de lixo aceitas; mudanças: a inativação da faixa mínima + a de cada faixa de lixo (e de sobras de rodadas anteriores)
-    expect(depois - antes).toBe(4 + 1 + aceitasDeLixo.length + inativadasDeLixo)
+    // criadas: 4 faixas de verdade + as de lixo aceitas; mudanças: a edição e a inativação da faixa mínima + a inativação de cada faixa de lixo (e de sobras de rodadas anteriores)
+    expect(depois - antes).toBe(4 + 2 + aceitasDeLixo.length + inativadasDeLixo)
     for (const id of [idFaixa1, idFaixa2, idFaixa3, idFaixaMinima]) {
       await expect(
         linhaDaAuditoria(page, 'CREATE', { registro: id, quem: MARTA }),
@@ -1333,8 +1422,12 @@ test('Alçadas de aprovação: faixas com cargo e dupla assinatura, recusas na t
     }
     await expect(
       linhasDaAuditoria(page, 'UPDATE', { registro: idFaixaMinima }),
-    ).toHaveCount(1)
-    await ver(page, info, 'auditoria: faixas de alcada criadas e inativada')
+    ).toHaveCount(2)
+    await ver(
+      page,
+      info,
+      'auditoria: faixas de alcada criadas, editada e inativada',
+    )
   })
   expect(vigia.problemas()).toEqual([])
 })
@@ -1357,7 +1450,7 @@ test('Compra simples: o Tesoureiro prepara e não aprova a própria, quem não t
     await abrirTela(page, '/financeiro/compras', 'Compras')
     await page.getByRole('button', { name: 'Nova solicitação' }).click()
     const form = formularioDe(page, 'Criar solicitação')
-    await expect(form.getByPlaceholder('Descrição da compra')).toBeVisible()
+    await expect(form.getByLabel('O que comprar')).toBeVisible()
 
     // recusa 1: nada preenchido
     await form.getByRole('button', { name: 'Criar solicitação' }).click()
@@ -1379,9 +1472,9 @@ test('Compra simples: o Tesoureiro prepara e não aprova a própria, quem não t
     await ver(page, info, 'solicitacao de compra vazia: recusada')
 
     // recusa 2: descrição curta e valor negativo
-    await form.getByPlaceholder('Descrição da compra').fill('ab')
-    await form.getByPlaceholder('Valor estimado').fill('-1')
-    await escolherContaDeDespesa(form.locator('select'))
+    await form.getByLabel('O que comprar').fill('ab')
+    await form.getByLabel('Valor estimado (R$)').fill('-1')
+    await escolherContaDeDespesa(form.getByLabel('Conta contábil (Despesa)'))
     await form.getByRole('button', { name: 'Criar solicitação' }).click()
     await expect(
       form
@@ -1393,8 +1486,7 @@ test('Compra simples: o Tesoureiro prepara e não aprova a própria, quem não t
         .getByRole('alert')
         .filter({ hasText: 'Valor estimado deve ser maior que zero.' }),
     ).toHaveCount(1)
-    // o "Cancelar" deste formulário é o botão que abriu (ele troca de nome); dentro do formulário não há outro
-    await page.getByRole('button', { name: 'Cancelar', exact: true }).click()
+    await form.getByRole('button', { name: 'Cancelar', exact: true }).click()
     await expect(form).toHaveCount(0)
 
     idSemAlcada = await criarSolicitacao(page, {
@@ -1406,74 +1498,60 @@ test('Compra simples: o Tesoureiro prepara e não aprova a própria, quem não t
       descricao: simples,
       valor: '123.45',
     })
-    await expect(cartaoDe(page, semAlcada)).toContainText(
-      'Valor estimado: R$ 5,55',
+    await expect(pedidoDe(page, semAlcada)).toContainText('R$ 5,55')
+    await expect(pedidoDe(page, semAlcada)).toContainText(
+      'Nenhuma alçada cobre este valor',
     )
-    await expect(cartaoDe(page, simples)).toContainText(
-      'Valor estimado: R$ 123,45',
+    await expect(pedidoDe(page, simples)).toContainText('R$ 123,45')
+    await expect(pedidoDe(page, simples)).toContainText('0 de 1 assinatura')
+    await expect(pedidoDe(page, simples)).toContainText(
+      'Você pediu; quem assina é Presidente',
     )
     await ver(page, info, 'duas solicitacoes de compra criadas pelo Tesoureiro')
 
-    // quem criou não aprova (403, a mensagem aparece logo abaixo do botão e a compra continua aguardando)
-    const cartao = cartaoDe(page, simples)
-    const propria = await tentarAprovarCompra(page, cartao)
-    expect(propria.status()).toBe(403)
-    await expect(cartao.getByText(MENSAGEM.proprio)).toBeVisible()
-    await expect(
-      cartao.getByText('Aguardando Aprovação', { exact: true }),
-    ).toBeVisible()
+    // quem criou não aprova: sem o botão na tela, e 403 para quem tentar direto
+    await recusaAoAprovar(page, idSimples, simples, 403, MENSAGEM.proprio)
     await ver(page, info, 'Tesoureiro tenta aprovar a propria compra: recusado')
     await sair(page)
   })
 
   await test.step('2. a Presidente de teste (sem mandato) tenta aprovar: não tem o cargo exigido', async () => {
     await entrarNoFinanceiro(page, 'presidente')
-    await abrirTela(page, '/financeiro/compras', 'Compras')
-    const cartao = cartaoDe(page, simples)
-    await expect(cartao).toBeVisible()
-    const semCargo = await tentarAprovarCompra(page, cartao)
-    expect(semCargo.status()).toBe(403)
-    await expect(
-      cartao.getByText(MENSAGEM.semCargo('Presidente')),
-    ).toBeVisible()
-    await expect(
-      cartao.getByText('Aguardando Aprovação', { exact: true }),
-    ).toBeVisible()
+    await recusaAoAprovar(
+      page,
+      idSimples,
+      simples,
+      403,
+      MENSAGEM.semCargo('Presidente'),
+    )
     await ver(page, info, 'quem nao tem o cargo da alcada: recusado')
     await sair(page)
   })
 
   await test.step('3. a Presidente pelo cargo: sem alçada o valor não anda (e é reprovado com motivo); a compra simples é aprovada e vira título', async () => {
     await entrarNoFinanceiro(page, 'cargo_presidente')
-    await abrirTela(page, '/financeiro/compras', 'Compras')
-
-    // R$ 5,55 está abaixo de toda faixa ativa (a de R$ 1,00 a R$ 50,00 está inativa)
-    const cartaoSem = cartaoDe(page, semAlcada)
-    await expect(cartaoSem).toBeVisible()
-    const recusada = await tentarAprovarCompra(page, cartaoSem)
-    expect(recusada.status()).toBe(400)
-    await expect(cartaoSem.getByText(MENSAGEM.semAlcada('5.55'))).toBeVisible()
-    await expect(
-      cartaoSem.getByText('Aguardando Aprovação', { exact: true }),
-    ).toBeVisible()
+    // R$ 5,55 está abaixo de toda faixa em vigor (a de R$ 1,00 a R$ 49,00 está inativa)
+    await recusaAoAprovar(
+      page,
+      idSemAlcada,
+      semAlcada,
+      400,
+      MENSAGEM.semAlcada('5.55'),
+    )
     await ver(page, info, 'valor sem alcada: aprovacao recusada')
     await reprovarCompra(
       page,
-      cartaoSem,
+      semAlcada,
       `Sem alçada para o valor (robô ${RODADA})`,
     )
     await ver(page, info, 'compra sem alcada reprovada com motivo')
 
     // a compra simples: aprovada por quem tem o cargo, com um clique só (R$ 123,45 cabe na faixa de R$ 100,00 a R$ 999,99)
-    const cartao = cartaoDe(page, simples)
-    const aprovada = await tentarAprovarCompra(page, cartao)
-    expect(aprovada.status()).toBe(200)
-    await expect(cartao.getByText('Aprovada', { exact: true })).toBeVisible()
-    await expect(
-      cartao.getByRole('button', { name: 'Cotações / Aprovar' }),
-    ).toHaveCount(0)
+    await abrirCompra(page, simples)
+    await aprovarCompra(page, simples)
+    await conferirAprovada(page, simples)
     // a trilha da compra decidida: só a Presidente aprovou, e o Tesoureiro (que pediu) não está nela
-    await conferirTrilhaDeAprovacao(cartao, [{ nome: ANA }], [FABIO])
+    await conferirTrilhaDeAprovacao(page, simples, [{ nome: ANA }], [FABIO])
     await ver(page, info, 'compra simples aprovada pela Presidente do cargo')
 
     // o título "A Pagar" nasceu com o valor certo, até o centavo; "Baixar" abre o formulário de pagamento (sem pagar)
@@ -1532,7 +1610,7 @@ test('Compra simples: o Tesoureiro prepara e não aprova a própria, quem não t
 // =====================================================================================================================================
 // 4. COTAÇÃO EXIGIDA ACIMA DO VALOR CONFIGURADO (R$ 1.000,00, duas cotações): sem elas não se aprova
 // =====================================================================================================================================
-test('Cotações: acima de R$ 1.000,00 a aprovação exige duas cotações (0 e 1 são recusadas), quem não tem o cargo é recusado e duas cotações do MESMO fornecedor não deveriam bastar', async ({
+test('Cotações: acima de R$ 1.000,00 a aprovação exige duas cotações (0 e 1 são recusadas), quem não tem o cargo é recusado e duas cotações do MESMO fornecedor não bastam', async ({
   page,
 }, info) => {
   test.setTimeout(480_000)
@@ -1554,18 +1632,16 @@ test('Cotações: acima de R$ 1.000,00 a aprovação exige duas cotações (0 e 
       descricao: mesmoFornecedor,
       valor: '1100.00',
     })
-    const cartao = cartaoDe(page, cotada)
-    await expect(cartao).toContainText('Valor estimado: R$ 2.345,67')
+    await expect(pedidoDe(page, cotada)).toContainText('R$ 2.345,67')
 
-    // sem cotação nenhuma: recusado
-    const nenhuma = await tentarAprovarCompra(page, cartao)
-    expect(nenhuma.status()).toBe(400)
-    await expect(cartao.getByText(MENSAGEM.cotacoes(0))).toBeVisible()
-    await expect(cartao.getByText(/Valor acima de R\$ 1\.000,00/)).toBeVisible()
+    // sem cotação nenhuma: o cartão diz quantas faltam, e a aprovação é recusada
+    await expect(pedidoDe(page, cotada)).toContainText('Faltam 2 cotações')
+    await recusaAoAprovar(page, idCotada, cotada, 400, MENSAGEM.cotacoes(0))
     await ver(page, info, 'compra acima de R$ 1.000,00 sem cotacao: recusada')
 
     // cotação vazia é recusada na tela
-    const form = formularioDe(page, 'Adicionar cotação', cartao)
+    const janela = await abrirPedido(page, cotada)
+    const form = formularioDe(page, 'Adicionar cotação', janela)
     await form.getByRole('button', { name: 'Adicionar cotação' }).click()
     await expect(
       form.getByRole('alert').filter({ hasText: 'Selecione o fornecedor.' }),
@@ -1576,25 +1652,17 @@ test('Cotações: acima de R$ 1.000,00 a aprovação exige duas cotações (0 e 
         .filter({ hasText: 'Valor deve ser maior que zero.' }),
     ).toHaveCount(1)
     await ver(page, info, 'cotacao vazia: recusada')
+    await fecharJanela(janela)
 
     // uma cotação só: ainda recusado
-    cotacoes.push(await adicionarCotacao(page, cartao, ALFA, '2345.67'))
-    await expect(
-      cartao.locator('p.text-xs').filter({ hasText: 'R$ 2.345,67' }),
-    ).toHaveCount(1)
-    const uma = await tentarAprovarCompra(page, cartao)
-    expect(uma.status()).toBe(400)
-    await expect(cartao.getByText(MENSAGEM.cotacoes(1))).toBeVisible()
+    cotacoes.push(await adicionarCotacao(page, cotada, ALFA, '2345.67'))
+    await expect(pedidoDe(page, cotada)).toContainText('Falta 1 cotação')
+    await recusaAoAprovar(page, idCotada, cotada, 400, MENSAGEM.cotacoes(1))
     await ver(page, info, 'uma cotacao so: aprovacao ainda recusada')
 
     // a segunda cotação (outro fornecedor, valor com centavos): agora o pedido é só o da segregação (Marta criou, não aprova)
-    cotacoes.push(await adicionarCotacao(page, cartao, BETA, '2399.90'))
-    await expect(
-      cartao.locator('p.text-xs').filter({ hasText: 'R$ 2.399,90' }),
-    ).toHaveCount(1)
-    const propria = await tentarAprovarCompra(page, cartao)
-    expect(propria.status()).toBe(403)
-    await expect(cartao.getByText(MENSAGEM.proprio)).toBeVisible()
+    cotacoes.push(await adicionarCotacao(page, cotada, BETA, '2399.90'))
+    await recusaAoAprovar(page, idCotada, cotada, 403, MENSAGEM.proprio)
     await ver(
       page,
       info,
@@ -1602,62 +1670,55 @@ test('Cotações: acima de R$ 1.000,00 a aprovação exige duas cotações (0 e 
     )
 
     // a outra compra: duas cotações, mas as duas do MESMO fornecedor
-    const outro = cartaoDe(page, mesmoFornecedor)
-    cotacoes.push(await adicionarCotacao(page, outro, ALFA, '1100.00'))
-    cotacoes.push(await adicionarCotacao(page, outro, ALFA, '1150.00'))
-    await expect(
-      outro.locator('p.text-xs').filter({ hasText: '— R$' }),
-    ).toHaveCount(2)
+    const outro = await abrirCompra(page, mesmoFornecedor)
+    cotacoes.push(
+      await adicionarCotacao(page, mesmoFornecedor, ALFA, '1100.00'),
+    )
+    cotacoes.push(
+      await adicionarCotacao(page, mesmoFornecedor, ALFA, '1150.00'),
+    )
+    await expect(outro).toContainText(
+      'Falta 1 cotação de fornecedores diferentes',
+    )
     await ver(page, info, 'duas cotacoes do mesmo fornecedor')
     await sair(page)
   })
 
   await test.step('2. o Tesoureiro (cargo que a faixa não autoriza) é recusado', async () => {
     await entrarNoFinanceiro(page, 'tesoureiro')
-    await abrirTela(page, '/financeiro/compras', 'Compras')
-    const cartao = cartaoDe(page, cotada)
-    await expect(cartao).toBeVisible()
-    const semCargo = await tentarAprovarCompra(page, cartao)
-    expect(semCargo.status()).toBe(403)
-    await expect(
-      cartao.getByText(MENSAGEM.semCargo('Presidente')),
-    ).toBeVisible()
+    await recusaAoAprovar(
+      page,
+      idCotada,
+      cotada,
+      403,
+      MENSAGEM.semCargo('Presidente'),
+    )
     await ver(page, info, 'Tesoureiro sem o cargo da faixa: recusado')
     await sair(page)
   })
 
   await test.step('3. a Presidente pelo cargo aprova (R$ 2.345,67 no título); o caso do mesmo fornecedor mostra se o controle de cotações vale', async () => {
     await entrarNoFinanceiro(page, 'cargo_presidente')
-    await abrirTela(page, '/financeiro/compras', 'Compras')
-    const cartao = cartaoDe(page, cotada)
-    const aprovada = await tentarAprovarCompra(page, cartao)
-    expect(aprovada.status()).toBe(200)
-    await expect(cartao.getByText('Aprovada', { exact: true })).toBeVisible()
-    await conferirTrilhaDeAprovacao(cartao, [{ nome: ANA }], [MARTA])
+    await abrirCompra(page, cotada)
+    await aprovarCompra(page, cotada)
+    await conferirAprovada(page, cotada)
+    await conferirTrilhaDeAprovacao(page, cotada, [{ nome: ANA }], [MARTA])
     await ver(page, info, 'compra cotada aprovada pela Presidente do cargo')
 
-    const outro = cartaoDe(page, mesmoFornecedor)
-    const doMesmo = await tentarAprovarCompra(page, outro)
-    expect
-      .soft(
-        doMesmo.ok(),
-        'a compra foi APROVADA com duas cotações do MESMO fornecedor: o servidor só conta quantas cotações existem (app/services/compras.py), não quantos fornecedores diferentes; o controle "comparar fornecedores" não protege nada',
-      )
-      .toBe(false)
-    if (!doMesmo.ok()) {
-      await reprovarCompra(
-        page,
-        outro,
-        `Cotações do mesmo fornecedor (robô ${RODADA})`,
-      )
-    }
-    await ver(
+    // duas cotações do MESMO fornecedor contam como uma: o servidor recusa quem tem o cargo certo
+    await recusaAoAprovar(
       page,
-      info,
-      doMesmo.ok()
-        ? 'DEFEITO: duas cotacoes do mesmo fornecedor bastaram'
-        : 'mesmo fornecedor nas duas cotacoes: recusado',
+      idMesmoFornecedor,
+      mesmoFornecedor,
+      400,
+      /cotações/,
     )
+    await reprovarCompra(
+      page,
+      mesmoFornecedor,
+      `Cotações do mesmo fornecedor (robô ${RODADA})`,
+    )
+    await ver(page, info, 'mesmo fornecedor nas duas cotacoes: recusado')
 
     await conferirTituloDeCompra(page, idCotada, cotada, 'R$ 2.345,67')
     await ver(page, info, 'titulo da compra cotada: R$ 2.345,67')
@@ -1703,47 +1764,27 @@ test('Dupla assinatura: a primeira aprovação não gera título, a mesma pessoa
       descricao: dupla,
       valor: '7654.32',
     })
-    const cartao = cartaoDe(page, dupla)
-    await adicionarCotacao(page, cartao, ALFA, '7654.32')
-    await adicionarCotacao(page, cartao, BETA, '7700.01')
-    const propria = await tentarAprovarCompra(page, cartao)
-    expect(propria.status()).toBe(403)
-    await expect(cartao.getByText(MENSAGEM.proprio)).toBeVisible()
+    await adicionarCotacao(page, dupla, ALFA, '7654.32')
+    await adicionarCotacao(page, dupla, BETA, '7700.01')
+    await recusaAoAprovar(page, idDupla, dupla, 403, MENSAGEM.proprio)
     await ver(page, info, 'compra de dupla assinatura preparada')
     await sair(page)
   })
 
   await test.step('2. o Tesoureiro dá a primeira aprovação (1/2); repetir a mesma pessoa é recusado; ainda não há título', async () => {
     await entrarNoFinanceiro(page, 'tesoureiro')
-    await abrirTela(page, '/financeiro/compras', 'Compras')
-    const cartao = cartaoDe(page, dupla)
-    await expect(cartao).toBeVisible()
-    const primeira = await tentarAprovarCompra(page, cartao)
-    expect(primeira.status()).toBe(200)
-    await expect(cartao.getByText(MENSAGEM.primeiraDeDuas)).toBeVisible()
-    await expect(
-      cartao.getByText('Aguardando Aprovação', { exact: true }),
-    ).toBeVisible()
-    await expect
-      .soft(
-        cartao.getByText(new RegExp(`${FABIO}.* — \\d{2}/\\d{2}/\\d{4}`)),
-        'a trilha "Aprovações" do painel deve mostrar quem já aprovou (nome e data)',
-      )
-      .toBeVisible()
+    const cartao = await abrirCompra(page, dupla)
+    await aprovarCompra(page, dupla, MENSAGEM.primeiraDeDuas)
+    await esperaAssinatura(cartao)
+    await expect(cartao).toContainText('1 de 2 assinaturas')
+    await conferirTrilhaDeAprovacao(page, dupla, [{ nome: FABIO }], [MARTA])
     await ver(
       page,
       info,
       'primeira aprovacao (1/2): compra continua aguardando',
     )
 
-    const repetida = await acionar(
-      page,
-      'POST',
-      /\/api\/solicitacoes-compra\/\d+\/aprovar$/,
-      cartao.getByRole('button', { name: 'Aprovar', exact: true }),
-    )
-    expect(repetida.status()).toBe(400)
-    await expect(cartao.getByText(MENSAGEM.jaAprovou)).toBeVisible()
+    await recusaAoAprovar(page, idDupla, dupla, 400, MENSAGEM.jaAprovou)
     await ver(page, info, 'a mesma pessoa aprovando de novo: recusado')
 
     // com uma aprovação só, nenhum título: a lista de títulos (que já tem os das outras compras) não traz este
@@ -1757,20 +1798,14 @@ test('Dupla assinatura: a primeira aprovação não gera título, a mesma pessoa
 
   await test.step('3. a Presidente pelo cargo dá a segunda aprovação: a compra é aprovada e o título nasce com R$ 7.654,32', async () => {
     await entrarNoFinanceiro(page, 'cargo_presidente')
-    await abrirTela(page, '/financeiro/compras', 'Compras')
-    const cartao = cartaoDe(page, dupla)
-    await abrirPainelDaCompra(cartao)
-    await expect
-      .soft(
-        cartao.getByText(new RegExp(`${FABIO}.* — \\d{2}/\\d{2}/\\d{4}`)),
-        'a segunda pessoa tem de ver, antes de aprovar, quem deu a primeira aprovação',
-      )
-      .toBeVisible()
-    const segunda = await tentarAprovarCompra(page, cartao)
-    expect(segunda.status()).toBe(200)
-    await expect(cartao.getByText('Aprovada', { exact: true })).toBeVisible()
+    await abrirCompra(page, dupla)
+    // a segunda pessoa vê, antes de aprovar, quem deu a primeira aprovação
+    await conferirTrilhaDeAprovacao(page, dupla, [{ nome: FABIO }], [MARTA])
+    await aprovarCompra(page, dupla)
+    await conferirAprovada(page, dupla)
     await conferirTrilhaDeAprovacao(
-      cartao,
+      page,
+      dupla,
       [{ nome: FABIO }, { nome: ANA }],
       [MARTA],
     )
@@ -1854,9 +1889,8 @@ test('Delegação temporária: recusas do formulário, a Presidente delega à Gi
       descricao: compra,
       valor: '8765.43',
     })
-    const cartao = cartaoDe(page, compra)
-    await adicionarCotacao(page, cartao, ALFA, '8765.43')
-    await adicionarCotacao(page, cartao, BETA, '8800.00')
+    await adicionarCotacao(page, compra, ALFA, '8765.43')
+    await adicionarCotacao(page, compra, BETA, '8800.00')
     await ver(page, info, 'compra para a delegacao preparada')
     await sair(page)
   })
@@ -1866,12 +1900,12 @@ test('Delegação temporária: recusas do formulário, a Presidente delega à Gi
     await abrirTela(
       page,
       '/financeiro/alcadas-aprovacao',
-      'Alçadas de Aprovação',
+      'Alçadas de aprovação',
     )
     await page.getByRole('button', { name: 'Nova delegação' }).click()
     const form = formularioDe(page, 'Registrar delegação')
-    const quemDelega = selectCom(page, form, 'Quem delega')
-    const delegado = selectCom(page, form, 'Delegado (quem vai aprovar)')
+    const quemDelega = form.getByLabel('Quem delega')
+    const delegado = form.getByLabel('Para quem (vai aprovar)')
     await expect(form.locator('input[type="date"]')).toBeVisible()
 
     // recusa 1: nada preenchido (as quatro faltas)
@@ -1892,7 +1926,7 @@ test('Delegação temporária: recusas do formulário, a Presidente delega à Gi
     await escolherOpcao(quemDelega, ANA)
     await escolherOpcao(delegado, GISELE)
     await form.locator('input[type="date"]').fill(validaAte.iso)
-    await form.getByPlaceholder('Motivo (ex.: férias)').fill('abc')
+    await form.getByLabel('Motivo').fill('abc')
     await form.getByRole('button', { name: 'Registrar delegação' }).click()
     await expect(
       form
@@ -1901,7 +1935,7 @@ test('Delegação temporária: recusas do formulário, a Presidente delega à Gi
     ).toHaveCount(1)
 
     // recusa 3: o fim da delegação é ontem (o servidor recusa: o fim tem de ser depois do início)
-    await form.getByPlaceholder('Motivo (ex.: férias)').fill(motivo)
+    await form.getByLabel('Motivo').fill(motivo)
     await form.locator('input[type="date"]').fill(diaEmBelem(-1).iso)
     const noPassado = await acionar(
       page,
@@ -1929,57 +1963,40 @@ test('Delegação temporária: recusas do formulário, a Presidente delega à Gi
       'id_delegacao',
     )
     await expect(form).toHaveCount(0)
-    const linha = cartaoDe(page, motivo)
-    await expect(linha.first()).toBeVisible()
-    await expect
-      .soft(
-        linha.first(),
-        'a delegação aparece como "Associado #n → Associado #n": quem delegou e quem recebeu têm de aparecer pelo nome',
-      )
-      .toContainText(GISELE)
-    await expect
-      .soft(
-        linha.first(),
-        `a data de fim da delegação aparece crua ("até 2026-10-08T00:00:00"): devia ser "até ${validaAte.br}"`,
-      )
-      .toContainText(`até ${validaAte.br}`)
+    const linha = page.locator(`[data-delegacao="${idDelegacao}"]`)
+    await expect(linha).toContainText(motivo)
+    // quem delegou e quem recebeu aparecem pelo nome, com o último dia que a pessoa escolheu
+    await expect.soft(linha).toContainText(ANA)
+    await expect.soft(linha).toContainText(GISELE)
+    await expect.soft(linha).toContainText(`a ${validaAte.br}`)
+    await expect.soft(linha).toContainText('Vigente')
     await ver(page, info, 'delegacao registrada')
     await sair(page)
   })
 
   await test.step('3. a Gisele, que não tem o cargo, dá a primeira aprovação como delegada', async () => {
     await entrarNoFinanceiro(page, 'vice_tesoureiro')
-    await abrirTela(page, '/financeiro/compras', 'Compras')
-    const cartao = cartaoDe(page, compra)
-    await expect(cartao).toBeVisible()
-    const delegada = await tentarAprovarCompra(page, cartao)
-    expect(
-      delegada.status(),
-      'com a delegação da Presidente, a Gisele deveria poder aprovar (1/2)',
-    ).toBe(200)
-    await expect(cartao.getByText(MENSAGEM.primeiraDeDuas)).toBeVisible()
+    // com a delegação da Presidente, a Gisele pode aprovar (1/2)
+    await abrirCompra(page, compra)
+    await aprovarCompra(page, compra, MENSAGEM.primeiraDeDuas)
     await ver(page, info, 'Gisele aprova por delegacao (1/2)')
     await sair(page)
   })
 
   await test.step('4. o Tesoureiro vê quem aprovou por delegação, tenta registrar uma delegação em nome da Presidente e dá a segunda assinatura', async () => {
     await entrarNoFinanceiro(page, 'tesoureiro')
-    await abrirTela(page, '/financeiro/compras', 'Compras')
-    const cartao = cartaoDe(page, compra)
-    await abrirPainelDaCompra(cartao)
-    await expect
-      .soft(
-        cartao.getByText(
-          new RegExp(`${GISELE}.* — \\d{2}/\\d{2}/\\d{4}.*\\(por delegação\\)`),
-        ),
-        'a trilha de aprovação deve mostrar a Gisele e "(por delegação)": é o rastro de que a aprovação foi no lugar de quem tem o cargo',
-      )
-      .toBeVisible()
-    const segunda = await tentarAprovarCompra(page, cartao)
-    expect(segunda.status()).toBe(200)
-    await expect(cartao.getByText('Aprovada', { exact: true })).toBeVisible()
+    await abrirCompra(page, compra)
     await conferirTrilhaDeAprovacao(
-      cartao,
+      page,
+      compra,
+      [{ nome: GISELE, porDelegacao: true }],
+      [MARTA],
+    )
+    await aprovarCompra(page, compra)
+    await conferirAprovada(page, compra)
+    await conferirTrilhaDeAprovacao(
+      page,
+      compra,
       [{ nome: GISELE, porDelegacao: true }, { nome: FABIO }],
       [MARTA],
     )
@@ -1991,18 +2008,15 @@ test('Delegação temporária: recusas do formulário, a Presidente delega à Gi
     await abrirTela(
       page,
       '/financeiro/alcadas-aprovacao',
-      'Alçadas de Aprovação',
+      'Alçadas de aprovação',
     )
     await page.getByRole('button', { name: 'Nova delegação' }).click()
     const form = formularioDe(page, 'Registrar delegação')
-    await escolherOpcao(selectCom(page, form, 'Quem delega'), ANA)
-    await escolherOpcao(
-      selectCom(page, form, 'Delegado (quem vai aprovar)'),
-      KARINA,
-    )
+    await escolherOpcao(form.getByLabel('Quem delega'), ANA)
+    await escolherOpcao(form.getByLabel('Para quem (vai aprovar)'), KARINA)
     await form.locator('input[type="date"]').fill(validaAte.iso)
     await form
-      .getByPlaceholder('Motivo (ex.: férias)')
+      .getByLabel('Motivo')
       .fill(`Delegação em nome de outra pessoa, de teste do robô ${RODADA}`)
     const indevida = await acionar(
       page,
@@ -2077,9 +2091,8 @@ test('Conflito de interesse: declarado sobre o Tesoureiro, ele é recusado ao ap
       descricao: compra,
       valor: '9876.54',
     })
-    const cartao = cartaoDe(page, compra)
-    await adicionarCotacao(page, cartao, ALFA, '9876.54')
-    await adicionarCotacao(page, cartao, BETA, '9910.00')
+    await adicionarCotacao(page, compra, ALFA, '9876.54')
+    await adicionarCotacao(page, compra, BETA, '9910.00')
 
     await abrirMandatos(page)
     await page.getByRole('button', { name: 'Declarar conflito' }).click()
@@ -2108,15 +2121,7 @@ test('Conflito de interesse: declarado sobre o Tesoureiro, ele é recusado ao ap
 
   await test.step('2. o Tesoureiro (cargo autorizado na faixa) é recusado por causa do conflito', async () => {
     await entrarNoFinanceiro(page, 'tesoureiro')
-    await abrirTela(page, '/financeiro/compras', 'Compras')
-    const cartao = cartaoDe(page, compra)
-    await expect(cartao).toBeVisible()
-    const comConflito = await tentarAprovarCompra(page, cartao)
-    expect(comConflito.status()).toBe(403)
-    await expect(cartao.getByText(MENSAGEM.conflito)).toBeVisible()
-    await expect(
-      cartao.getByText('Aguardando Aprovação', { exact: true }),
-    ).toBeVisible()
+    await recusaAoAprovar(page, idCompra, compra, 403, MENSAGEM.conflito)
     await ver(page, info, 'aprovador com conflito de interesse: recusado')
     await sair(page)
   })
@@ -2159,18 +2164,13 @@ test('Conflito de interesse: declarado sobre o Tesoureiro, ele é recusado ao ap
 
   await test.step('4. sem o conflito o Tesoureiro aprova (1/2); a compra é reprovada com motivo para não ficar pendente', async () => {
     await entrarNoFinanceiro(page, 'tesoureiro')
-    await abrirTela(page, '/financeiro/compras', 'Compras')
-    const cartao = cartaoDe(page, compra)
-    const livre = await tentarAprovarCompra(page, cartao)
-    expect(
-      livre.status(),
-      'encerrado o conflito, o Tesoureiro volta a poder aprovar',
-    ).toBe(200)
-    await expect(cartao.getByText(MENSAGEM.primeiraDeDuas)).toBeVisible()
+    // encerrado o conflito, o Tesoureiro volta a poder aprovar
+    await abrirCompra(page, compra)
+    await aprovarCompra(page, compra, MENSAGEM.primeiraDeDuas)
     await ver(page, info, 'conflito encerrado: Tesoureiro aprova (1/2)')
     await reprovarCompra(
       page,
-      cartao,
+      compra,
       `Encerrada pelo robô: só provava o conflito de interesse (${RODADA})`,
     )
     await ver(page, info, 'compra do conflito reprovada com motivo')
@@ -2926,37 +2926,29 @@ test('Formulários de despesa: cada campo tem nome acessível (inventário de fo
   await expect(page.getByPlaceholder('Titular da conta')).toBeVisible()
   await inventario('fornecedores-dados-bancarios')
 
-  const comprasCarregadas = aguardar(
-    page,
-    'GET',
-    /\/api\/solicitacoes-compra\/$/,
-  )
   await abrirTela(page, '/financeiro/compras', 'Compras')
-  await comprasCarregadas
+  await expect(page.getByRole('region', { name: 'Reprovadas' })).toBeVisible()
+  await inventario('compras-quadro-e-filtros')
   await page.getByRole('button', { name: 'Nova solicitação' }).click()
-  await expect(page.getByPlaceholder('Descrição da compra')).toBeVisible()
+  await expect(page.getByLabel('O que comprar')).toBeVisible()
   await inventario('compras-nova-solicitacao')
   await page.getByRole('button', { name: 'Cancelar' }).first().click()
   const pendente = page
-    .locator('div.rounded-md.border')
-    .filter({ has: page.getByRole('button', { name: 'Cotações / Aprovar' }) })
+    .getByRole('region', { name: 'Esperando assinatura' })
+    .getByRole('button', { name: /^Abrir / })
     .first()
-  await page.waitForTimeout(500) // a lista não tem estado "carregando": vazia e carregando se parecem
   if ((await pendente.count()) > 0) {
-    // o botão do cartão vira "Ocultar" quando o painel abre e o cartão deixa de casar com o filtro acima: o painel aberto é achado na página
-    await page
-      .getByRole('button', { name: 'Cotações / Aprovar' })
-      .first()
-      .click()
+    await pendente.click()
     await expect(
-      page.getByRole('button', { name: 'Adicionar cotação' }).first(),
+      page.getByRole('button', { name: 'Adicionar cotação' }),
     ).toBeVisible()
-    await inventario('compras-cotacoes-e-aprovacao')
+    await inventario('compras-pedido-aberto')
+    await page.getByRole('button', { name: 'Fechar', exact: true }).click()
   } else {
     info.annotations.push({
       type: 'inventário',
       description:
-        'sem compra aguardando aprovação: o painel de cotações não foi inventariado',
+        'sem compra esperando assinatura neste mês: a janela do pedido não foi inventariada',
     })
   }
 
@@ -2965,12 +2957,13 @@ test('Formulários de despesa: cada campo tem nome acessível (inventário de fo
   await expect(page.getByPlaceholder('Descrição da despesa')).toBeVisible()
   await inventario('reembolso-solicitar')
 
-  await abrirTela(page, '/financeiro/alcadas-aprovacao', 'Alçadas de Aprovação')
+  await abrirTela(page, '/financeiro/alcadas-aprovacao', 'Alçadas de aprovação')
   await page.getByRole('button', { name: 'Nova alçada' }).click()
-  await expect(page.getByPlaceholder('Valor mínimo')).toBeVisible()
+  await expect(page.getByLabel('Valor mínimo (R$)')).toBeVisible()
   await inventario('alcadas-nova')
+  await page.getByRole('button', { name: 'Cancelar' }).click()
   await page.getByRole('button', { name: 'Nova delegação' }).click()
-  await expect(page.getByPlaceholder('Motivo (ex.: férias)')).toBeVisible()
+  await expect(page.getByLabel('Motivo')).toBeVisible()
   await inventario('alcadas-delegacao')
 
   await abrirTela(

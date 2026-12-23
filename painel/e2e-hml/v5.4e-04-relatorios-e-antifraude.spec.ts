@@ -501,20 +501,19 @@ async function secao(page: Page, titulo: string): Promise<Locator> {
 const cartao = (escopo: Page | Locator, texto: string | RegExp): Locator =>
   escopo.locator('div.rounded-md.border').filter({ hasText: texto })
 
-/** v9.3s: as Alçadas mostram 10 faixas por página (em vigor por valor, inativas a mais recente primeiro): anda pelas páginas da aba aberta até a
- * faixa aparecer. */
-async function irAteAAlcada(page: Page, faixa: Locator): Promise<void> {
-  await expect(page.getByRole('tab', { name: /^Em vigor/ })).toBeVisible()
-  await expect(page.locator('[data-alcada]').first()).toBeVisible()
-  const proxima = page
-    .getByRole('navigation', { name: 'Páginas das alçadas' })
-    .getByRole('button', { name: 'Próxima página' })
-  for (let volta = 0; volta < 60; volta += 1) {
-    if ((await faixa.count()) > 0) break
-    if ((await proxima.count()) === 0 || (await proxima.isDisabled())) break
-    await proxima.click()
-  }
-  await expect(faixa.first()).toBeVisible()
+/** v9.6f: as faixas em vigor ficam na régua (da menor à maior, sem páginas) e as inativas, no fim da tela, em "Faixas inativas". */
+const naRegua = (page: Page): Locator =>
+  page
+    .getByRole('region', { name: 'Faixas de valor' })
+    .locator('ol [data-alcada]')
+
+/** Inativa a faixa pela janela "Editar alçada". */
+async function inativarFaixa(page: Page, faixa: Locator): Promise<void> {
+  await faixa.getByRole('button', { name: /^Editar a faixa de/ }).click()
+  await page
+    .getByRole('alertdialog', { name: 'Editar alçada' })
+    .getByRole('button', { name: 'Inativar', exact: true })
+    .click()
 }
 
 /** v5.7g: as leituras do Conselho Fiscal (títulos e razão) são paginadas (10 por vez desde a v9.3z) e têm busca: o roteiro busca pelo texto do que criou e espera a resposta do servidor antes de olhar a tela. */
@@ -1156,15 +1155,14 @@ test.afterAll(async ({ browser }) => {
     const page = await contexto.newPage()
     await entrar(page, 'presidente')
     await page.goto('/financeiro/alcadas-aprovacao')
-    const minha = cartao(
-      page,
-      `${brl(ALCADA_MINIMO)} até ${brl(ALCADA_TETO)}`,
-    ).filter({ has: page.getByText('Ativa', { exact: true }) })
-    await irAteAAlcada(page, minha) // v9.3s: em vigor tem páginas de 10
+    await expect(naRegua(page).first()).toBeVisible()
+    const minha = naRegua(page).filter({
+      hasText: `${brl(ALCADA_MINIMO)} a ${brl(ALCADA_TETO)}`,
+    })
     for (let i = 0; i < 5; i += 1) {
       const ativas = await minha.count()
       if (ativas === 0) break
-      await minha.first().getByRole('button', { name: 'Inativar' }).click()
+      await inativarFaixa(page, minha.first())
       await expect(minha).toHaveCount(ativas - 1)
     }
     test.info().annotations.push({
@@ -1736,7 +1734,7 @@ test('5. o Presidente aprova a troca do fornecedor 1, rejeita a do 2 e cadastra 
   // ---- a alçada do robô (valores altos, só para o alerta de "perto do teto")
   await page.goto('/financeiro/alcadas-aprovacao')
   await expect(
-    page.getByRole('heading', { name: 'Alçadas de Aprovação', level: 1 }),
+    page.getByRole('heading', { name: 'Alçadas de aprovação', level: 1 }),
   ).toBeVisible()
   await page.getByRole('button', { name: 'Nova alçada' }).click()
   const form = page.locator('form')
@@ -1747,8 +1745,8 @@ test('5. o Presidente aprova a troca do fornecedor 1, rejeita a do 2 e cadastra 
     }),
   ).toHaveCount(1)
   await ver(page, info, 'alcada sem cargo: recusada')
-  await form.getByPlaceholder('Valor mínimo').fill(decimal(ALCADA_MINIMO))
-  await form.getByPlaceholder('Valor máximo').fill(decimal(ALCADA_TETO))
+  await form.getByLabel('Valor mínimo (R$)').fill(decimal(ALCADA_MINIMO))
+  await form.getByLabel('Valor máximo (R$)').fill(decimal(ALCADA_TETO))
   // v9.3r: o cargo é MARCADO pelo nome (antes digitava-se o código)
   await form.getByRole('checkbox', { name: 'Presidente', exact: true }).check()
   const [alcada] = await Promise.all([
@@ -1758,12 +1756,13 @@ test('5. o Presidente aprova a troca do fornecedor 1, rejeita a do 2 e cadastra 
   expect(alcada.status(), await alcada.text()).toBe(200)
   estado.idAlcada = ((await alcada.json()) as { id_alcada: number }).id_alcada
   estado.alcadaAtiva = true
-  const minha = cartao(
-    page,
-    `${brl(ALCADA_MINIMO)} até ${brl(ALCADA_TETO)}`,
-  ).first()
-  await expect(minha).toContainText('Ativa')
-  await expect(minha).toContainText('Cargos: Presidente')
+  const minha = naRegua(page).and(
+    page.locator(`[data-alcada="${estado.idAlcada}"]`),
+  )
+  await expect(minha).toContainText(
+    `${brl(ALCADA_MINIMO)} a ${brl(ALCADA_TETO)}`,
+  )
+  await expect(minha).toContainText('Presidente')
   await ver(page, info, 'alcada do robo cadastrada e ativa')
 
   // ---- Auditoria dos dados bancários: 2 pedidos, 1 aprovação, 1 rejeição, e nada da tentativa recusada
@@ -1864,9 +1863,9 @@ test('6. as baixas D (parcial, fornecedor de troca rejeitada) e E (fornecedor de
       await page.getByRole('button', { name: 'Nova solicitação' }).click()
       await expect(form).toBeVisible()
     }
-    await form.getByPlaceholder('Descrição da compra').fill(s.descricao)
-    await form.getByPlaceholder('Valor estimado').fill(decimal(s.valor))
-    const conta = form.locator('select').first()
+    await form.getByLabel('O que comprar').fill(s.descricao)
+    await form.getByLabel('Valor estimado (R$)').fill(decimal(s.valor))
+    const conta = form.getByLabel('Conta contábil (Despesa)')
     await expect(
       conta.locator('option', { hasText: CONTAS.DES.codigo }),
     ).toBeAttached()
@@ -1880,9 +1879,10 @@ test('6. as baixas D (parcial, fornecedor de troca rejeitada) e E (fornecedor de
       (await criada.json()) as { id_solicitacao: number }
     ).id_solicitacao
     await expect(form).toHaveCount(0)
-    const c = cartao(page, s.descricao)
-    await expect(c).toContainText(`Valor estimado: ${brl(s.valor)}`)
-    await expect(c).toContainText('Aguardando Aprovação')
+    // v9.6f: o pedido novo entra na coluna "Esperando assinatura" do quadro
+    const c = page.locator('[data-pedido]').filter({ hasText: s.descricao })
+    await expect(c).toContainText(brl(s.valor))
+    await expect(c).toHaveAttribute('data-etapa', 'esperando')
   }
   await ver(page, info, 'as tres solicitacoes de compra')
   expect(vigia.problemas()).toEqual([])
@@ -2311,37 +2311,41 @@ test('10. os alertas seguem os dados: o mês é o da gravação (não o da compe
     )
   }
   const alternarAlcada = async (rotulo: 'Inativar' | 'Reativar') => {
-    // v9.3s: as faixas em vigor e as inativas ficam em abas (10 por página); a do robô é achada pelo número dela
-    await page.goto(
-      rotulo === 'Inativar'
-        ? '/financeiro/alcadas-aprovacao'
-        : '/financeiro/alcadas-aprovacao?alcadas=inativas',
-    )
+    // v9.6f: a faixa em vigor é inativada em "Editar"; a inativa volta por "Reativar", em "Faixas inativas". A do robô é achada pelo número dela
+    await page.goto('/financeiro/alcadas-aprovacao')
+    const inativas = page.getByRole('button', { name: /^Faixas inativas/ })
     const minha = page.locator(`[data-alcada="${estado.idAlcada}"]`)
-    await irAteAAlcada(page, minha)
+    // a mais recente primeiro, 10 por página: anda até a do robô
+    const irAteAInativa = async () => {
+      await inativas.click()
+      const proxima = page
+        .getByRole('navigation', { name: 'Páginas das faixas inativas' })
+        .getByRole('button', { name: 'Próxima página' })
+      for (let volta = 0; volta < 60 && (await minha.count()) === 0; volta += 1)
+        await proxima.click()
+      await expect(minha).toBeVisible()
+    }
+    if (rotulo === 'Reativar') await irAteAInativa()
     const [resposta] = await Promise.all([
       respostaDe(page, 'PUT', /\/api\/alcadas-aprovacao\/\d+\/ativo$/),
-      minha.getByRole('button', { name: rotulo }).click(),
+      rotulo === 'Inativar'
+        ? inativarFaixa(page, minha)
+        : minha.getByRole('button', { name: /^Reativar a faixa de/ }).click(),
     ])
     expect(resposta.status(), await resposta.text()).toBe(200)
     estado.alcadaAtiva = rotulo === 'Reativar'
     await expect(page.locator('[data-aviso-alcada]')).toContainText(
       rotulo === 'Inativar'
-        ? 'inativada — ela agora está na aba Inativas.'
-        : 'reativada — ela voltou para a aba Em vigor.',
+        ? 'inativada: ela agora está em Faixas inativas.'
+        : 'reativada: ela voltou para a régua.',
     )
-    // saiu da aba em que estava e aparece na outra com a situação nova
-    await expect(minha).toHaveCount(0)
-    const outraAba = page.getByRole('tab', {
-      name: rotulo === 'Inativar' ? /^Inativas/ : /^Em vigor/,
-    })
-    await outraAba.click()
-    // a troca de aba termina um instante depois do clique: antes disso a lista (e os botões de página) ainda é a da aba anterior
-    await expect(outraAba).toHaveAttribute('aria-selected', 'true')
-    await irAteAAlcada(page, minha)
-    await expect(minha).toContainText(
-      rotulo === 'Inativar' ? 'Inativa' : 'Ativa',
-    )
+    const naReguaAgora = naRegua(page).and(minha)
+    if (rotulo === 'Inativar') {
+      await expect(naReguaAgora).toHaveCount(0)
+      await irAteAInativa()
+    } else {
+      await expect(naReguaAgora).toBeVisible()
+    }
     await ver(page, info, `alcada do robo: ${rotulo}`)
   }
   expect(
