@@ -14,7 +14,7 @@ import { DialogoDeFormulario } from '@/components/feedback/DialogoDeFormulario'
 import { ErroCampo, FormShell } from '@/components/forms/FormShell'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
-import { cargosEmTexto, faixaEmTexto, montarRegua } from '@/lib/alcadas'
+import { faixaEmTexto, montarRegua, regraEmTexto } from '@/lib/alcadas'
 import {
   alternarAlcadaAprovacao,
   criarAlcadaAprovacao,
@@ -96,7 +96,7 @@ function FormularioAlcada({
         exige_dupla_assinatura: alcada?.exige_dupla_assinatura ?? false,
       }}
       onSubmit={(v) => salvar.mutateAsync(v)}
-      className="grid gap-3 sm:grid-cols-2"
+      className="v3-space-y-0 grid gap-3 sm:grid-cols-2"
     >
       {(form) => (
         <>
@@ -249,7 +249,7 @@ function FormularioDelegacao({
         motivo: '',
       }}
       onSubmit={(v) => criar.mutateAsync(v)}
-      className="grid gap-3 sm:grid-cols-2"
+      className="v3-space-y-0 grid gap-3 sm:grid-cols-2"
     >
       {(form) => {
         const erros = form.formState.errors
@@ -415,11 +415,9 @@ export function AlcadasAprovacaoPage() {
   })
 
   const cargosDa = (a: AlcadaAprovacao) =>
-    cargosEmTexto(
+    regraEmTexto(
       a.cargos_autorizados.map(nomeDoCargo),
-      a.exige_dupla_assinatura && a.cargos_autorizados.length === 2
-        ? 'e'
-        : 'ou',
+      a.exige_dupla_assinatura,
     )
 
   return (
@@ -470,7 +468,7 @@ export function AlcadasAprovacaoPage() {
         }
       />
 
-      <p className="mb-3 flex items-start gap-2.5 rounded-xl bg-azul-tinta px-3.5 py-2.5 text-[13px]">
+      <p className="mb-3 flex flex-nowrap items-start gap-2.5 rounded-xl bg-azul-tinta px-3.5 py-2.5 text-[13px]">
         <Info
           aria-hidden="true"
           className="h-[18px] w-[18px] shrink-0 text-azul-texto"

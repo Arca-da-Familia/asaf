@@ -340,6 +340,21 @@ describe('Compras no computador: o quadro por etapa do mês', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('o pedido já decidido não tem botões, como no desenho: tocar no nome mostra quem aprovou', async () => {
+    const u = userEvent.setup()
+    desenhar()
+    const aprovadas = await coluna('Aprovadas')
+    expect(within(aprovadas).queryByText('Abrir')).not.toBeInTheDocument()
+    await u.click(within(aprovadas).getByText('Tinta'))
+    const janela = await screen.findByRole('alertdialog', { name: 'Tinta' })
+    expect(
+      within(janela).getByRole('region', { name: 'Assinaturas' }),
+    ).toHaveTextContent('Ana de Teste aprovou')
+    expect(
+      within(janela).queryByRole('button', { name: 'Reprovar…' }),
+    ).not.toBeInTheDocument()
+  })
+
   it('os filtros vão ao servidor e ficam no endereço', async () => {
     const u = userEvent.setup()
     desenhar()
@@ -366,12 +381,15 @@ describe('Compras no computador: o quadro por etapa do mês', () => {
         },
       ]),
     )
-    expect(Object.fromEntries(noEndereco())).toEqual({
-      quem: '1',
-      minha: '1',
-      faixa: '0-1000',
-      busca: 'som',
-    })
+    // o endereço muda um instante depois do pedido ao servidor
+    await waitFor(() =>
+      expect(Object.fromEntries(noEndereco())).toEqual({
+        quem: '1',
+        minha: '1',
+        faixa: '0-1000',
+        busca: 'som',
+      }),
+    )
   })
 
   it('o link com os filtros abre a tela já filtrada; valor estranho no endereço é ignorado', async () => {

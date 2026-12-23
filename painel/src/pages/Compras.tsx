@@ -61,7 +61,7 @@ import { useMe } from '@/lib/use-me'
 import { cn } from '@/lib/utils'
 
 const CAIXA =
-  'flex min-h-11 items-center gap-2 rounded-xl border border-input bg-card px-3 text-[13.5px] font-semibold sm:min-h-10'
+  'flex min-h-11 flex-nowrap items-center gap-2 rounded-xl border border-input bg-card px-3 text-[13.5px] font-semibold sm:min-h-10'
 
 function EscolhaNoAlto({
   icone: Icone,
@@ -83,7 +83,7 @@ function EscolhaNoAlto({
         aria-label={rotulo}
         value={valor}
         onChange={(e) => aoMudar(e.target.value)}
-        className="min-h-9 min-w-0 flex-1 rounded-lg bg-card text-base font-semibold sm:max-w-52 sm:text-[13.5px]"
+        className="min-h-9 min-w-0 flex-1 rounded-lg bg-card text-base font-semibold sm:max-w-42 sm:text-[13.5px]"
       >
         {children}
       </select>
@@ -178,7 +178,7 @@ function NovaSolicitacao({
           id_conta_contabil: 0,
         }}
         onSubmit={(v) => criar.mutateAsync(v)}
-        className="grid gap-3 sm:grid-cols-2"
+        className="v3-space-y-0 grid gap-3 sm:grid-cols-2"
       >
         {(form) => {
           const erros = form.formState.errors
@@ -665,7 +665,7 @@ export function ComprasPage() {
           <Button
             type="button"
             variant="outline"
-            className="min-h-[46px] w-full"
+            className="min-h-[46px] w-full bg-card font-bold"
             onClick={() => mudar('todos', '1')}
           >
             Ver todos os pedidos
@@ -679,7 +679,7 @@ export function ComprasPage() {
             <Button
               type="button"
               variant="outline"
-              className="min-h-[46px] w-full"
+              className="min-h-[46px] w-full bg-card font-bold"
               onClick={() => mudar('todos', '')}
             >
               Só o que espera a minha assinatura
@@ -688,12 +688,12 @@ export function ComprasPage() {
           <div
             role="search"
             aria-label="Filtros dos pedidos"
-            className="flex flex-wrap items-center gap-2.5"
+            className="flex flex-wrap items-center gap-2"
           >
             <SeletorDoMes
               mes={mes}
               aoMudar={(m) => mudar('mes', m === mesAtual ? '' : m)}
-              className="sm:min-h-10"
+              className="sm:min-h-10 sm:[&>span]:min-w-36"
             />
             <EscolhaNoAlto
               icone={User}
@@ -730,7 +730,7 @@ export function ComprasPage() {
             >
               Só a minha assinatura
             </Interruptor>
-            <span className={cn(CAIXA, 'min-w-32 flex-1 max-sm:w-full')}>
+            <span className={cn(CAIXA, 'min-w-28 flex-1 max-sm:w-full')}>
               <Search
                 aria-hidden="true"
                 className="h-[17px] w-[17px] shrink-0"

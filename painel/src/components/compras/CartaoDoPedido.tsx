@@ -34,18 +34,11 @@ export function CartaoDoPedido({
 }) {
   const esperando = p.etapa === 'esperando'
   const aprovar = podeAprovarAgora(p)
-  const altura = grande ? 'min-h-[46px] flex-1' : 'min-h-11 sm:min-h-9'
-  const abrir = (
-    <Button
-      type="button"
-      variant="outline"
-      className={altura}
-      aria-label={`Abrir ${p.descricao}`}
-      onClick={aoAbrir}
-    >
-      Abrir
-    </Button>
-  )
+  const altura = grande
+    ? 'min-h-[46px] flex-1 font-bold'
+    : 'min-h-11 font-bold sm:min-h-9'
+  // onde o desenho não tem "Abrir" (o pedido já decidido e o cartão do celular), tocar no nome abre o pedido inteiro
+  const nomeAbre = !esperando || (grande && aprovar)
   return (
     <li
       data-pedido={p.id_solicitacao}
@@ -63,11 +56,11 @@ export function CartaoDoPedido({
               grande ? 'text-[15px]' : 'text-sm',
             )}
           >
-            {/* no celular o cartão é o do desenho, sem "Abrir": tocar no nome abre o pedido inteiro */}
-            {grande ? (
+            {nomeAbre ? (
               <button
                 type="button"
-                className="min-h-6 text-left [overflow-wrap:anywhere]"
+                className="min-h-6 text-left [overflow-wrap:anywhere] underline-offset-4 hover:underline"
+                aria-label={`Abrir ${p.descricao}`}
                 onClick={aoAbrir}
               >
                 {p.descricao}
@@ -114,45 +107,57 @@ export function CartaoDoPedido({
           {erro}
         </p>
       )}
-      <div className="flex flex-wrap gap-1.5">
-        {grande && p.posso_aprovar && (
-          <Button
-            type="button"
-            variant="outline"
-            className={altura}
-            disabled={ocupado}
-            aria-label={`Reprovar ${p.descricao}`}
-            onClick={aoReprovar}
-          >
-            Reprovar
-          </Button>
-        )}
-        {aprovar && (
-          <Button
-            type="button"
-            className={altura}
-            disabled={ocupado}
-            aria-label={`Aprovar ${p.descricao}`}
-            onClick={aoAprovar}
-          >
-            <Check aria-hidden="true" />
-            {aprovando ? 'Aprovando…' : 'Aprovar'}
-          </Button>
-        )}
-        {!grande && p.posso_aprovar && (
-          <Button
-            type="button"
-            variant="outline"
-            className={altura}
-            disabled={ocupado}
-            aria-label={`Reprovar… ${p.descricao}`}
-            onClick={aoReprovar}
-          >
-            Reprovar…
-          </Button>
-        )}
-        {(!grande || !aprovar) && abrir}
-      </div>
+      {esperando && (
+        <div className="flex flex-wrap gap-1.5">
+          {grande && p.posso_aprovar && (
+            <Button
+              type="button"
+              variant="outline"
+              className={cn('bg-card', altura)}
+              disabled={ocupado}
+              aria-label={`Reprovar ${p.descricao}`}
+              onClick={aoReprovar}
+            >
+              Reprovar
+            </Button>
+          )}
+          {aprovar && (
+            <Button
+              type="button"
+              className={altura}
+              disabled={ocupado}
+              aria-label={`Aprovar ${p.descricao}`}
+              onClick={aoAprovar}
+            >
+              <Check aria-hidden="true" />
+              {aprovando ? 'Aprovando…' : 'Aprovar'}
+            </Button>
+          )}
+          {!grande && p.posso_aprovar && (
+            <Button
+              type="button"
+              variant="outline"
+              className={cn('bg-card', altura)}
+              disabled={ocupado}
+              aria-label={`Reprovar… ${p.descricao}`}
+              onClick={aoReprovar}
+            >
+              Reprovar…
+            </Button>
+          )}
+          {!nomeAbre && (
+            <Button
+              type="button"
+              variant="outline"
+              className={cn('bg-card', altura)}
+              aria-label={`Abrir ${p.descricao}`}
+              onClick={aoAbrir}
+            >
+              Abrir
+            </Button>
+          )}
+        </div>
+      )}
     </li>
   )
 }

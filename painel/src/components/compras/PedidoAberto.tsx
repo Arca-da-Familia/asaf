@@ -12,7 +12,7 @@ import {
   registrarCotacaoCompra,
   type SolicitacaoCompra,
 } from '@/lib/api'
-import { cargosEmTexto, faixaEmTexto } from '@/lib/alcadas'
+import { cargosEmTexto, faixaEmTexto, regraEmTexto } from '@/lib/alcadas'
 import { assinaturasEmTexto, oQueFalta, podeAprovarAgora } from '@/lib/compras'
 import { formatarData, formatarDia } from '@/lib/datas'
 import { formatarReais } from '@/lib/lugares-da-visao-geral'
@@ -112,7 +112,7 @@ function NovaCotacao({ pedido }: { pedido: SolicitacaoCompra }) {
       schema={cotacaoCompraCriarSchema}
       defaultValues={{ id_fornecedor: 0, valor: 0 }}
       onSubmit={(v) => cotar.mutateAsync(v)}
-      className="mt-2 grid items-start gap-2 sm:grid-cols-[minmax(0,1fr)_8rem_auto]"
+      className="v3-space-y-0 mt-2 grid items-start gap-2 sm:grid-cols-[minmax(0,1fr)_8rem_auto]"
     >
       {(form) => (
         <>
@@ -149,14 +149,16 @@ function NovaCotacao({ pedido }: { pedido: SolicitacaoCompra }) {
               />
             )}
           </Rotulado>
-          <Button
-            type="submit"
-            variant="outline"
-            className="min-h-11 sm:mt-6 sm:min-h-9"
-            disabled={cotar.isPending}
-          >
-            {cotar.isPending ? 'Salvando…' : 'Adicionar cotação'}
-          </Button>
+          <div className="sm:pt-6">
+            <Button
+              type="submit"
+              variant="outline"
+              className="min-h-11 sm:min-h-9"
+              disabled={cotar.isPending}
+            >
+              {cotar.isPending ? 'Salvando…' : 'Adicionar cotação'}
+            </Button>
+          </div>
         </>
       )}
     </FormShell>
@@ -217,7 +219,8 @@ export function PedidoAberto({
           <Dado nome="Fornecedor">{p.fornecedor ?? 'Sem fornecedor'}</Dado>
           {p.alcada && (
             <Dado nome="Regra da alçada">
-              {faixaEmTexto(p.alcada)}: {cargosEmTexto(p.alcada.cargos)}
+              {faixaEmTexto(p.alcada)}:{' '}
+              {regraEmTexto(p.alcada.cargos, p.alcada.exige_dupla_assinatura)}
               {p.alcada.exige_dupla_assinatura
                 ? ' (dupla assinatura)'
                 : ' (uma assinatura)'}
@@ -268,7 +271,10 @@ export function PedidoAberto({
             className="border-t border-border pt-3"
           >
             <h3 className="font-bold">
-              Cotações{p.faltam_cotacoes === 0 && ' (opcional)'}
+              Cotações
+              {p.faltam_cotacoes === 0 &&
+                p.cotacoes.length === 0 &&
+                ' (opcional)'}
             </h3>
             {p.cotacoes.length === 0 ? (
               <p className="text-muted-foreground">Nenhuma cotação.</p>

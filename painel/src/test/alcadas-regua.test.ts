@@ -60,8 +60,15 @@ describe('a régua das alçadas', () => {
       'R$ 5.000,01 a sem teto',
     )
     expect(cargosEmTexto(['Presidente'])).toBe('Presidente')
+    // os dois últimos do mesmo cargo se juntam, como no desenho
     expect(
       cargosEmTexto(['Presidente', '1º Tesoureiro', '2º Tesoureiro']),
-    ).toBe('Presidente, 1º Tesoureiro ou 2º Tesoureiro')
+    ).toBe('Presidente, 1º ou 2º Tesoureiro')
+    expect(cargosEmTexto(['1ª Secretária', '2ª Secretária'])).toBe(
+      '1ª ou 2ª Secretária',
+    )
+    expect(cargosEmTexto(['1º Tesoureiro', '2º Secretário'])).toBe(
+      '1º Tesoureiro ou 2º Secretário',
+    )
   })
 })

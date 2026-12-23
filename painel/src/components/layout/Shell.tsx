@@ -397,7 +397,12 @@ export function Shell() {
           novaVersaoDisponivel={novaVersaoDisponivel}
           recarregar={recarregar}
         />
-        <div className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+        <div
+          className={cn(
+            'mx-auto w-full flex-1 px-4 py-6 sm:px-6 sm:py-8',
+            telaLarga ? 'max-w-[1440px]' : 'max-w-6xl',
+          )}
+        >
           {/* v9.2a: a tela é baixada quando abre; o menu e o alto ficam na tela enquanto isso */}
           <Suspense
             fallback={

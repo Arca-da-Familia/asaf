@@ -14,10 +14,21 @@ export function faixaEmTexto(a: {
   }`
 }
 
-/** "Presidente ou 1º Tesoureiro" */
+/** "Presidente ou 1º Tesoureiro"; os dois últimos do mesmo cargo se juntam: "Presidente, 1º ou 2º Tesoureiro" */
 export function cargosEmTexto(cargos: string[], ligacao = 'ou'): string {
   if (cargos.length < 2) return cargos.join('')
+  const [ordem, cargo] = (cargos.at(-2) ?? '').split(/ (.*)/)
+  if (cargo && /^\d[ºª]$/.test(ordem!) && cargos.at(-1)!.endsWith(` ${cargo}`))
+    cargos = [...cargos.slice(0, -2), ordem!, cargos.at(-1)!]
   return `${cargos.slice(0, -1).join(', ')} ${ligacao} ${cargos.at(-1)}`
+}
+
+/** Quem assina pela regra da alçada: com dupla assinatura e só dois cargos, assinam os dois ("e"); senão, qualquer um deles ("ou"). */
+export function regraEmTexto(cargos: string[], duplaAssinatura: boolean) {
+  return cargosEmTexto(
+    cargos,
+    duplaAssinatura && cargos.length === 2 ? 'e' : 'ou',
+  )
 }
 
 export type ParteDaRegua =
