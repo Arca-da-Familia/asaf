@@ -446,7 +446,8 @@ def gerar_cobrancas(
       proporcional (meses/6 do valor) - igual ao mensal, que também nunca cobra mês em que a pessoa não era cobrada.
     O que não dá para cobrar vira AVISO na resposta (nunca some em silêncio): categoria com dois planos ativos da mesma periodicidade,
     periodicidade que o sistema não sabe cobrar, plano não mensal sem a conta de receita a reconhecer, plano sem valor cadastrado para o mês, e
-    quem escolheu uma forma de pagamento que a categoria dele não tem, e o dependente cuja família não teve ninguém cobrado. O problema de um plano nunca impede a cobrança dos outros."""
+    quem escolheu uma forma de pagamento que a categoria dele não tem, e o dependente cuja família não teve ninguém cobrado. O problema de um
+    plano nunca impede a cobrança dos outros."""
     exigir_competencia_em_uso(competencia)
     data_referencia = data_vencimento_da_competencia(competencia, 1)  # só pra achar o valor vigente do mês
     planos = db.query(PlanoDeContribuicao).filter(PlanoDeContribuicao.ativo.is_(True)).order_by(PlanoDeContribuicao.id_plano).all()
