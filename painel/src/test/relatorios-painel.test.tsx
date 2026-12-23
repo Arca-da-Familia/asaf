@@ -190,6 +190,17 @@ describe('Relatórios do Financeiro: o painel de gráficos (v9.6c)', () => {
     expect(await axe(container)).toHaveNoViolations()
   })
 
+  it('a tabela só do leitor de tela fica dentro de uma caixa escondida (solta, ela tem a largura do texto e a página rola de lado no notebook)', async () => {
+    desenhar()
+    await screen.findByRole('region', { name: 'Números principais' })
+    const tabelas = screen.getAllByRole('table')
+    expect(tabelas).toHaveLength(4)
+    for (const tabela of tabelas) {
+      expect(tabela).not.toHaveClass('sr-only')
+      expect(tabela.parentElement).toHaveClass('sr-only')
+    }
+  })
+
   it('os filtros (período, conta, destinação) pedem ao servidor só aquela parte, e "Limpar filtros" volta ao padrão', async () => {
     const u = userEvent.setup()
     desenhar()

@@ -203,48 +203,50 @@ export function CartaoDoGrafico({
   const corpo = (
     <>
       {!tabelaNaTela && children}
-      {/* escondida, a tabela é só do leitor de tela: SEM largura inteira (o "w-full" ganhava do "sr-only" e cada tabela invisível esticava a página
-          para o lado - achado do robô v9.3b-01 na homologação) */}
-      <table className={tabelaNaTela ? 'w-full text-sm' : 'sr-only'}>
-        <caption className="sr-only">{titulo}</caption>
-        <thead>
-          <tr className="border-b border-border text-left text-muted-foreground">
-            {tabela.colunas.map((c, i) => (
-              <th
-                key={c}
-                scope="col"
-                className={cn('py-1.5 font-semibold', i > 0 && 'text-right')}
-              >
-                {c}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {tabela.linhas.map((linha) => (
-            <tr
-              key={String(linha[0])}
-              className="border-b border-border last:border-0"
-            >
-              {linha.map((celula, i) =>
-                i === 0 ? (
-                  <th
-                    key={i}
-                    scope="row"
-                    className="py-1.5 text-left font-normal"
-                  >
-                    {celula}
-                  </th>
-                ) : (
-                  <td key={i} className="py-1.5 text-right tabular-nums">
-                    {typeof celula === 'number' ? numero(celula) : celula}
-                  </td>
-                ),
-              )}
+      {/* escondida, a tabela é só do leitor de tela, e quem esconde é a CAIXA: numa tabela, o "sr-only" não vale para a largura (ela nunca fica mais
+          estreita que o texto) e a página rolava de lado no notebook */}
+      <div className={tabelaNaTela ? undefined : 'sr-only'}>
+        <table className="w-full text-sm">
+          <caption className="sr-only">{titulo}</caption>
+          <thead>
+            <tr className="border-b border-border text-left text-muted-foreground">
+              {tabela.colunas.map((c, i) => (
+                <th
+                  key={c}
+                  scope="col"
+                  className={cn('py-1.5 font-semibold', i > 0 && 'text-right')}
+                >
+                  {c}
+                </th>
+              ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {tabela.linhas.map((linha) => (
+              <tr
+                key={String(linha[0])}
+                className="border-b border-border last:border-0"
+              >
+                {linha.map((celula, i) =>
+                  i === 0 ? (
+                    <th
+                      key={i}
+                      scope="row"
+                      className="py-1.5 text-left font-normal"
+                    >
+                      {celula}
+                    </th>
+                  ) : (
+                    <td key={i} className="py-1.5 text-right tabular-nums">
+                      {typeof celula === 'number' ? numero(celula) : celula}
+                    </td>
+                  ),
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </>
   )
   const acoes = (
