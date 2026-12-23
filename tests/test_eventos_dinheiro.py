@@ -922,6 +922,48 @@ def test_e13c_o_percentual_padrao_de_reembolso_existe_nas_configuracoes(client, 
     assert r.status_code == 200, "o 'padrão global' que o código lê não existe nas configurações e a API não cria chave: ninguém consegue definir"
 
 
+def test_e15_so_vale_a_maior_isencao_e_a_faixa_de_preco_dentro_da_vigencia(client, auth_headers, db, exercicio_financeiro_aberto):
+    from decimal import Decimal
+
+    from app.services import isencoes_taxa, precos_evento
+
+    receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    id_pessoa = _insc(db, _inscrever(client, id_evento).json()["id_inscricao"]).id_pessoa
+    for percentual in ("30", "50"):
+        r = client.post(f"/api/eventos/{id_evento}/isencoes", json={"id_pessoa": id_pessoa, "motivo": "OUTRO", "percentual_isencao": percentual}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+    assert isencoes_taxa.percentual_isento(db, contexto_tipo="Evento", id_contexto=id_evento, id_pessoa=id_pessoa) == Decimal("50")
+
+    agora = datetime.utcnow()
+    for valor, inicio, fim in (("70.00", -5, None), ("10.00", -3, -1), ("20.00", 1, None)):  # em vigor; já venceu; ainda não começou
+        corpo = {"categoria": "COMUNIDADE_EXTERNA", "valor": valor, "data_vigencia_inicio": (agora + timedelta(days=inicio)).strftime(_ISO)}
+        if fim is not None:
+            corpo["data_vigencia_fim"] = (agora + timedelta(days=fim)).strftime(_ISO)
+        assert client.post(f"/api/eventos/{id_evento}/faixas-preco", json=corpo, headers=auth_headers).status_code == 200
+    db.rollback()
+    assert precos_evento.valor_vigente_evento(db, id_evento=id_evento, categoria="COMUNIDADE_EXTERNA") == Decimal("70.00")
+    assert float(_inscrever(client, id_evento).json()["valor_cobrado"]) == 70.0
+
+
+def test_e15_a_cobranca_do_associado_sai_no_nome_dele(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    cabecalhos, id_associado, _cpf = _associado_com_acesso(client, auth_headers, db)
+    r = client.post(f"/api/eventos/{id_evento}/inscricao", headers=cabecalhos)
+    assert _titulo(db, _insc(db, r.json()["id_inscricao"]).id_titulo).id_associado == id_associado
+
+
+def test_e15_valor_e_conta_da_cobranca_do_evento_sao_conferidos(client, auth_headers):
+    receita, caixa = _contas(client, auth_headers)
+    id_evento = _criar_evento(client, auth_headers)
+    def configurar(valor, conta):
+        return client.put(f"/api/eventos/{id_evento}/cobranca-config", json={"valor_base": valor, "id_conta_contabil_receita": conta}, headers=auth_headers).status_code
+    assert [configurar("0", receita), configurar("-10", receita), configurar("50", None), configurar("50", 98765432)] == [422, 422, 422, 404]
+    assert configurar("50", caixa) in (400, 422), "a conta de receita do evento não pode ser o caixa"
+    assert configurar("50", receita) == 200
+
+
 def test_certo_ator_errado_nas_escritas_de_dinheiro_do_evento(client, auth_headers, db):
     id_evento = _criar_evento(client, auth_headers)
     escritas = [
