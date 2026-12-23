@@ -239,7 +239,7 @@ function PainelDosRelatorios() {
               rotulo="Conta financeira"
               valor={conta}
               aoMudar={(v) => mudar('conta', v)}
-              todas="Todas as contas"
+              todas="Todas"
               opcoes={contas.map((c) => ({
                 valor: String(c.id),
                 nome: c.nome,
@@ -249,7 +249,7 @@ function PainelDosRelatorios() {
               rotulo="Destinação"
               valor={centro}
               aoMudar={(v) => mudar('centro', v)}
-              todas="Todas as destinações"
+              todas="Todas"
               opcoes={centros.map((c) => ({
                 valor: String(c.id),
                 nome: c.nome,
@@ -330,7 +330,8 @@ function PainelDosRelatorios() {
               'grid gap-4',
               celular
                 ? 'grid-cols-1'
-                : 'grid-flow-dense md:grid-cols-2 xl:grid-cols-6',
+                : // no papel, um cartão por linha: o gráfico já vem desenhado na largura da tela e não cabe em meia folha
+                  'grid-flow-dense md:grid-cols-2 xl:grid-cols-6 print:grid-cols-1',
             )}
           >
             {visiveis.map((g) => (

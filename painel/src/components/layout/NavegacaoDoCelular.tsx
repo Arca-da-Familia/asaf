@@ -50,7 +50,7 @@ export function NavegacaoDoCelular() {
   return (
     <nav
       aria-label="Navegação principal"
-      className="fixed inset-x-0 bottom-0 z-30 grid h-[76px] grid-cols-4 border-t border-border bg-card px-1.5 pt-1.5 pb-[max(14px,env(safe-area-inset-bottom))] lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-30 grid h-[76px] grid-cols-4 border-t border-border bg-card px-1.5 pt-1.5 pb-[max(14px,env(safe-area-inset-bottom))] lg:hidden print:hidden"
     >
       {ITENS.map((item) => {
         const ativo = item.ativo(pathname, hash)

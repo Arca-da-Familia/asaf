@@ -188,7 +188,7 @@ export function Shell() {
       {/* Barra superior: aviso de impersonação (se houver) + identidade, busca, perfil */}
       <header
         className={cn(
-          'fixed inset-x-0 top-0 z-30 flex flex-col bg-barra text-barra-foreground transition-[height] duration-200',
+          'fixed inset-x-0 top-0 z-30 flex flex-col bg-barra text-barra-foreground transition-[height] duration-200 print:hidden',
           alturaTopo,
         )}
       >
@@ -318,7 +318,7 @@ export function Shell() {
       {temColuna && (
         <aside
           className={cn(
-            'fixed bottom-0 left-0 z-40 flex w-78 max-w-[85vw] flex-col bg-barra text-barra-foreground transition-[transform,width] lg:max-w-none lg:translate-x-0',
+            'fixed bottom-0 left-0 z-40 flex w-78 max-w-[85vw] flex-col bg-barra text-barra-foreground transition-[transform,width] lg:max-w-none lg:translate-x-0 print:hidden',
             emImpersonacao ? 'top-[6.5rem]' : 'top-16',
             mobileOpen ? 'translate-x-0' : '-translate-x-full',
             collapsed ? 'lg:w-[76px]' : 'lg:w-64',
@@ -372,6 +372,8 @@ export function Shell() {
           !temColuna ? '' : collapsed ? 'lg:pl-[76px]' : 'lg:pl-64',
           // a barra de baixo do celular não cobre o fim da tela
           'pb-[76px] lg:pb-0',
+          // no papel vai só a tela: sem a barra do alto (com o nome de quem está logado), sem a coluna e sem a barra do celular
+          'print:p-0 print:transition-none print:lg:pl-0',
         )}
       >
         <AvisoDeAmbiente />
