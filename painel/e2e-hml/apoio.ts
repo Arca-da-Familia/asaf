@@ -866,6 +866,20 @@ export async function autorizacaoDaSessao(
   return autorizacao
 }
 
+/** Manda o pedido direto ao servidor, com a sessão de quem está na tela: prova a recusa DO SERVIDOR quando a tela já não deixa o pedido sair dela. */
+export async function pedirDireto(
+  page: Page,
+  rota: string,
+  data: Record<string, unknown>,
+): Promise<{ ok: boolean; status: number; corpo: string }> {
+  const Authorization = await autorizacaoDaSessao(page, '/financeiro/titulos')
+  const r = await page.request.post(`${API_HML}${rota}`, {
+    headers: { Authorization },
+    data,
+  })
+  return { ok: r.ok(), status: r.status(), corpo: await r.text() }
+}
+
 type PlanoNaApi = {
   id_plano: number
   categoria: string
