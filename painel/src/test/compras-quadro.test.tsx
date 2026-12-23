@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as api from '@/lib/api'
 import type { SolicitacaoCompra } from '@/lib/api'
-import { mesDeHoje, mesValido } from '@/lib/meses'
+import { mesDeHoje } from '@/lib/meses'
 import { ComprasPage } from '@/pages/Compras'
 
 // v9.6f (escolhas do Presidente: `fin-compras-2` opção 1 no computador, `fin-compras` opção 2 no celular): o quadro por etapa do mês, com os filtros, a
@@ -105,11 +105,15 @@ const viagem = pedido(5, 'Viagem', {
   alcada: null,
 })
 
-let endereco = ''
 function Espia() {
-  endereco = useLocation().search
-  return null
+  return (
+    <span hidden data-testid="endereco">
+      {useLocation().search}
+    </span>
+  )
 }
+const noEndereco = () =>
+  new URLSearchParams(screen.getByTestId('endereco').textContent ?? '')
 
 function desenhar(inicio = '/financeiro/compras') {
   const cliente = new QueryClient({
@@ -362,8 +366,7 @@ describe('Compras no computador: o quadro por etapa do mês', () => {
         },
       ]),
     )
-    const guardado = new URLSearchParams(endereco)
-    expect(Object.fromEntries(guardado)).toEqual({
+    expect(Object.fromEntries(noEndereco())).toEqual({
       quem: '1',
       minha: '1',
       faixa: '0-1000',
@@ -411,7 +414,7 @@ describe('Compras no computador: o quadro por etapa do mês', () => {
       within(janela).getByRole('button', { name: /janeiro.*2 pedidos/i }),
     )
     await waitFor(() => expect(ultimosFiltros()?.[0]).toBe('2026-01'))
-    expect(mesValido(new URLSearchParams(endereco).get('mes'))).toBe('2026-01')
+    expect(noEndereco().get('mes')).toBe('2026-01')
   })
 
   it('coluna com muitos pedidos mostra 10 e o resto por clique', async () => {
