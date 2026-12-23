@@ -264,9 +264,10 @@ def criar_nova_edicao_endpoint(id_evento: int, dados: NovaEdicaoEventoCriar, req
     )
     registrar_auditoria(
         db, usuario, "eventos", "NOVA_EDICAO", id_registro_afetado=nova_edicao.id_evento,
-        dados_depois={"id_edicao_anterior": id_evento}, ip_origem=_ip_origem(request),
+        dados_depois={"id_edicao_anterior": id_evento, "valor_base": str(nova_edicao.valor_base)}, ip_origem=_ip_origem(request),
     )
-    return {"mensagem": "Nova edição criada.", "id_evento": nova_edicao.id_evento}
+    confira = " Ela cobra inscrição com o valor da edição anterior: confira o preço antes de divulgar." if nova_edicao.valor_base is not None else ""
+    return {"mensagem": f"Nova edição criada.{confira}", "id_evento": nova_edicao.id_evento}
 
 
 @router.get("/api/eventos/{id_evento}/edicoes", summary="Listar toda a cadeia de edições deste evento")

@@ -28,6 +28,7 @@ from app.models.pessoas import Papel, Pessoa
 from app.services import cobranca_evento as servico_cobranca_evento
 from app.services.site_publico import link_para_cancelar_inscricao
 from app.services import notificacoes
+from app.services import precos_evento
 from app.services import vagas as servico_vagas
 from app.services.catalogos import validar_codigo_em_catalogo
 from app.services.documentos_verificacao import exigir_texto_sem_dado_pessoal
@@ -263,10 +264,16 @@ def criar_nova_edicao(
         titulo=titulo or anterior.titulo, descricao=anterior.descricao, categoria=anterior.categoria,
         data_hora_inicio=data_hora_inicio, data_hora_fim=data_hora_fim, id_espaco=anterior.id_espaco,
         endereco_avulso=anterior.endereco_avulso, id_associado_responsavel=anterior.id_associado_responsavel,
-        vagas=anterior.vagas, gratuito=anterior.gratuito, visibilidade=anterior.visibilidade,
+        vagas=anterior.vagas, gratuito=anterior.valor_base is None, visibilidade=anterior.visibilidade,
         id_edicao_anterior=anterior.id_evento, id_usuario_criacao=id_usuario, id_projeto=anterior.id_projeto,  # a edição nova segue no mesmo projeto
+        # a edição de um evento pago nasce paga de verdade: com o valor, a conta de receita e a regra de devolução da anterior. O centro de custo, os cupons e as isenções são
+        # de cada edição
+        valor_base=anterior.valor_base, id_conta_contabil_receita=anterior.id_conta_contabil_receita,
+        prazo_cancelamento_horas=anterior.prazo_cancelamento_horas, percentual_reembolso_cancelamento=anterior.percentual_reembolso_cancelamento,
     )
     db.add(nova_edicao)
+    db.flush()
+    precos_evento.copiar_faixas_em_vigor(db, de_id_evento=anterior.id_evento, para_id_evento=nova_edicao.id_evento, id_usuario=id_usuario)
     db.commit()
     db.refresh(nova_edicao)
     return nova_edicao

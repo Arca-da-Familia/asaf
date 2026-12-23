@@ -543,6 +543,40 @@ def _centro(client, auth_headers, nome, id_evento=None):
     return r.json()["id_centro_custo"]
 
 
+def test_e12_nova_edicao_de_evento_pago_nao_nasce_paga_no_site_e_gratuita_na_cobranca(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    r = client.post(f"/api/eventos/{id_evento}/nova-edicao", json={"data_hora_inicio": (datetime.utcnow() + timedelta(days=60)).strftime(_ISO)}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    id_nova = r.json()["id_evento"]
+    no_site = client.get(f"/api/publico/eventos/{id_nova}").json()
+    db.rollback()
+    valor_base, conta = db.query(Evento.valor_base, Evento.id_conta_contabil_receita).filter(Evento.id_evento == id_nova).first()
+    db.rollback()
+    insc = _inscrever(client, id_nova)
+    assert (float(valor_base), conta) == (100.0, receita) and "confira o preço" in r.json()["mensagem"]
+    assert not no_site["gratuito"] and float(insc.json()["valor_cobrado"]) == 100.0
+    assert no_site["gratuito"] or insc.json().get("valor_cobrado") is not None, "o site diz que a edição é paga e a inscrição não cobra nada"
+
+
+def test_e12_nova_edicao_leva_o_preco_por_categoria_e_a_regra_de_devolucao_e_deixa_a_promocao(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    r = client.put(f"/api/eventos/{id_evento}/reembolso-config", json={"prazo_cancelamento_horas": 72, "percentual_reembolso_cancelamento": 50}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    amanha = (datetime.utcnow() + timedelta(days=1)).strftime(_ISO)
+    for faixa in ({"categoria": "ASSOCIADO", "valor": "40.00"}, {"categoria": "COMUNIDADE_EXTERNA", "valor": "10.00", "data_vigencia_fim": amanha}):
+        assert client.post(f"/api/eventos/{id_evento}/faixas-preco", json=faixa, headers=auth_headers).status_code == 200
+    r = client.post(f"/api/eventos/{id_evento}/nova-edicao", json={"data_hora_inicio": (datetime.utcnow() + timedelta(days=60)).strftime(_ISO)}, headers=auth_headers)
+    id_nova = r.json()["id_evento"]
+    faixas = client.get(f"/api/eventos/{id_nova}/faixas-preco", headers=auth_headers).json()
+    assert [(f["categoria"], float(f["valor"])) for f in faixas] == [("ASSOCIADO", 40.0)], "a promoção com data para acabar é da edição anterior"
+    db.rollback()
+    prazo, percentual = db.query(Evento.prazo_cancelamento_horas, Evento.percentual_reembolso_cancelamento).filter(Evento.id_evento == id_nova).one()
+    db.rollback()
+    assert (prazo, float(percentual)) == (72, 50.0)
+
+
 def test_certo_ator_errado_nas_escritas_de_dinheiro_do_evento(client, auth_headers, db):
     id_evento = _criar_evento(client, auth_headers)
     escritas = [
