@@ -97,15 +97,28 @@ def auth_headers(admin_token):
     return {"Authorization": f"Bearer {admin_token}"}
 
 
+# os anos, além do de hoje e do anterior, em que algum teste lança no livro-caixa: 2024 (contas de um ano encerrado), 2083 e 2097 (receita a reconhecer de
+# competências inventadas). O ano SEGUINTE ao de hoje fica fora de propósito: quem lançar nele por engano tem de ser recusado.
+ANOS_COM_EXERCICIO = (2024, 2083, 2097)
+
+
 @pytest.fixture(scope="session")
-def exercicio_financeiro_aberto(client, admin_token):
-    """v3.0 - todo lançamento no livro-caixa (baixa de título, estorno) exige um Exercício
-    contábil aberto (`_exigir_exercicio_aberto` em app/routers/financeiro.py). Um único
-    exercício por sessão de teste, ano bem no futuro pra nunca colidir com outro teste."""
-    headers = {"Authorization": f"Bearer {admin_token}"}
-    resposta = client.post("/api/exercicios/", json={"ano": 2099}, headers=headers)
-    assert resposta.status_code == 200, resposta.text
-    return 2099
+def exercicio_financeiro_aberto(client):
+    """v3.0 - todo lançamento no livro-caixa (baixa de título, estorno) exige o exercício contábil do ANO DELE aberto. Abre direto no banco os anos que a
+    suíte usa (o de hoje, o anterior e os de ANOS_COM_EXERCICIO): pela rota só dois anos vizinhos ficam abertos juntos. Devolve o ano de hoje."""
+    from app.database import SessaoLocal
+    from app.models.financeiro import Exercicio
+    from app.services.contabilidade import data_de_competencia
+
+    sessao = SessaoLocal()
+    try:
+        hoje = data_de_competencia(sessao).year
+        existentes = {ano for (ano,) in sessao.query(Exercicio.ano).all()}
+        sessao.add_all([Exercicio(ano=ano, status="Aberto") for ano in {hoje - 1, hoje, *ANOS_COM_EXERCICIO} if ano not in existentes])
+        sessao.commit()
+    finally:
+        sessao.close()
+    return hoje
 
 
 @pytest.fixture()

@@ -77,8 +77,12 @@ def listar_exercicios(db: Session = Depends(get_db), _usuario=Depends(_permissao
 
 @router.post("/api/exercicios/", summary="Abrir Exercício Contábil")
 def abrir_exercicio(dados: ExercicioAbrir, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
-    if db.query(Exercicio).filter(Exercicio.status == "Aberto").first():
-        raise HTTPException(status_code=400, detail="Já existe um exercício aberto. Feche-o antes de abrir outro.")
+    # na virada do ano os dois ficam abertos juntos: o que está terminando (ainda recebe o que é dele) e o novo. Nunca mais que dois, nunca anos separados.
+    abertos = [ano for (ano,) in db.query(Exercicio.ano).filter(Exercicio.status == "Aberto").order_by(Exercicio.ano).all()]
+    if len(abertos) >= 2:
+        raise HTTPException(status_code=400, detail=f"Já existem dois exercícios abertos ({abertos[0]} e {abertos[-1]}). Feche o mais antigo antes de abrir outro.")
+    if abertos and abs(abertos[0] - dados.ano) > 1:
+        raise HTTPException(status_code=400, detail=f"Já existe um exercício aberto ({abertos[0]}). Junto com ele só pode ficar aberto o ano vizinho, na virada do ano.")
     if db.query(Exercicio).filter(Exercicio.ano == dados.ano).first():
         raise HTTPException(status_code=400, detail="Já existe um exercício cadastrado para este ano.")
     exercicio = Exercicio(ano=dados.ano, status="Aberto", id_usuario_abertura=usuario.id_usuario)
@@ -759,7 +763,7 @@ def registrar_saida(dados: SaidaRegistrar, request: Request, db: Session = Depen
 
 @router.post("/baixar-titulo/", summary="Baixar Título / Razão Contábil")
 def baixar_titulo(dados: BaixarTitulo, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
-    exercicio = contabilidade.exigir_exercicio_aberto(db)
+    contabilidade.exigir_exercicio_aberto(db, dados.data_competencia)
     titulo = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == dados.id_titulo).first()
     if not titulo:
         raise HTTPException(status_code=404, detail="Título não encontrado.")
@@ -821,7 +825,7 @@ def baixar_titulo(dados: BaixarTitulo, request: Request, db: Session = Depends(g
             partidas.append((conta_adiantamento.id_conta, contabilidade.CREDITO, excedente, dados.id_centro_custo))
 
     lancamento = contabilidade.criar_lancamento(
-        db, exercicio=exercicio, historico=f"Baixa do título #{titulo.id_titulo} — {titulo.descricao}",
+        db, historico=f"Baixa do título #{titulo.id_titulo} — {titulo.descricao}",
         tipo_origem="BAIXA_TITULO", partidas=partidas, id_titulo=titulo.id_titulo,
         id_usuario=usuario.id_usuario, forma_pagamento=dados.forma_pagamento,
         data_competencia=dados.data_competencia, comprovante=dados.comprovante,
@@ -897,9 +901,9 @@ def criar_transferencia(dados: TransferenciaCriar, request: Request, db: Session
     não duas entradas soltas que podem divergir: por baixo, é só mais um caso de uso de
     `contabilidade.criar_lancamento` (débito na conta de destino, crédito na de origem), exposto
     aqui pra quem opera não precisar montar a partida na mão."""
+    contabilidade.exigir_exercicio_aberto(db, dados.data_competencia)
     if dados.id_conta_financeira_origem == dados.id_conta_financeira_destino:
         raise HTTPException(status_code=400, detail="A conta de origem e a de destino não podem ser a mesma.")
-    exercicio = contabilidade.exigir_exercicio_aberto(db)
     origem = db.query(ContaFinanceira).filter(ContaFinanceira.id_conta_financeira == dados.id_conta_financeira_origem).first()
     if not origem:
         raise HTTPException(status_code=404, detail="Conta financeira de origem não encontrada.")
@@ -912,7 +916,7 @@ def criar_transferencia(dados: TransferenciaCriar, request: Request, db: Session
         (origem.id_conta, contabilidade.CREDITO, dados.valor, dados.id_centro_custo),
     ]
     lancamento = contabilidade.criar_lancamento(
-        db, exercicio=exercicio, historico=dados.historico, tipo_origem="TRANSFERENCIA",
+        db, historico=dados.historico, tipo_origem="TRANSFERENCIA",
         partidas=partidas, id_usuario=usuario.id_usuario,
         data_competencia=dados.data_competencia, comprovante=dados.comprovante,
     )
