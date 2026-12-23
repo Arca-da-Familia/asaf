@@ -288,6 +288,17 @@ export const mandatoCriarSchema = z.object({
 export const mandatoEncerrarSchema = z.object({
   motivo: z.enum(['Renúncia', 'Destituição', 'Impedimento temporário']),
   referencia_ato: z.string().optional(),
+  // v9.6t - só no mandato do Presidente: a Presidência nunca fica vaga, quem assume entra no mesmo ato.
+  quem_assume: z
+    .object({
+      forma: z.enum(['INTERINO', 'ELEITO']),
+      id_associado: z.coerce
+        .number()
+        .int({ message: 'Selecione quem assume a Presidência.' })
+        .min(1, 'Selecione quem assume a Presidência.'),
+      data_fim_previsto: textoOpcional,
+    })
+    .optional(),
 })
 
 // Usado por "Declarar conflito de interesse" (pages/Mandatos.tsx, v2.5.5).

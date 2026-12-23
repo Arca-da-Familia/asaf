@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode } from 'react'
-import { Navigate, Outlet, Route, Routes } from 'react-router'
+import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 
 import { ErrorBoundary } from '@/components/feedback/ErrorBoundary'
 import { Shell } from '@/components/layout/Shell'
@@ -563,6 +563,25 @@ export function RequireAnyPermission({
     return <Navigate to="/403" replace state={{ permissao: permissions[0] }} />
   }
   return <>{children}</>
+}
+
+// v9.6t - o 2º Secretário, sem 1º Secretário em exercício, registra mandatos sem ter `governanca`: de toda a Governança, ele só abre "Mandatos".
+export function GovernancaOuSoMandatos() {
+  const { data, isLoading } = useMe()
+  const { pathname } = useLocation()
+  if (isLoading) return null
+  if (
+    !data?.permissoes.includes('governanca') &&
+    data?.permissoes.includes('registrar_mandatos') &&
+    pathname !== '/governanca/mandatos'
+  ) {
+    return <Navigate to="/governanca/mandatos" replace />
+  }
+  return (
+    <RequireAnyPermission permissions={['governanca', 'registrar_mandatos']}>
+      <Outlet />
+    </RequireAnyPermission>
+  )
 }
 
 function App() {
@@ -1211,14 +1230,7 @@ function App() {
                 />
               </Route>
             </Route>
-            <Route
-              path="/governanca"
-              element={
-                <RequirePermission permission="governanca">
-                  <Outlet />
-                </RequirePermission>
-              }
-            >
+            <Route path="/governanca" element={<GovernancaOuSoMandatos />}>
               <Route
                 index
                 element={

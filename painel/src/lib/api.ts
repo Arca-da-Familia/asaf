@@ -2233,9 +2233,23 @@ export function listarMandatosVencendo(
 
 export function encerrarMandato(
   idMandato: number,
-  dados: { motivo: string; referencia_ato?: string },
+  dados: {
+    motivo: string
+    referencia_ato?: string
+    // v9.6t - obrigatório no mandato do Presidente, e só nele
+    quem_assume?: {
+      forma: 'INTERINO' | 'ELEITO'
+      id_associado: number
+      data_fim_previsto?: string
+    }
+  },
 ): Promise<
-  Mandato & { vaga_aberta: boolean; pendencia?: string; foto_apagada?: boolean }
+  Mandato & {
+    vaga_aberta: boolean
+    pendencia?: string
+    foto_apagada?: boolean
+    quem_assumiu?: Mandato
+  }
 > {
   return apiFetch(`/api/mandatos/${idMandato}/encerrar`, {
     method: 'POST',
