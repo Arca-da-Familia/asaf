@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
+from app.auditoria import registrar_auditoria
 from app.models.eventos import STATUS_EVENTO_ADIADO, STATUS_EVENTO_CANCELADO, Evento, SessaoEvento
 from app.models.financeiro import LancamentoContabil, PartidaContabil, PlanoDeContas, TituloFinanceiro
 from app.models.financeiro_evento import FechamentoEvento
@@ -107,6 +108,13 @@ def gerar_fechamento_evento(db: Session, *, id_evento: int, id_usuario: Optional
     return fechamento
 
 
+def resumo_para_auditoria(fechamento: FechamentoEvento) -> dict:
+    return {
+        "id_evento": fechamento.id_evento, "total_inscritos": fechamento.total_inscritos, "total_presentes": fechamento.total_presentes,
+        "total_arrecadado": str(fechamento.total_arrecadado), "total_custos": str(fechamento.total_custos), "resultado": str(fechamento.resultado),
+    }
+
+
 def listar_fechamentos_evento(db: Session, *, id_evento: int) -> list[FechamentoEvento]:
     return (
         db.query(FechamentoEvento)
@@ -145,5 +153,8 @@ def fechar_eventos_encerrados_sem_fechamento(db: Session) -> list[dict]:
         # mesmo "evento encerrado" que dispara os dois).
         if not ultimos:
             servico_pesquisa_satisfacao.gerar_convites(db, id_evento=evento.id_evento)
+        registrar_auditoria(
+            db, None, "fechamentos_evento", "CREATE", id_registro_afetado=fechamento.id_fechamento, dados_depois={"origem": "rotina diária", **resumo_para_auditoria(fechamento)},
+        )
         resultado.append({"id_evento": evento.id_evento, "id_fechamento": fechamento.id_fechamento, "resultado": fechamento.resultado})
     return resultado

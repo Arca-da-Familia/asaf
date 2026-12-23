@@ -92,12 +92,16 @@ def inscrever_endpoint(dados: InscricaoCriar, request: Request, db: Session = De
 @router.put("/api/inscricoes/{id_inscricao}/status", summary="Alterar status de uma inscrição")
 def alterar_status_inscricao_endpoint(id_inscricao: int, dados: InscricaoAlterarStatus, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_projetos)):
     inscricao_atualizada = vagas.alterar_status_com_controle_de_vaga(db, id_inscricao=id_inscricao, novo_status=dados.status)
-    registrar_auditoria(
-        db, usuario, "inscricoes", "UPDATE", id_registro_afetado=inscricao_atualizada.id_inscricao,
-        dados_depois={"status": inscricao_atualizada.status}, ip_origem=_ip_origem(request),
-    )
     # o cancelamento feito aqui não registra devolução: a secretaria é avisada de que entrou dinheiro por esta inscrição
     pago = cobranca_evento.valor_pago_sem_devolucao(db, inscricao_atualizada) if inscricao_atualizada.status == CANCELADO else 0
+    registrar_auditoria(
+        db, usuario, "inscricoes", "UPDATE", id_registro_afetado=inscricao_atualizada.id_inscricao,
+        dados_depois={
+            "status": inscricao_atualizada.status, **cobranca_evento.cobranca_para_auditoria(db, inscricao_atualizada),
+            **({"valor_pago_sem_devolucao": str(pago)} if pago > 0 else {}),
+        },
+        ip_origem=_ip_origem(request),
+    )
     aviso = f"Esta pessoa já pagou {reais(pago)} pela inscrição. O sistema não registrou a devolução: trate com a tesouraria." if pago > 0 else None
     return {"mensagem": "Status atualizado.", "status": inscricao_atualizada.status, "aviso": aviso}
 

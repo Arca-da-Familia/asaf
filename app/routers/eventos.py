@@ -351,7 +351,10 @@ def expirar_promocoes_vencidas_endpoint(request: Request, db: Session = Depends(
 @router.post("/api/eventos/{id_evento}/inscricao", summary="Inscrever-se neste evento (autoatendimento)")
 def inscrever_no_evento_endpoint(id_evento: int, request: Request, codigo_cupom: Optional[str] = None, db: Session = Depends(get_db), usuario=Depends(get_current_user)):
     inscricao_criada = eventos.inscrever_no_evento(db, id_evento=id_evento, usuario=usuario, codigo_cupom=codigo_cupom)
-    registrar_auditoria(db, usuario, "inscricoes", "INSCRICAO", id_registro_afetado=inscricao_criada.id_inscricao, ip_origem=_ip_origem(request))
+    registrar_auditoria(
+        db, usuario, "inscricoes", "INSCRICAO", id_registro_afetado=inscricao_criada.id_inscricao,
+        dados_depois={"status": inscricao_criada.status, **servico_cobranca_evento.cobranca_para_auditoria(db, inscricao_criada)}, ip_origem=_ip_origem(request),
+    )
     return {"mensagem": "Inscrição registrada.", "id_inscricao": inscricao_criada.id_inscricao, "status": inscricao_criada.status}
 
 
@@ -364,7 +367,8 @@ def inscrever_associado_no_evento_endpoint(
     )
     registrar_auditoria(
         db, usuario, "inscricoes", "INSCRICAO_PELA_SECRETARIA", id_registro_afetado=inscricao_criada.id_inscricao,
-        dados_depois={"id_evento": id_evento, "id_associado": dados.id_associado, "status": inscricao_criada.status}, ip_origem=_ip_origem(request),
+        dados_depois={"id_evento": id_evento, "id_associado": dados.id_associado, "status": inscricao_criada.status, **servico_cobranca_evento.cobranca_para_auditoria(db, inscricao_criada)},
+        ip_origem=_ip_origem(request),
     )
     return {"mensagem": "Inscrição registrada.", "id_inscricao": inscricao_criada.id_inscricao, "status": inscricao_criada.status}
 
@@ -372,7 +376,10 @@ def inscrever_associado_no_evento_endpoint(
 @router.post("/api/eventos/sessoes/{id_sessao}/inscricao", summary="Inscrever-se nesta sessão do evento (autoatendimento)")
 def inscrever_na_sessao_endpoint(id_sessao: int, request: Request, codigo_cupom: Optional[str] = None, db: Session = Depends(get_db), usuario=Depends(get_current_user)):
     inscricao_criada = eventos.inscrever_na_sessao(db, id_sessao=id_sessao, usuario=usuario, codigo_cupom=codigo_cupom)
-    registrar_auditoria(db, usuario, "inscricoes", "INSCRICAO", id_registro_afetado=inscricao_criada.id_inscricao, ip_origem=_ip_origem(request))
+    registrar_auditoria(
+        db, usuario, "inscricoes", "INSCRICAO", id_registro_afetado=inscricao_criada.id_inscricao,
+        dados_depois={"status": inscricao_criada.status, **servico_cobranca_evento.cobranca_para_auditoria(db, inscricao_criada)}, ip_origem=_ip_origem(request),
+    )
     return {"mensagem": "Inscrição registrada.", "id_inscricao": inscricao_criada.id_inscricao, "status": inscricao_criada.status}
 
 
@@ -584,10 +591,7 @@ def gerar_fechamento_evento_endpoint(id_evento: int, request: Request, db: Sessi
     fechamento = servico_fechamento_evento.gerar_fechamento_evento(db, id_evento=id_evento, id_usuario=usuario.id_usuario)
     registrar_auditoria(
         db, usuario, "fechamentos_evento", "CREATE", id_registro_afetado=fechamento.id_fechamento,
-        dados_depois={
-            "id_evento": id_evento, "total_inscritos": fechamento.total_inscritos, "total_presentes": fechamento.total_presentes,
-            "total_arrecadado": str(fechamento.total_arrecadado), "total_custos": str(fechamento.total_custos), "resultado": str(fechamento.resultado),
-        },
+        dados_depois=servico_fechamento_evento.resumo_para_auditoria(fechamento),
         ip_origem=_ip_origem(request),
     )
     return {
@@ -777,7 +781,11 @@ def inscrever_publicamente_endpoint(id_evento: int, dados: InscricaoPublicaCriar
     # registro por participante do grupo (nunca só o principal) - mesma "tratamento individual"
     # já aplicada ao resto da inscrição em grupo.
     for participante in resultado["participantes"]:
-        registrar_auditoria(db, None, "inscricoes", "INSCRICAO_PUBLICA", id_registro_afetado=participante["id_inscricao"], ip_origem=_ip_publico(request))
+        gravada = db.query(Inscricao).filter(Inscricao.id_inscricao == participante["id_inscricao"]).one()
+        registrar_auditoria(
+            db, None, "inscricoes", "INSCRICAO_PUBLICA", id_registro_afetado=gravada.id_inscricao,
+            dados_depois={"status": gravada.status, **servico_cobranca_evento.cobranca_para_auditoria(db, gravada)}, ip_origem=_ip_publico(request),
+        )
     return {"mensagem": "Inscrição registrada.", **resultado}
 
 
@@ -793,7 +801,10 @@ def cancelar_inscricao_publica_endpoint(token_cancelamento: str, request: Reques
     inscricao_cancelada, titulo_reembolso = servico_vagas.cancelar_e_promover_por_token(db, token_cancelamento=token_cancelamento)
     registrar_auditoria(
         db, None, "inscricoes", "CANCELAMENTO_PUBLICO", id_registro_afetado=inscricao_cancelada.id_inscricao,
-        dados_depois={"id_titulo_reembolso": titulo_reembolso.id_titulo if titulo_reembolso else None},
+        dados_depois={
+            **servico_cobranca_evento.cobranca_para_auditoria(db, inscricao_cancelada),
+            "id_titulo_reembolso": titulo_reembolso.id_titulo if titulo_reembolso else None, "valor_do_reembolso": str(titulo_reembolso.valor_original) if titulo_reembolso else None,
+        },
         ip_origem=_ip_publico(request),
     )
     return {

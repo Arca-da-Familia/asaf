@@ -732,6 +732,60 @@ def test_e09_a_rotina_so_refaz_o_fechamento_quando_entra_ou_sai_dinheiro_e_nao_f
     assert float(ultimo["total_arrecadado"]) == 0.0
 
 
+def test_e14_fechamento_feito_pela_rotina_diaria_fica_na_auditoria(client, auth_headers, db, exercicio_financeiro_aberto):
+    import importlib.util
+    from pathlib import Path
+
+    receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=40)
+    # simula o tempo: o evento foi ontem
+    db.rollback()
+    db.query(Evento).filter(Evento.id_evento == id_evento).update({Evento.data_hora_inicio: datetime.utcnow() - timedelta(days=1)})
+    db.commit()
+    spec = importlib.util.spec_from_file_location("rotina_fechar_eventos", Path(__file__).parent.parent / "scripts" / "fechar_eventos_encerrados.py")
+    rotina = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rotina)
+    assert rotina.main() == 0  # o mesmo roteiro que o agendamento diário roda
+    fechamentos = client.get(f"/api/eventos/{id_evento}/fechamento", headers=auth_headers).json()
+    assert len(fechamentos) == 1, fechamentos  # controle: a rotina fechou o evento
+    db.rollback()
+    na_auditoria = db.query(AuditLog).filter(AuditLog.tabela_afetada == "fechamentos_evento", AuditLog.id_registro_afetado == fechamentos[0]["id_fechamento"]).count()
+    db.rollback()
+    manual = client.post(f"/api/eventos/{id_evento}/fechamento", headers=auth_headers).json()
+    db.rollback()
+    do_manual = db.query(AuditLog).filter(AuditLog.tabela_afetada == "fechamentos_evento", AuditLog.id_registro_afetado == manual["id_fechamento"]).count()
+    db.rollback()
+    assert do_manual == 1  # controle
+    assert na_auditoria >= 1, "o fechamento automático não deixa rastro na Auditoria (o item da v4.9 pede a mesma auditoria do restante do financeiro)"
+
+
+def test_e14_a_auditoria_da_inscricao_e_do_cancelamento_diz_o_titulo_e_o_valor(client, auth_headers, db, exercicio_financeiro_aberto):
+    import json
+
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=80)
+
+    def depois_de(id_inscricao, acao):
+        db.rollback()
+        linha = db.query(AuditLog).filter(AuditLog.tabela_afetada == "inscricoes", AuditLog.id_registro_afetado == id_inscricao, AuditLog.acao == acao).order_by(AuditLog.id_log.desc()).first()
+        dados = json.loads(linha.dados_depois)
+        db.rollback()
+        return dados
+
+    insc = _inscrever(client, id_evento).json()
+    id_titulo = _insc(db, insc["id_inscricao"]).id_titulo
+    criada = depois_de(insc["id_inscricao"], "INSCRICAO_PUBLICA")
+    assert (criada["id_titulo_cobranca"], criada["valor_cobrado"]) == (id_titulo, "80.00")
+    _baixar(client, auth_headers, id_titulo, 80, caixa)
+    reembolso = _cancelar_pelo_link(client, insc["token_cancelamento"]).json()["reembolso"]
+    cancelada = depois_de(insc["id_inscricao"], "CANCELAMENTO_PUBLICO")
+    assert (cancelada["id_titulo_reembolso"], cancelada["valor_do_reembolso"]) == (reembolso["id_titulo"], "80.00")
+
+    pelo_painel = _inscrever(client, id_evento).json()
+    _mudar_status(client, auth_headers, pelo_painel["id_inscricao"], CANCELADO)
+    assert depois_de(pelo_painel["id_inscricao"], "UPDATE")["situacao_da_cobranca"] == "Cancelado"
+
+
 def test_e10_isencao_concedida_depois_da_inscricao_vale_para_a_cobranca_ja_gerada(client, auth_headers, db, exercicio_financeiro_aberto):
     receita, _ = _contas(client, auth_headers)
     id_evento, titulo_evento = _evento_pago(client, auth_headers, receita, valor=150)

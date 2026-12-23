@@ -156,6 +156,14 @@ def valor_pago_sem_devolucao(db: Session, inscricao: Inscricao) -> Decimal:
     return reembolso_cancelamento.valor_pago(db, titulo)
 
 
+def cobranca_para_auditoria(db: Session, inscricao: Inscricao) -> dict:
+    """A cobrança da inscrição como a Auditoria guarda: o título, o valor e a situação (por ela se acha quanto foi cobrado e o que foi encerrado)."""
+    titulo = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == inscricao.id_titulo_cobranca).first() if inscricao.id_titulo_cobranca else None
+    if titulo is None:
+        return {"id_titulo_cobranca": None}
+    return {"id_titulo_cobranca": titulo.id_titulo, "valor_cobrado": str(titulo.valor_original), "situacao_da_cobranca": titulo.status}
+
+
 def atualizar_situacao_dos_associados(db: Session, inscricoes: list[Inscricao]) -> None:
     """Depois de gravar: a cobrança que foi encerrada (ou voltou) pode mudar a situação do associado (em dia ou inadimplente)."""
     ids_titulos = [i.id_titulo_cobranca for i in inscricoes if i.id_titulo_cobranca is not None]
