@@ -446,3 +446,33 @@ def test_c2_pagamento_antecipado_so_com_o_plano_mensal_da_categoria_e_sem_mes_re
     assert bloco(cenario["id_mensal"], "2077-07").status_code == 200
     assert _do(_gerar(client, auth_headers, "2077-07"), associado) == []
     assert _resumo(db, associado)[1] == ("2077-07", "2077-12", 540, 540, "Pendente")
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# C4 - cobrança por família: quando ninguém da família é cobrado, a prévia avisa e diz quem são (nunca some em silêncio)
+# ---------------------------------------------------------------------------------------------------------------------------------------
+def test_c4_familia_em_que_ninguem_foi_cobrado_vira_aviso_com_a_lista(client, auth_headers, db):
+    from app.models.associados import Associado
+
+    receita = _criar_conta(client, auth_headers, "3.2.9687", "Mensalidade por família 87", tipo="Receita")
+    categoria = f"CategoriaCorrecao{receita}"
+    _criar_plano(client, auth_headers, receita, categoria=categoria, valor_inicial=90, cobranca_por_nucleo_familiar=True)
+    casal = [_associado(client, auth_headers, categoria) for _ in range(2)]
+    isento, filho_do_isento, neto_do_isento = [_associado(client, auth_headers, categoria) for _ in range(3)]
+    titular, dependente, neto = [_associado(client, auth_headers, categoria) for _ in range(3)]
+    pessoa = {a.id_associado: a.id_pessoa for a in db.query(Associado).filter(Associado.categoria == categoria).all()}
+    db.rollback()
+    for quem, vinculado in (casal, casal[::-1], (isento, filho_do_isento), (filho_do_isento, neto_do_isento), (titular, dependente), (dependente, neto)):
+        r = client.post(f"/api/pessoas/{pessoa[quem]}/dependentes", json={"id_pessoa_vinculada": pessoa[vinculado], "grau_parentesco": "CONJUGE"}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+    r = client.post("/api/isencoes-contribuicao/", json={
+        "id_associado": isento, "motivo": "Isenção de teste", "percentual_desconto": 100, "data_inicio": "2076-01-01T00:00:00",
+    }, headers=auth_headers)
+    assert r.status_code == 200, r.text
+
+    for confirmar in (False, True, True):  # a prévia, a geração e a geração repetida (o titular já cobrado conta como cobrado)
+        resultado = _gerar(client, auth_headers, "2076-01", confirmar=confirmar)
+        da_categoria = {a["id_associado"] for a in resultado["associados_sem_plano"] if a["categoria"] == categoria}
+        assert da_categoria == {*casal, filho_do_isento, neto_do_isento}
+        assert [a for a in resultado["avisos"] if "ninguém da família foi cobrado em 01/2076" in a]
+    assert [len(_titulos(db, a)) for a in (titular, dependente, neto)] == [1, 0, 0]

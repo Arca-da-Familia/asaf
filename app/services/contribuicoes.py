@@ -106,6 +106,7 @@ def _titular_do_nucleo(db: Session, associado: Associado) -> Optional[Associado]
     vinculo = (
         db.query(DependenteFamiliar)
         .filter(DependenteFamiliar.id_pessoa_vinculada == associado.pessoa.id_pessoa)
+        .order_by(DependenteFamiliar.id_dependente)
         .first()
     )
     if not vinculo:
@@ -445,7 +446,7 @@ def gerar_cobrancas(
       proporcional (meses/6 do valor) - igual ao mensal, que também nunca cobra mês em que a pessoa não era cobrada.
     O que não dá para cobrar vira AVISO na resposta (nunca some em silêncio): categoria com dois planos ativos da mesma periodicidade,
     periodicidade que o sistema não sabe cobrar, plano não mensal sem a conta de receita a reconhecer, plano sem valor cadastrado para o mês, e
-    quem escolheu uma forma de pagamento que a categoria dele não tem. O problema de um plano nunca impede a cobrança dos outros."""
+    quem escolheu uma forma de pagamento que a categoria dele não tem, e o dependente cuja família não teve ninguém cobrado. O problema de um plano nunca impede a cobrança dos outros."""
     exigir_competencia_em_uso(competencia)
     data_referencia = data_vencimento_da_competencia(competencia, 1)  # só pra achar o valor vigente do mês
     planos = db.query(PlanoDeContribuicao).filter(PlanoDeContribuicao.ativo.is_(True)).order_by(PlanoDeContribuicao.id_plano).all()
@@ -521,6 +522,7 @@ def gerar_cobrancas(
     valor_total = Decimal("0")
     total_gerados = total_ja_existentes = total_dependentes_pulados = total_isentos_totais = total_cobertos_por_bloco = 0
     sem_plano: dict[tuple[str, str], list[Associado]] = {}
+    pulados: dict[int, tuple[Associado, int]] = {}  # dependente -> (ele, o titular que paga pela família)
 
     associados = (
         db.query(Associado)
@@ -546,8 +548,10 @@ def gerar_cobrancas(
         if associado.id_associado in cobertos_por_bloco:
             total_cobertos_por_bloco += 1
             continue
-        if plano.cobranca_por_nucleo_familiar and _titular_do_nucleo(db, associado) is not None:
+        titular = _titular_do_nucleo(db, associado) if plano.cobranca_por_nucleo_familiar else None
+        if titular is not None:
             total_dependentes_pulados += 1
+            pulados[associado.id_associado] = (associado, titular.id_associado)
             continue
 
         data_vencimento = data_vencimento_da_competencia(competencia, plano.dia_vencimento)
@@ -607,6 +611,27 @@ def gerar_cobrancas(
         )
         associados_sem_plano.extend(
             {"id_associado": a.id_associado, "nome": a.nome_completo, "categoria": categoria, "periodicidade": escolha} for a in lista
+        )
+
+    # A família paga por um só: o dependente só fica fora se alguém acima dele foi cobrado. Quando ninguém foi (um é dependente do outro, ou o titular
+    # é isento ou não tem plano), a cobrança não escolhe quem paga: avisa.
+    com_cobranca = {d["id_associado"] for d in detalhes} | chaves_existentes | cobertos_por_bloco
+    familia_sem_cobranca: list[Associado] = []
+    for associado, titular_id in pulados.values():
+        vistos: set[int] = set()
+        while titular_id in pulados and titular_id not in vistos:
+            vistos.add(titular_id)
+            titular_id = pulados[titular_id][1]
+        if titular_id not in com_cobranca:
+            familia_sem_cobranca.append(associado)
+    if familia_sem_cobranca:
+        avisos.append(
+            f"{len(familia_sem_cobranca)} associado(s) não foram cobrados porque a família paga por um só, mas ninguém da família foi cobrado em "
+            f"{_mes_ano_br(competencia)}. Confira no cadastro quem é o titular e se ele tem plano ou isenção."
+        )
+        associados_sem_plano.extend(
+            {"id_associado": a.id_associado, "nome": a.nome_completo, "categoria": a.categoria, "periodicidade": a.periodicidade_contribuicao or "Mensal"}
+            for a in familia_sem_cobranca
         )
 
     reconhecimentos_receita_diferida: list[dict] = []
