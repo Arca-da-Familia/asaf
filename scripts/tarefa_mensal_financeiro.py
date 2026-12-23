@@ -17,6 +17,7 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
+from app.auditoria import registrar_auditoria
 from app.database import SessaoLocal
 from app.services import contas_a_pagar, contribuicoes
 
@@ -33,6 +34,11 @@ def _cobrancas_do_mes(db: Session, competencia: str) -> None:
 
 def _contas_a_pagar_do_mes(db: Session, competencia: str) -> None:
     resultado = contas_a_pagar.gerar_contas_a_pagar(db, competencia=competencia, confirmar=True, id_usuario=None)
+    # a mesma linha que a rota de Compras grava quando uma pessoa gera (a das cobranças sai de dentro de `gerar_cobrancas`)
+    registrar_auditoria(
+        db, None, "titulos_financeiros", "GERACAO_CONTAS_A_PAGAR_RECORRENTES",
+        dados_depois={"competencia": competencia, "total_gerados": resultado["total_gerados"], "valor_total": str(resultado["valor_total"])},
+    )
     print(f"[tarefa-mensal] contas a pagar recorrentes geradas: {resultado['total_gerados']} (competencia {competencia})")
 
 

@@ -1232,17 +1232,9 @@ def gerar_cobrancas_endpoint(dados: GerarCobrancasRequest, request: Request, db:
     nada é gravado. `confirmar=true` grava de fato, e é sempre seguro rodar de novo na mesma
     competência: título já gerado nunca duplica (ver `TituloFinanceiro.uq_titulo_cobranca_por_competencia`
     e `app/services/contribuicoes.py::gerar_cobrancas`)."""
-    resultado = contribuicoes.gerar_cobrancas(db, competencia=dados.competencia, confirmar=dados.confirmar, id_usuario=usuario.id_usuario)
-    if dados.confirmar:
-        registrar_auditoria(
-            db, usuario, "titulos_financeiros", "GERACAO_COBRANCAS_LOTE",
-            dados_depois={
-                "competencia": dados.competencia, "total_gerados": resultado["total_gerados"],
-                "valor_total": str(resultado["valor_total"]),
-            },
-            ip_origem=_ip_origem(request),
-        )
-    return resultado
+    return contribuicoes.gerar_cobrancas(
+        db, competencia=dados.competencia, confirmar=dados.confirmar, id_usuario=usuario.id_usuario, ip_origem=_ip_origem(request),
+    )
 
 
 # ==========================================

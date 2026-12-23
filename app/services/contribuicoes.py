@@ -12,7 +12,9 @@ from typing import Optional
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.auditoria import registrar_auditoria
 from app.models.associados import Associado, DependenteFamiliar
+from app.models.core import Usuario
 from app.models.financeiro import (
     CampanhaDescontoAntecipado, CreditoAssociado, Exercicio, IsencaoContribuicao,
     PlanoDeContribuicao, ReconhecimentoReceitaDiferida, TituloFinanceiro, ValorPlanoContribuicao,
@@ -346,7 +348,9 @@ def _meses_cobertos(db: Session, id_associado: int, inicio: str, fim: str) -> se
     return cobertos
 
 
-def gerar_cobrancas(db: Session, *, competencia: str, confirmar: bool, id_usuario: Optional[int] = None) -> dict:
+def gerar_cobrancas(
+    db: Session, *, competencia: str, confirmar: bool, id_usuario: Optional[int] = None, ip_origem: Optional[str] = None,
+) -> dict:
     """Geração em lote de `TituloFinanceiro` (A Receber) por competência, sempre com prévia
     disponível (`confirmar=False` não grava nada) e sempre idempotente: rodar duas vezes na
     mesma competência nunca duplica cobrança - a `UniqueConstraint` do modelo é a trava real,
@@ -520,7 +524,13 @@ def gerar_cobrancas(db: Session, *, competencia: str, confirmar: bool, id_usuari
 
     reconhecimentos_receita_diferida: list[dict] = []
     if confirmar:
-        db.commit()
+        # a linha da Auditoria sai daqui (e não da rota) para existir também quando quem gera é a rotina do dia 1 (sem usuário), e é gravada na
+        # mesma transação dos títulos: nunca um sem o outro
+        registrar_auditoria(
+            db, db.get(Usuario, id_usuario) if id_usuario else None, "titulos_financeiros", "GERACAO_COBRANCAS_LOTE",
+            dados_depois={"competencia": competencia, "total_gerados": total_gerados, "valor_total": str(valor_total)},
+            ip_origem=ip_origem,
+        )
         # v3.2.3 - mesma rotina mensal que já existe: reconhece a fatia deste mês de qualquer
         # título-bloco pago que cubra esta competência (regime de competência, nunca mexe em
         # caixa) - ninguém precisa lembrar de rodar isso separado.

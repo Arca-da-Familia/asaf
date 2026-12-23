@@ -155,3 +155,29 @@ def test_c1_a_rotina_rodada_duas_vezes_nao_duplica_nada(client, auth_headers, db
     assert [(t.competencia, t.competencia_fim, t.valor_original) for t in _titulos(db, por_mes)] == [("2098-06", None, 100)]
     assert [(t.competencia, t.competencia_fim, t.valor_original) for t in _titulos(db, por_semestre)] == [("2098-06", "2098-06", 90)]
     assert _contas_a_pagar_de(db, recorrente, "2098-06") == 1
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# C7 - toda geração de cobrança e de contas a pagar deixa linha na Auditoria, também a da rotina do dia 1 (sem usuário)
+# ---------------------------------------------------------------------------------------------------------------------------------------
+def test_c7_a_rotina_deixa_na_auditoria_as_cobrancas_e_as_contas_a_pagar(client, auth_headers, db, rotina_do_dia_1):
+    from app.models.core import AuditLog
+
+    acoes = ("GERACAO_COBRANCAS_LOTE", "GERACAO_CONTAS_A_PAGAR_RECORRENTES")
+    antes = {acao: _contar_auditoria(db, acao, "2098-06") for acao in acoes}
+    assert rotina_do_dia_1.main() == 0
+    assert {acao: _contar_auditoria(db, acao, "2098-06") - antes[acao] for acao in acoes} == {acao: 1 for acao in acoes}
+    linhas = db.query(AuditLog).filter(AuditLog.acao.in_(acoes), AuditLog.dados_depois.like("%2098-06%")).all()
+    assert {linha.id_usuario for linha in linhas} == {None}
+    db.rollback()
+
+
+def test_c7_a_cobranca_confirmada_na_tela_deixa_uma_linha_com_quem_gerou_e_a_previa_nenhuma(client, auth_headers, db):
+    from app.models.core import AuditLog
+
+    _gerar(client, auth_headers, "2095-01", confirmar=False)
+    assert _contar_auditoria(db, "GERACAO_COBRANCAS_LOTE", "2095-01") == 0
+    _gerar(client, auth_headers, "2095-01")
+    [linha] = db.query(AuditLog).filter(AuditLog.acao == "GERACAO_COBRANCAS_LOTE", AuditLog.dados_depois.like("%2095-01%")).all()
+    assert linha.id_usuario is not None
+    db.rollback()
