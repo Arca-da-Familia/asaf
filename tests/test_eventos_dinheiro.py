@@ -1047,3 +1047,28 @@ def test_certo_devolucao_e_titulo_novo_o_original_nao_muda_so_devolve_o_que_foi_
     assert (antes.status, antes.valor, float(antes.saldo)) == (depois.status, depois.valor, float(depois.saldo)) == ("Pago", "80.00", 0.0)
     assert paga.status_code == 200, paga.text
     assert (float(f["total_arrecadado"]), float(f["total_custos"]), float(f["resultado"])) == (80.0, 0.0, 80.0)
+
+
+def test_a_rotina_de_fechamento_grava_uma_vez_so_e_o_registro_so_traz_contagens(client, auth_headers, db, capsys, exercicio_financeiro_aberto):
+    """Roda o roteiro de verdade, o mesmo do agendamento diário: o registro da execução não leva valor nem evento (eles ficam no painel e na Auditoria)."""
+    from scripts import fechar_eventos_encerrados as roteiro
+
+    roteiro.main()  # fecha o que os outros testes deixaram encerrado: a contagem abaixo é só deste
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, titulo = _evento_pago(client, auth_headers, receita, valor="437.19")
+    inscrita = _insc(db, _inscrever(client, id_evento).json()["id_inscricao"])
+    _baixar(client, auth_headers, inscrita.id_titulo, "437.19", caixa)
+    # simula o tempo: o evento foi ontem
+    db.rollback()
+    db.query(Evento).filter(Evento.id_evento == id_evento).update({Evento.data_hora_inicio: datetime.utcnow() - timedelta(days=1)})
+    db.commit()
+    capsys.readouterr()
+
+    assert roteiro.main() == 0
+    assert capsys.readouterr().out.splitlines() == ["[fechar-eventos-encerrados] fechamentos gerados: 1"]
+    fechamentos = client.get(f"/api/eventos/{id_evento}/fechamento", headers=auth_headers).json()
+    assert [float(f["resultado"]) for f in fechamentos] == [437.19]
+
+    assert roteiro.main() == 0  # no dia seguinte, sem dinheiro novo
+    assert capsys.readouterr().out.splitlines() == ["[fechar-eventos-encerrados] fechamentos gerados: 0"]
+    assert len(client.get(f"/api/eventos/{id_evento}/fechamento", headers=auth_headers).json()) == 1
