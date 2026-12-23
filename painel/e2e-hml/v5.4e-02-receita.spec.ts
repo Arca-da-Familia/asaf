@@ -11,6 +11,7 @@ import {
 } from '@playwright/test'
 
 import {
+  abrirBaixaPeloTitulo,
   arrumarPlanosAtivos,
   autorizacaoDaSessao,
   cadastrarPelaTela,
@@ -20,8 +21,15 @@ import {
   escolherPorTexto,
   exigirHomologacao,
   inventariar,
+  janelaDaBaixa,
+  lancarTituloPelaTela,
+  pedirDireto,
+  preencherJanelaDaBaixa,
+  procurarTitulo,
   RODADA,
   sair,
+  tituloNaLista,
+  TODOS_OS_TITULOS,
   ver,
   vigiar,
   procurarContaFinanceira,
@@ -44,6 +52,9 @@ import {
 //  - A geração em lote vale para todos os associados elegíveis (não filtra por plano), então cada rodada usa competências contadas a partir de hoje e
 //    um plano com o nome da rodada; todo número conferido é o das linhas do próprio roteiro. Desde a v9.6a cada associado é cobrado pelo plano ATIVO
 //    da sua categoria e forma de pagamento (um só): o roteiro desativa os "Efetivo mensal" das rodadas anteriores antes de cadastrar o seu.
+//  - Desde dezembro/2026 cada lançamento entra no exercício do ano da data dele, e a geração de um mês à frente reconhece a receita diferida com a data
+//    daquele mês: o roteiro abre pela tela o exercício do ano dessas competências (ou segue, se já estiver aberto).
+//  - v9.6d: a lista de Títulos é paginada e mostra o valor original; o saldo, a categoria e a baixa de cada título são conferidos na página dele.
 //  - Formulários do painel mandam "" ou 0 nos campos opcionais em branco (data de competência da baixa, centro de custo, campanha, prazo, data fim da
 //    isenção). O servidor responde 422 a "" numa data e 500 a 0 numa chave estrangeira. Os cenários A-E preenchem esses campos (caminho completo) para
 //    que a história siga; o bloco F ("sondagens") tenta o caminho mínimo, só com o obrigatório, e reprova se o sistema o recusar.
@@ -61,7 +72,7 @@ const CONTA_CAIXA_SEMEADA = 'Caixa e banco (teste)'
 const TELAS = [
   { rota: '/financeiro/planos-contribuicao', titulo: 'Planos de Contribuição' },
   { rota: '/financeiro/gerar-cobrancas', titulo: 'Gerar Cobranças' },
-  { rota: '/financeiro/titulos', titulo: 'Títulos' },
+  { rota: '/financeiro/titulos', titulo: TODOS_OS_TITULOS },
   { rota: '/financeiro/negociacao-divida', titulo: 'Negociação de Dívida' },
   { rota: '/financeiro/doacoes', titulo: 'Doações' },
   { rota: '/financeiro/conciliacao', titulo: 'Conciliação Bancária' },
@@ -289,15 +300,82 @@ async function entrarNoFinanceiro(
   ).toBeVisible()
 }
 
-/** Cartão de um título na tela de Títulos (o cabeçalho é "A Receber — descrição"); `descricao` em texto vale como o FIM do cabeçalho. */
-function cartaoDeTitulo(page: Page, descricao: string | RegExp): Locator {
-  const texto =
-    typeof descricao === 'string'
-      ? new RegExp(`— ${escapar(descricao)}$`)
-      : descricao
-  return page.locator('div.rounded-md.border').filter({
-    has: page.locator('p.font-medium', { hasText: texto }),
+/** v9.6d: abre a página do título (/financeiro/titulos/<n>) e devolve o conteúdo dela. */
+async function abrirTitulo(page: Page, idTitulo: number): Promise<Locator> {
+  await page.goto(`/financeiro/titulos/${idTitulo}`)
+  return conteudoDoTitulo(page, `Título nº ${idTitulo}`)
+}
+
+async function conteudoDoTitulo(page: Page, trecho: string): Promise<Locator> {
+  const titulo = page.getByRole('article').filter({ hasText: trecho })
+  await expect(titulo).toBeVisible()
+  return titulo
+}
+
+/** v9.6d: acha o título na lista pela busca (a descrição inteira tem de aparecer uma vez só) e abre a página dele. */
+async function abrirTituloPelaLista(
+  page: Page,
+  descricao: string,
+  busca = descricao,
+): Promise<Locator> {
+  const linha = await procurarTitulo(page, busca)
+  const nome = linha.getByRole('link', { name: descricao, exact: true })
+  await expect(nome).toHaveCount(1)
+  await nome.click()
+  return conteudoDoTitulo(page, descricao)
+}
+
+/** v9.6d: um dado da página do título, pelo rótulo ("Saldo", "Vencimento", "Categoria"...). */
+const dadoDoTitulo = (titulo: Locator, rotulo: string): Locator =>
+  titulo
+    .locator('dl > div')
+    .filter({ has: titulo.page().getByText(rotulo, { exact: true }) })
+    .locator('dd')
+
+async function conferirTitulo(
+  titulo: Locator,
+  d: { original: number; saldo: number; situacao: string },
+): Promise<void> {
+  await expect(
+    titulo.locator('header').getByText(d.situacao, { exact: true }),
+  ).toBeVisible()
+  await expect(dadoDoTitulo(titulo, 'Valor original')).toHaveText(
+    reais(d.original),
+  )
+  await expect(dadoDoTitulo(titulo, 'Saldo')).toHaveText(reais(d.saldo))
+}
+
+/** Abre pela tela o exercício do ano, se ainda não estiver aberto (outra rodada pode já ter aberto). */
+async function garantirExercicioAberto(page: Page, ano: number): Promise<void> {
+  await page.goto('/financeiro/exercicios')
+  await expect(
+    page.getByRole('heading', { name: 'Exercícios contábeis', level: 1 }),
+  ).toBeVisible()
+  const exercicio = (situacao: string) =>
+    page.locator('p.font-medium').filter({
+      hasText: new RegExp(`Exercício ${ano}\\s*\\(${situacao}\\)`),
+    })
+  // a lista chegou quando mostra um exercício (de qualquer ano) ou diz que não há nenhum
+  await expect(
+    page
+      .locator('p.font-medium')
+      .filter({ hasText: /Exercício \d{4}/ })
+      .or(page.getByText('Nenhum exercício cadastrado.'))
+      .first(),
+  ).toBeVisible()
+  if ((await exercicio('Aberto').count()) > 0) return
+  await page
+    .getByRole('button', { name: 'Abrir exercício', exact: true })
+    .click()
+  const form = page.locator('form').filter({
+    has: page.getByRole('button', { name: 'Abrir', exact: true }),
   })
+  await form.locator('input[type="number"]').fill(String(ano))
+  const r = await disparar(page, chamada('POST', '/api/exercicios/'), () =>
+    form.getByRole('button', { name: 'Abrir', exact: true }).click(),
+  )
+  exigirOk(r, `abrir o exercício de ${ano}`)
+  await expect(exercicio('Aberto')).toBeVisible()
 }
 
 /** Cartão de um lançamento na tela do Razão (o cabeçalho é "#número — histórico"). */
@@ -413,53 +491,24 @@ async function garantirApoio(page: Page): Promise<Apoio> {
 }
 
 // ------------------------------------------------------------------------------------------------ títulos e baixa
-/** Lança um título pela tela "Novo título". Devolve o número do título. */
-async function criarTituloPelaTela(
+/** Lança um título a receber pela página "Novo título" (a tela segue para a página dele). Devolve o número do título. */
+function criarTituloPelaTela(
   page: Page,
   d: {
-    tipo: 'A Pagar' | 'A Receber'
-    conta: string
     descricao: string
     centavos: number
     vencimentoIso: string
     associado?: string
   },
 ): Promise<number> {
-  await page.goto('/financeiro/titulos?periodo=todos')
-  await expect(
-    page.getByRole('heading', { name: 'Títulos', level: 1 }),
-  ).toBeVisible()
-  const formulario = page.locator('form').filter({
-    has: page.getByRole('button', { name: 'Registrar título' }),
+  return lancarTituloPelaTela(page, {
+    tipo: 'A Receber',
+    categoria: CONTA_RECEITA,
+    descricao: d.descricao,
+    valor: paraCampo(d.centavos),
+    vencimento: d.vencimentoIso,
+    associado: d.associado,
   })
-  if ((await formulario.count()) === 0) {
-    await page.getByRole('button', { name: 'Novo título', exact: true }).click()
-  }
-  await expect(formulario).toBeVisible()
-  await seletorCom(formulario, 'A Receber').selectOption(d.tipo)
-  await escolher(seletorCom(formulario, 'Selecione a conta contábil…'), d.conta)
-  await formulario
-    .getByPlaceholder('Descrição', { exact: true })
-    .fill(d.descricao)
-  await formulario
-    .getByPlaceholder('Valor original')
-    .fill(paraCampo(d.centavos))
-  await formulario.locator('input[type="date"]').fill(d.vencimentoIso)
-  if (d.associado) {
-    await seletorCom(formulario, 'Sem beneficiário').selectOption('associado')
-    await escolher(
-      seletorCom(formulario, 'Selecione o associado…'),
-      d.associado,
-    )
-  }
-  const r = await disparar(page, chamada('POST', '/titulos/'), () =>
-    formulario.getByRole('button', { name: 'Registrar título' }).click(),
-  )
-  exigirOk(r, `lançar o título "${d.descricao}"`)
-  const { id_titulo } = dadosDe<{ id_titulo: number }>(r)
-  await expect(formulario).toHaveCount(0)
-  await expect(cartaoDeTitulo(page, d.descricao)).toBeVisible()
-  return id_titulo
 }
 
 type DadosBaixa = {
@@ -471,38 +520,24 @@ type DadosBaixa = {
   competenciaIso?: string
 }
 
-async function abrirBaixa(cartao: Locator): Promise<Locator> {
-  await cartao.getByRole('button', { name: 'Baixar', exact: true }).click()
-  const form = cartao.locator('form')
-  await expect(form.getByPlaceholder('Valor pago')).toBeVisible()
-  return form
-}
+/** Preenche o que a baixa exige: valor, forma, conta que recebeu (e a de adiantamento, quando o valor passa do saldo). */
+const preencherBaixa = (janela: Locator, d: DadosBaixa): Promise<void> =>
+  preencherJanelaDaBaixa(janela, {
+    valor: paraCampo(d.centavos),
+    forma: d.forma,
+    conta: d.contrapartida,
+    adiantamento: d.adiantamento,
+  })
 
-/** Preenche o que a baixa exige: valor, forma, conta de contrapartida (e a de adiantamento, quando o valor passa do saldo). */
-async function preencherBaixa(form: Locator, d: DadosBaixa): Promise<void> {
-  await form.getByPlaceholder('Valor pago').fill(paraCampo(d.centavos))
-  await form.getByPlaceholder('Forma de pagamento').fill(d.forma)
-  await escolher(
-    seletorCom(form, 'Conta de contrapartida (Caixa/Banco)…'),
-    d.contrapartida,
-  )
-  if (d.adiantamento) {
-    await escolher(
-      seletorCom(form, 'Conta de adiantamento de associados…'),
-      d.adiantamento,
-    )
-  }
-}
-
-/** Os dois campos que a tela chama de opcionais: data de competência e centro de custo (o roteiro das sondagens prova o que acontece sem eles). */
+/** Os dois campos que a tela chama de opcionais: a data e a destinação (o roteiro das sondagens prova o que acontece sem eles). */
 async function preencherOpcionaisDaBaixa(
-  form: Locator,
+  janela: Locator,
   d: DadosBaixa,
 ): Promise<void> {
-  await form
-    .locator('input[type="date"]')
+  await janela
+    .getByLabel('Data (vazia = hoje)')
     .fill(d.competenciaIso ?? diaEmBelem(0).iso)
-  await escolherCentroDeCusto(form)
+  await escolherCentroDeCusto(janela)
 }
 
 async function escolherCentroDeCusto(form: Locator): Promise<void> {
@@ -528,19 +563,19 @@ type ResultadoDaBaixa = {
   id_credito_gerado: number | null
 }
 
-/** Baixa pela tela (caminho completo, com os opcionais) e exige que o sistema aceite. Devolve o que o servidor respondeu. */
+/** Baixa pela página do título (caminho completo, com os opcionais) e exige que o sistema aceite. Devolve o que o servidor respondeu. */
 async function baixarPelaTela(
   page: Page,
-  cartao: Locator,
+  idTitulo: number,
   d: DadosBaixa,
   nome: string,
 ): Promise<ResultadoDaBaixa> {
-  const form = await abrirBaixa(cartao)
-  await preencherBaixa(form, d)
-  await preencherOpcionaisDaBaixa(form, d)
-  const r = await enviarBaixa(page, form)
+  const janela = await abrirBaixaPeloTitulo(page, idTitulo)
+  await preencherBaixa(janela, d)
+  await preencherOpcionaisDaBaixa(janela, d)
+  const r = await enviarBaixa(page, janela)
   exigirOk(r, nome)
-  await expect(form).toHaveCount(0) // o formulário se fecha sozinho
+  await expect(janela).toHaveCount(0) // a janela se fecha sozinha
   return dadosDe<ResultadoDaBaixa>(r)
 }
 
@@ -748,7 +783,7 @@ test.describe('A. Quem pode e o que cada tela da receita oferece', () => {
       await expect(
         trilha.getByRole('link', { name: 'Financeiro' }),
       ).toBeVisible()
-      if (tela.titulo === 'Títulos') {
+      if (tela.titulo === TODOS_OS_TITULOS) {
         await verNaTela(page, info, `Tesoureiro abre ${tela.titulo}`)
       } else {
         await ver(page, info, `Tesoureiro abre ${tela.titulo}`)
@@ -784,7 +819,7 @@ test.describe('A. Quem pode e o que cada tela da receita oferece', () => {
 
     await page.goto('/financeiro/titulos?periodo=todos')
     await expect(
-      page.getByRole('button', { name: 'Novo título', exact: true }),
+      page.getByRole('link', { name: 'Novo título', exact: true }),
     ).toBeVisible()
     await expect(
       seletorCom(corpoDaPagina(page), 'Todas as situações'),
@@ -909,26 +944,20 @@ test.describe('A. Quem pode e o que cada tela da receita oferece', () => {
     await varrer('receita-gerar-cobrancas')
 
     await page.goto('/financeiro/titulos?periodo=todos')
-    await page.getByRole('button', { name: 'Novo título', exact: true }).click()
-    await expect(page.getByPlaceholder('Valor original')).toBeVisible()
+    await page.getByRole('link', { name: 'Novo título', exact: true }).click()
+    await expect(page.getByLabel('Valor (R$) *')).toBeVisible()
     await varrer('receita-titulos-novo-titulo')
 
-    await page.goto('/financeiro/titulos?periodo=todos')
+    await page.goto('/financeiro/titulos?periodo=todos&status=Pendente')
+    const baixar = page.getByRole('button', { name: /^Baixar: / }).first()
     await expect(
-      page
-        .getByText('Nenhum título encontrado.')
-        .or(page.getByRole('button', { name: 'Baixar', exact: true }).first()),
+      page.getByText('Nenhum título encontrado.').or(baixar),
     ).toBeVisible()
-    if (
-      (await page
-        .getByRole('button', { name: 'Baixar', exact: true })
-        .count()) > 0
-    ) {
-      await page
-        .getByRole('button', { name: 'Baixar', exact: true })
-        .first()
-        .click()
-      await expect(page.getByPlaceholder('Valor pago')).toBeVisible()
+    if ((await baixar.count()) > 0) {
+      await baixar.click()
+      await expect(
+        janelaDaBaixa(page).getByLabel('Valor pago (R$) *'),
+      ).toBeVisible()
       await varrer('receita-titulos-baixa')
     }
 
@@ -1416,6 +1445,8 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     const vigia = vigiar(page)
     const a = exigirApoio()
     await entrarNoFinanceiro(page, 'tesoureiro')
+    // a geração de C1 também reconhece a fatia dos blocos pagos nas rodadas anteriores, com a data de C1
+    await garantirExercicioAberto(page, Number(C1.slice(0, 4)))
     await page.goto('/financeiro/gerar-cobrancas')
     await expect(
       page.getByRole('heading', { name: 'Gerar Cobranças', level: 1 }),
@@ -1613,34 +1644,45 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     }
     await buscarNosTitulos(descricaoDoPlano)
     await expect(
-      page.getByText(`${quantasDoPlano} título(s) · Original`),
+      page.getByText(new RegExp(`^${quantasDoPlano} títulos? · Original`)),
     ).toBeVisible()
-    await buscarNosTitulos(a.isento.nome)
-    const dosPlano = cartaoDeTitulo(page, descricaoDoPlano)
-    const doIsentoNosTitulos = dosPlano.filter({ hasText: a.isento.nome })
-    await expect(doIsentoNosTitulos).toHaveCount(1)
-    await expect(doIsentoNosTitulos).toContainText(
-      `Original ${reais(ISENTO_40)} · Saldo ${reais(ISENTO_40)}`,
+    const doIsentoNosTitulos = await abrirTituloPelaLista(
+      page,
+      descricaoDoPlano,
+      a.isento.nome,
     )
-    await expect(doIsentoNosTitulos).toContainText(
-      `Vencimento ${brDaCompetencia(C1, 15)}`,
+    await conferirTitulo(doIsentoNosTitulos, {
+      original: ISENTO_40,
+      saldo: ISENTO_40,
+      situacao: 'Pendente',
+    })
+    await expect(dadoDoTitulo(doIsentoNosTitulos, 'Vencimento')).toHaveText(
+      brDaCompetencia(C1, 15),
     )
-    await expect(doIsentoNosTitulos).toContainText('Pendente')
-    await expect(doIsentoNosTitulos).toContainText(CONTA_RECEITA)
+    await expect(dadoDoTitulo(doIsentoNosTitulos, 'Categoria')).toContainText(
+      CONTA_RECEITA,
+    )
+    await expect(dadoDoTitulo(doIsentoNosTitulos, 'Quem paga')).toHaveText(
+      a.isento.nome,
+    )
     await verNaTela(
       page,
       info,
       'titulo do isento: R$ 74,07',
       doIsentoNosTitulos,
     )
-    await buscarNosTitulos(a.bloco.nome)
-    const doBloco = dosPlano.filter({ hasText: a.bloco.nome })
-    await expect(doBloco).toHaveCount(1)
-    await expect(doBloco).toContainText(
-      `Original ${reais(BASE)} · Saldo ${reais(BASE)}`,
+    const doBloco = await abrirTituloPelaLista(
+      page,
+      descricaoDoPlano,
+      a.bloco.nome,
     )
+    await conferirTitulo(doBloco, {
+      original: BASE,
+      saldo: BASE,
+      situacao: 'Pendente',
+    })
     await buscarNosTitulos(a.devedor.nome)
-    await expect(dosPlano.filter({ hasText: a.devedor.nome })).toHaveCount(0)
+    await expect(tituloNaLista(page, descricaoDoPlano)).toHaveCount(0)
     expect(vigia.problemas()).toEqual([])
   })
 
@@ -1755,21 +1797,21 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     await ver(page, info, 'bloco repetido: recusado, ja existe titulo cobrindo')
 
     // o título-bloco nos Títulos: a conta é a de receita diferida (Passivo), não a Receita do plano
-    await page.goto('/financeiro/titulos?periodo=todos')
-    const noTitulos = cartaoDeTitulo(
-      page,
-      new RegExp(
-        `^A Receber — ${escapar(PLANO)} — bloco de 6 meses \\(${CB} a ${CF}\\)`,
-      ),
+    const noTitulos = await abrirTitulo(page, idBloco)
+    await expect(noTitulos.locator('header')).toContainText(
+      `${PLANO} — bloco de 6 meses (${CB} a ${CF})`,
     )
-    await expect(noTitulos).toHaveCount(1)
-    await expect(noTitulos).toContainText(a.passivo.descricao)
-    await expect(noTitulos).toContainText(a.bloco.nome)
-    await expect(noTitulos).toContainText(
-      `Original ${reais(BLOCO)} · Saldo ${reais(BLOCO)}`,
+    await expect(dadoDoTitulo(noTitulos, 'Categoria')).toContainText(
+      a.passivo.descricao,
     )
-    await expect(noTitulos).toContainText(
-      `Vencimento ${brDaCompetencia(CB, 15)}`,
+    await expect(dadoDoTitulo(noTitulos, 'Quem paga')).toHaveText(a.bloco.nome)
+    await conferirTitulo(noTitulos, {
+      original: BLOCO,
+      saldo: BLOCO,
+      situacao: 'Pendente',
+    })
+    await expect(dadoDoTitulo(noTitulos, 'Vencimento')).toHaveText(
+      brDaCompetencia(CB, 15),
     )
     await verNaTela(
       page,
@@ -1789,26 +1831,22 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     await entrarNoFinanceiro(page, 'tesoureiro')
 
     // 1. baixa total do bloco
-    await page.goto('/financeiro/titulos?periodo=todos')
-    const noTitulos = cartaoDeTitulo(
-      page,
-      new RegExp(
-        `^A Receber — ${escapar(PLANO)} — bloco de 6 meses \\(${CB} a ${CF}\\)`,
-      ),
-    )
-    await expect(noTitulos).toHaveCount(1)
     const baixa = await baixarPelaTela(
       page,
-      noTitulos,
+      idBloco,
       { centavos: BLOCO, forma: 'Pix', contrapartida: a.ativo.descricao },
       'a baixa do título-bloco',
     )
     lancamentoDoBloco = baixa.id_lancamento
     expect(Math.round(baixa.saldo_restante * 100)).toBe(0)
-    await expect(noTitulos).toContainText('Pago')
-    await expect(noTitulos).toContainText(`Saldo ${reais(0)}`)
+    const noTitulos = await abrirTitulo(page, idBloco)
+    await conferirTitulo(noTitulos, {
+      original: BLOCO,
+      saldo: 0,
+      situacao: 'Pago',
+    })
     await expect(
-      noTitulos.getByRole('button', { name: 'Baixar', exact: true }),
+      noTitulos.getByRole('button', { name: 'Dar baixa', exact: true }),
     ).toHaveCount(0)
     await verNaTela(page, info, 'bloco pago: saldo zero', noTitulos)
 
@@ -1836,7 +1874,8 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
       noRazao,
     )
 
-    // 2. a geração mensal da competência do bloco
+    // 2. a geração mensal da competência do bloco (a fatia reconhecida entra no exercício do ano dela)
+    await garantirExercicioAberto(page, Number(CB.slice(0, 4)))
     await page.goto('/financeiro/gerar-cobrancas')
     const formulario = page.locator('form').filter({
       has: page.getByRole('button', { name: 'Ver prévia' }),
@@ -2059,7 +2098,6 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
     t2: { id: 0, numero: 0 },
   }
   let idNegociacao = 0
-  let avisoDaBaixaMaior = ''
   let auditoriaDosCreditosAntes = 0
 
   test('lançar títulos pela tela: campos vazios e conta do tipo errado são recusados; o devedor com título vencido há mais de 30 dias vira Inadimplente', async ({
@@ -2072,113 +2110,115 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
     auditoriaDosCreditosAntes = await abrirAuditoria(page, 'creditos_associado')
     await page.goto('/financeiro/titulos?periodo=todos')
     await expect(
-      page.getByRole('heading', { name: 'Títulos', level: 1 }),
+      page.getByRole('heading', { name: TODOS_OS_TITULOS, level: 1 }),
     ).toBeVisible()
-    await page.getByRole('button', { name: 'Novo título', exact: true }).click()
+    await page.getByRole('link', { name: 'Novo título', exact: true }).click()
     const formulario = page.locator('form').filter({
-      has: page.getByRole('button', { name: 'Registrar título' }),
+      has: page.getByRole('button', { name: 'Criar título' }),
     })
-    await expect(formulario.getByPlaceholder('Valor original')).toBeVisible()
+    await expect(formulario.getByLabel('Valor (R$) *')).toBeVisible()
     const alerta = (texto: string) =>
       formulario.getByRole('alert').filter({ hasText: texto })
 
     // recusa 1: nada preenchido
-    await formulario.getByRole('button', { name: 'Registrar título' }).click()
+    await formulario.getByRole('button', { name: 'Criar título' }).click()
     for (const texto of [
-      'Selecione a conta contábil.',
-      'Informe a descrição.',
-      'Informe um valor maior que zero.',
-      'Informe a data de vencimento.',
+      'Escolha a categoria.',
+      'Descreva o título (pelo menos 3 letras).',
+      'Escreva o valor em reais, por exemplo 240,00.',
+      'Escolha o vencimento.',
     ]) {
       await expect(alerta(texto)).toHaveCount(1)
     }
     await verNaTela(page, info, 'titulo vazio: recusado')
 
-    // recusa 2: "A Receber" numa conta de Despesa (o servidor exige conta de Receita)
-    await seletorCom(formulario, 'A Receber').selectOption('A Receber')
-    await escolher(
-      seletorCom(formulario, 'Selecione a conta contábil…'),
-      `${CONTA_DESPESA} (Despesa)`,
-    )
-    await formulario
-      .getByPlaceholder('Descrição', { exact: true })
-      .fill(`${D.t1} (recusado)`)
-    await formulario.getByPlaceholder('Valor original').fill(paraCampo(V.t1))
-    await formulario.locator('input[type="date"]').fill(diaEmBelem(10).iso)
-    const recusado = await disparar(page, chamada('POST', '/titulos/'), () =>
-      formulario.getByRole('button', { name: 'Registrar título' }).click(),
-    )
-    expect(recusado.status, resumo(recusado)).toBe(400)
+    // recusa 2: "A Receber" numa conta de Despesa. A tela só oferece as contas de Receita; quem mandar direto é recusado pelo servidor
+    const categorias = formulario.locator('#novo-categoria')
     await expect(
-      alerta(
-        "A conta contábil de um título precisa ser uma conta do tipo Receita (esta é 'Despesa').",
-      ),
-    ).toHaveCount(1)
-    await expect(cartaoDeTitulo(page, `${D.t1} (recusado)`)).toHaveCount(0)
+      categorias.locator('option', { hasText: CONTA_RECEITA }).first(),
+    ).toBeAttached()
+    await expect(
+      categorias.locator('option', { hasText: CONTA_DESPESA }),
+    ).toHaveCount(0)
+    await page.goto('/financeiro/titulos/novo?tipo=saida')
+    const daDespesa = page
+      .locator('#novo-categoria option')
+      .filter({ hasText: CONTA_DESPESA })
+    await expect(daDespesa.first()).toBeAttached()
+    const idDaDespesa = Number(await daDespesa.first().getAttribute('value'))
+    const recusado = await pedirDireto(page, '/api/titulos/', {
+      tipo_titulo: 'A Receber',
+      id_conta_contabil: idDaDespesa,
+      descricao: `${D.t1} (recusado)`,
+      valor_original: paraCampo(V.t1),
+      data_vencimento: diaEmBelem(10).iso,
+    })
+    expect(recusado.status, resumo(recusado)).toBe(400)
+    expect(recusado.corpo).toContain(
+      "A conta contábil de um título precisa ser uma conta do tipo Receita (esta é 'Despesa').",
+    )
+    await page.goto(
+      `/financeiro/titulos?periodo=todos&busca=${encodeURIComponent(`${D.t1} (recusado)`)}`,
+    )
+    await expect(page.getByText('Nenhum título encontrado.')).toBeVisible()
     await verNaTela(
       page,
       info,
-      'titulo A Receber em conta de Despesa: recusado',
+      'titulo A Receber em conta de Despesa: recusado, nada na lista',
     )
 
     // os cinco títulos de verdade
     id.t1 = await criarTituloPelaTela(page, {
-      tipo: 'A Receber',
-      conta: `${CONTA_RECEITA} (Receita)`,
       descricao: D.t1,
       centavos: V.t1,
       vencimentoIso: diaEmBelem(10).iso,
       associado: a.pagador.nome,
     })
-    const cartaoT1 = cartaoDeTitulo(page, D.t1)
-    await expect(cartaoT1).toContainText(
-      `Original ${reais(V.t1)} · Saldo ${reais(V.t1)}`,
+    const tituloT1 = await abrirTitulo(page, id.t1)
+    await conferirTitulo(tituloT1, {
+      original: V.t1,
+      saldo: V.t1,
+      situacao: 'Pendente',
+    })
+    await expect(dadoDoTitulo(tituloT1, 'Vencimento')).toHaveText(
+      diaEmBelem(10).br,
     )
-    await expect(cartaoT1).toContainText(`Vencimento ${diaEmBelem(10).br}`)
-    await expect(cartaoT1).toContainText(a.pagador.nome)
-    await expect(cartaoT1).toContainText('Pendente')
-    await verNaTela(page, info, 'titulo de R$ 1.234,56 lancado', cartaoT1)
+    await expect(dadoDoTitulo(tituloT1, 'Quem paga')).toHaveText(a.pagador.nome)
+    await verNaTela(page, info, 'titulo de R$ 1.234,56 lancado', tituloT1)
     id.t2 = await criarTituloPelaTela(page, {
-      tipo: 'A Receber',
-      conta: `${CONTA_RECEITA} (Receita)`,
       descricao: D.t2,
       centavos: V.t2,
       vencimentoIso: diaEmBelem(10).iso,
       associado: a.pagador.nome,
     })
     id.t3 = await criarTituloPelaTela(page, {
-      tipo: 'A Receber',
-      conta: `${CONTA_RECEITA} (Receita)`,
       descricao: D.t3,
       centavos: V.t3,
       vencimentoIso: diaEmBelem(10).iso,
       associado: a.pagador.nome,
     })
     id.t4 = await criarTituloPelaTela(page, {
-      tipo: 'A Receber',
-      conta: `${CONTA_RECEITA} (Receita)`,
       descricao: D.t4,
       centavos: V.t4,
       vencimentoIso: diaEmBelem(-60).iso,
       associado: a.devedor.nome,
     })
     id.t5 = await criarTituloPelaTela(page, {
-      tipo: 'A Receber',
-      conta: `${CONTA_RECEITA} (Receita)`,
       descricao: D.t5,
       centavos: V.t5,
       vencimentoIso: diaEmBelem(-45).iso,
       associado: a.devedor.nome,
     })
-    await expect(cartaoDeTitulo(page, D.t4)).toContainText(
-      `Vencimento ${diaEmBelem(-60).br}`,
+    const tituloT4 = await abrirTitulo(page, id.t4)
+    await conferirTitulo(tituloT4, {
+      original: V.t4,
+      saldo: V.t4,
+      situacao: 'Em atraso',
+    })
+    await expect(dadoDoTitulo(tituloT4, 'Vencimento')).toHaveText(
+      diaEmBelem(-60).br,
     )
-    await verNaTela(
-      page,
-      info,
-      'titulos vencidos do devedor',
-      cartaoDeTitulo(page, D.t4),
-    )
+    await verNaTela(page, info, 'titulo vencido do devedor', tituloT4)
 
     // inadimplência: o título vencido há mais de 30 dias muda a situação do devedor; o pagador (títulos a vencer) continua em dia
     await page.goto('/associados')
@@ -2202,37 +2242,33 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
     const vigia = vigiar(page)
     const a = exigirApoio()
     await entrarNoFinanceiro(page, 'tesoureiro')
-    await page.goto('/financeiro/titulos?periodo=todos')
-    const cartaoT1 = cartaoDeTitulo(page, D.t1)
-    await expect(cartaoT1).toBeVisible()
-
-    // recusa 1: nada preenchido (a tela barra)
-    const form = await abrirBaixa(cartaoT1)
+    // recusa 1: tudo em branco (a tela barra; a janela já vem com o saldo no valor, o robô o apaga)
+    const form = await abrirBaixaPeloTitulo(page, id.t1)
+    const valorPago = form.getByLabel('Valor pago (R$) *')
+    const semValor = 'Escreva o valor em reais, por exemplo 30,00.'
     const alerta = (texto: string) =>
       form.getByRole('alert').filter({ hasText: texto })
+    await expect(valorPago).toHaveValue('1.234,56')
+    await valorPago.fill('')
     await form.getByRole('button', { name: 'Confirmar baixa' }).click()
     for (const texto of [
-      'Informe um valor maior que zero.',
-      'Informe a forma de pagamento.',
-      'Selecione a conta de contrapartida.',
+      semValor,
+      'Escolha a forma de pagamento.',
+      'Escolha a conta.',
     ]) {
       await expect(alerta(texto)).toHaveCount(1)
     }
-    await verNaTela(page, info, 'baixa vazia: recusada', cartaoT1)
+    await verNaTela(page, info, 'baixa vazia: recusada')
 
     // recusa 2 e 3: valor zero e negativo
-    await form.getByPlaceholder('Valor pago').fill('0')
-    await form.getByRole('button', { name: 'Confirmar baixa' }).click()
-    await expect(alerta('Informe um valor maior que zero.')).toHaveCount(1)
-    await form.getByPlaceholder('Valor pago').fill('-5')
-    await form.getByRole('button', { name: 'Confirmar baixa' }).click()
-    await expect(alerta('Informe um valor maior que zero.')).toHaveCount(1)
+    for (const invalido of ['0', '-5']) {
+      await valorPago.fill(invalido)
+      await form.getByRole('button', { name: 'Confirmar baixa' }).click()
+      await expect(alerta(semValor)).toHaveCount(1)
+    }
 
-    // a contrapartida só pode ser conta de Ativo: a tela não oferece conta de Receita nem de Despesa
-    const contrapartida = seletorCom(
-      form,
-      'Conta de contrapartida (Caixa/Banco)…',
-    )
+    // a conta que recebeu só pode ser conta de Ativo: a tela não oferece conta de Receita nem de Despesa
+    const contrapartida = form.getByLabel('Conta que recebeu *')
     await expect(
       contrapartida.locator('option', { hasText: a.ativo.descricao }),
     ).toHaveCount(1)
@@ -2246,7 +2282,7 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
       ).toHaveCount(0)
     }
 
-    // recusa 4: um centavo acima do saldo, sem a conta de adiantamento. A tela avisa e o servidor recusa.
+    // recusa 4: um centavo acima do saldo, sem a conta de adiantamento. A tela avisa e barra; quem mandar direto é recusado pelo servidor.
     await preencherBaixa(form, {
       centavos: V.t1 + 1,
       forma: 'Pix',
@@ -2257,13 +2293,10 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
       forma: 'Pix',
       contrapartida: a.ativo.descricao,
     })
-    const aviso = form.getByText(/Valor pago maior que o saldo devedor \(/)
-    await expect(aviso).toBeVisible()
-    avisoDaBaixaMaior = (await aviso.innerText()).replace(/\s+/g, ' ')
-    const adiantamento = seletorCom(
-      form,
-      'Conta de adiantamento de associados…',
-    )
+    await expect(
+      form.getByText(`O valor passa do saldo (${reais(V.t1)}): a sobra vira`),
+    ).toBeVisible()
+    const adiantamento = form.getByLabel('Conta de adiantamento (Passivo) *')
     await expect(
       adiantamento.locator('option', { hasText: a.passivo.descricao }),
     ).toHaveCount(1)
@@ -2276,29 +2309,41 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
         adiantamento.locator('option', { hasText: naoOferecida }),
       ).toHaveCount(0)
     }
-    const acima = await enviarBaixa(page, form)
-    expect(acima.status, resumo(acima)).toBe(400)
+    await form.getByRole('button', { name: 'Confirmar baixa' }).click()
     await expect(
-      form.getByRole('alert').filter({
-        hasText:
-          /Valor pago maior que o saldo devedor \(R\$ 1\.?234[.,]56\) - .*adiantamento/,
-      }),
+      alerta(
+        'Pagou a mais: escolha a conta de adiantamento para guardar a sobra como crédito do associado.',
+      ),
     ).toHaveCount(1)
-    await expect(cartaoT1).toContainText(`Saldo ${reais(V.t1)}`)
     await verNaTela(
       page,
       info,
       'baixa acima do saldo sem adiantamento: recusada',
-      cartaoT1,
     )
+    const idDaContaDoBanco = Number(await contrapartida.inputValue())
     await form.getByRole('button', { name: 'Cancelar', exact: true }).click()
     await expect(form).toHaveCount(0)
+    const acima = await pedirDireto(page, '/baixar-titulo/', {
+      id_titulo: id.t1,
+      valor_pago: paraCampo(V.t1 + 1),
+      forma_pagamento: 'Pix',
+      id_conta_contabil_contrapartida: idDaContaDoBanco,
+    })
+    expect(acima.status, resumo(acima)).toBe(400)
+    expect(acima.corpo).toMatch(
+      /Valor pago maior que o saldo devedor \(R\$ 1\.?234[.,]56\) - .*adiantamento/,
+    )
+    await conferirTitulo(await abrirTitulo(page, id.t1), {
+      original: V.t1,
+      saldo: V.t1,
+      situacao: 'Pendente',
+    })
 
     // a recusa não deixou lançamento nenhum no razão (e a Auditoria só terá as baixas feitas de verdade)
     // baixa parcial de R$ 500,25
     const parcial = await baixarPelaTela(
       page,
-      cartaoT1,
+      id.t1,
       {
         centavos: V.t1Parcial,
         forma: 'Pix',
@@ -2311,23 +2356,30 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
       numero: parcial.numero_sequencial,
     }
     expect(Math.round(parcial.saldo_restante * 100)).toBe(V.t1Resto)
-    await expect(cartaoT1).toContainText(
-      `Original ${reais(V.t1)} · Saldo ${reais(V.t1Resto)}`,
-    )
-    await expect(cartaoT1).toContainText('Pendente')
-    await verNaTela(page, info, 'baixa parcial: saldo R$ 734,31', cartaoT1)
+    const comSaldo = await abrirTitulo(page, id.t1)
+    await conferirTitulo(comSaldo, {
+      original: V.t1,
+      saldo: V.t1Resto,
+      situacao: 'Pendente',
+    })
+    await verNaTela(page, info, 'baixa parcial: saldo R$ 734,31', comSaldo)
 
-    // segunda aba parada com o título ainda pendente (para provar a recusa de baixar o que já foi pago)
+    // segunda aba parada com a janela da baixa preenchida (para provar a recusa de baixar o que já foi pago)
     const outra = await page.context().newPage()
     const vigiaOutra = vigiar(outra)
-    await outra.goto('/financeiro/titulos?periodo=todos')
-    const cartaoNaOutra = cartaoDeTitulo(outra, D.t1)
-    await expect(cartaoNaOutra).toContainText(`Saldo ${reais(V.t1Resto)}`)
+    const formOutra = await abrirBaixaPeloTitulo(outra, id.t1)
+    const dadosDaOutra: DadosBaixa = {
+      centavos: V.t1Resto,
+      forma: 'Pix',
+      contrapartida: a.ativo.descricao,
+    }
+    await preencherBaixa(formOutra, dadosDaOutra)
+    await preencherOpcionaisDaBaixa(formOutra, dadosDaOutra)
 
     // baixa do resto: o título fica Pago, sem botão de baixar
     const resto = await baixarPelaTela(
       page,
-      cartaoT1,
+      id.t1,
       {
         centavos: V.t1Resto,
         forma: 'Pix',
@@ -2340,27 +2392,23 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
       numero: resto.numero_sequencial,
     }
     expect(Math.round(resto.saldo_restante * 100)).toBe(0)
-    await expect(cartaoT1).toContainText('Pago')
-    await expect(cartaoT1).toContainText(`Saldo ${reais(0)}`)
+    const quitado = await abrirTitulo(page, id.t1)
+    await conferirTitulo(quitado, {
+      original: V.t1,
+      saldo: 0,
+      situacao: 'Pago',
+    })
     await expect(
-      cartaoT1.getByRole('button', { name: 'Baixar', exact: true }),
+      quitado.getByRole('button', { name: 'Dar baixa', exact: true }),
     ).toHaveCount(0)
     await verNaTela(
       page,
       info,
       'titulo pago: saldo zero e sem botao de baixar',
-      cartaoT1,
+      quitado,
     )
 
-    // a aba antiga ainda oferece "Baixar": o servidor recusa baixar de novo o que já está pago
-    const formOutra = await abrirBaixa(cartaoNaOutra)
-    const dadosDaOutra: DadosBaixa = {
-      centavos: V.t1Resto,
-      forma: 'Pix',
-      contrapartida: a.ativo.descricao,
-    }
-    await preencherBaixa(formOutra, dadosDaOutra)
-    await preencherOpcionaisDaBaixa(formOutra, dadosDaOutra)
+    // a aba antiga ainda tem a janela aberta: o servidor recusa baixar de novo o que já está pago
     const jaPago = await enviarBaixa(outra, formOutra)
     expect(jaPago.status, resumo(jaPago)).toBe(400)
     await expect(
@@ -2414,26 +2462,26 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
       razaoResto,
     )
 
-    // os filtros da tela de Títulos: Pago x Pendente, A Receber x A Pagar
-    await page.goto('/financeiro/titulos?periodo=todos')
-    const porStatus = seletorCom(corpoDaPagina(page), 'Todas as situações')
-    const porTipo = seletorCom(corpoDaPagina(page), 'Todos os tipos')
+    // os filtros da tela de Títulos: Pago x Pendente, A Receber x A Pagar (só os títulos do pagador, que é único da rodada)
+    await procurarTitulo(page, a.pagador.nome)
+    const porStatus = page.getByLabel('Situação', { exact: true })
+    const porTipo = page.getByLabel('Tipo', { exact: true })
     await porStatus.selectOption('Pago')
-    await expect(cartaoDeTitulo(page, D.t1)).toBeVisible()
-    await expect(cartaoDeTitulo(page, D.t3)).toHaveCount(0)
+    await expect(tituloNaLista(page, D.t1)).toBeVisible()
+    await expect(tituloNaLista(page, D.t3)).toHaveCount(0)
     await porStatus.selectOption('Pendente')
-    await expect(cartaoDeTitulo(page, D.t3)).toBeVisible()
-    await expect(cartaoDeTitulo(page, D.t1)).toHaveCount(0)
+    await expect(tituloNaLista(page, D.t3)).toBeVisible()
+    await expect(tituloNaLista(page, D.t1)).toHaveCount(0)
     await porStatus.selectOption('')
     await porTipo.selectOption('A Pagar')
-    await expect(cartaoDeTitulo(page, D.t3)).toHaveCount(0)
+    await expect(page.getByText('Nenhum título encontrado.')).toBeVisible()
     await porTipo.selectOption('A Receber')
-    await expect(cartaoDeTitulo(page, D.t3)).toBeVisible()
+    await expect(tituloNaLista(page, D.t3)).toBeVisible()
     await verNaTela(
       page,
       info,
       'filtros de Titulos: A Receber',
-      cartaoDeTitulo(page, D.t3),
+      tituloNaLista(page, D.t3),
     )
     expect(vigia.problemas()).toEqual([])
   })
@@ -2445,32 +2493,25 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
     const vigia = vigiar(page)
     const a = exigirApoio()
     await entrarNoFinanceiro(page, 'tesoureiro')
-    await page.goto('/financeiro/titulos?periodo=todos')
-    const cartaoT2 = cartaoDeTitulo(page, D.t2)
-    const cartaoT3 = cartaoDeTitulo(page, D.t3)
-    await expect(cartaoT3).toBeVisible()
-
-    // antes do pagamento a maior, o pagador não tem crédito nenhum
-    await cartaoT3
-      .getByRole('button', { name: 'Aplicar crédito', exact: true })
-      .click()
+    // antes do pagamento a maior, o pagador não tem crédito nenhum: a página do título não oferece "Aplicar crédito"
+    const semCredito = await abrirTitulo(page, id.t3)
     await expect(
-      cartaoT3.getByText('Este associado não tem crédito disponível.'),
+      semCredito.getByRole('button', { name: 'Dar baixa', exact: true }),
     ).toBeVisible()
+    await expect(
+      semCredito.getByRole('button', { name: 'Aplicar crédito', exact: true }),
+    ).toHaveCount(0)
     await verNaTela(
       page,
       info,
       'sem credito antes do pagamento a maior',
-      cartaoT3,
+      semCredito,
     )
-    await cartaoT3
-      .getByRole('button', { name: 'Ocultar crédito', exact: true })
-      .click()
 
     // R$ 300,00 num título de R$ 249,90: o excedente é R$ 50,10
     const maior = await baixarPelaTela(
       page,
-      cartaoT2,
+      id.t2,
       {
         centavos: V.t2Pago,
         forma: 'Pix',
@@ -2485,13 +2526,17 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
       maior.id_credito_gerado,
       'o excedente gera um crédito',
     ).not.toBeNull()
-    await expect(cartaoT2).toContainText('Pago')
-    await expect(cartaoT2).toContainText(`Saldo ${reais(0)}`)
+    const pagoAMais = await abrirTitulo(page, id.t2)
+    await conferirTitulo(pagoAMais, {
+      original: V.t2,
+      saldo: 0,
+      situacao: 'Pago',
+    })
     await verNaTela(
       page,
       info,
       'titulo de R$ 249,90 pago com R$ 300,00',
-      cartaoT2,
+      pagoAMais,
     )
 
     await page.goto('/financeiro/razao-contabil')
@@ -2515,30 +2560,28 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
     )
 
     // o crédito de R$ 50,10 aparece no outro título do mesmo associado e quita os R$ 40,00 dele
-    await page.goto('/financeiro/titulos?periodo=todos')
-    const novoT3 = cartaoDeTitulo(page, D.t3)
-    await novoT3
+    const comCredito = await abrirTitulo(page, id.t3)
+    await comCredito
       .getByRole('button', { name: 'Aplicar crédito', exact: true })
       .click()
-    const credito = novoT3.locator('select').first()
+    const janela = janelaDaBaixa(page)
+    const credito = janela.getByLabel('Crédito *')
     await expect(
       credito.locator('option', {
-        hasText: `${reais(V.t2Excesso)} (Pagamento a maior do título #${id.t2} — ${D.t2}, título de origem #${id.t2})`,
+        hasText: `${reais(V.t2Excesso)} · Pagamento a maior do título #${id.t2} — ${D.t2}`,
       }),
     ).toHaveCount(1)
     await credito.selectOption({ index: 1 })
-    await escolher(novoT3.locator('select').nth(1), a.passivo.descricao)
-    await verNaTela(
-      page,
-      info,
-      'credito de R$ 50,10 oferecido no outro titulo',
-      novoT3,
+    await escolher(
+      janela.getByLabel('Conta de adiantamento (Passivo) *'),
+      a.passivo.descricao,
     )
+    await verNaTela(page, info, 'credito de R$ 50,10 oferecido no outro titulo')
     const aplicado = await disparar(
       page,
       chamada('POST', '/api/creditos-associado/aplicar'),
       () =>
-        novoT3
+        janela
           .getByRole('button', { name: 'Aplicar crédito', exact: true })
           .click(),
     )
@@ -2553,13 +2596,18 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
     expect(Math.round(corpo.saldo_credito_restante * 100)).toBe(
       V.t2Excesso - V.t3,
     )
-    await expect(novoT3).toContainText('Pago')
-    await expect(novoT3).toContainText(`Saldo ${reais(0)}`)
+    await expect(janela).toHaveCount(0)
+    const comOCredito = await abrirTitulo(page, id.t3)
+    await conferirTitulo(comOCredito, {
+      original: V.t3,
+      saldo: 0,
+      situacao: 'Pago',
+    })
     await verNaTela(
       page,
       info,
       'titulo de R$ 40,00 quitado com o credito',
-      novoT3,
+      comOCredito,
     )
 
     await page.goto('/financeiro/razao-contabil')
@@ -2736,31 +2784,35 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
     await outra.close()
 
     // os títulos: originais "Renegociado" (nunca editados), três parcelas novas somando o total ao centavo
-    await page.goto('/financeiro/titulos?periodo=todos')
-    await expect(cartaoDeTitulo(page, D.t4)).toContainText('Renegociado')
-    await expect(cartaoDeTitulo(page, D.t5)).toContainText('Renegociado')
-    await expect(cartaoDeTitulo(page, D.t4)).toContainText(
-      `Original ${reais(V.t4)} · Saldo ${reais(V.t4)}`,
-    )
+    for (const chave of ['t4', 't5'] as const)
+      await conferirTitulo(await abrirTitulo(page, id[chave]), {
+        original: V[chave],
+        saldo: V[chave],
+        situacao: 'Renegociado',
+      })
     const valorDaParcela = [5017, 5017, 5016]
     expect(valorDaParcela.reduce((s, v) => s + v, 0)).toBe(V.t4 + V.t5)
     for (const [i, valor] of valorDaParcela.entries()) {
-      const parcela = cartaoDeTitulo(
+      const parcela = await abrirTituloPelaLista(
         page,
         `Parcela ${i + 1}/3 da negociação de dívida #${idNegociacao}`,
+        a.devedor.nome,
       )
-      await expect(parcela).toHaveCount(1)
-      await expect(parcela).toContainText(
-        `Original ${reais(valor)} · Saldo ${reais(valor)}`,
+      await conferirTitulo(parcela, {
+        original: valor,
+        saldo: valor,
+        situacao: 'Pendente',
+      })
+      await expect(dadoDoTitulo(parcela, 'Quem paga')).toHaveText(
+        a.devedor.nome,
       )
-      await expect(parcela).toContainText(a.devedor.nome)
-      await expect(parcela).toContainText('Pendente')
     }
+    await procurarTitulo(page, a.devedor.nome)
     await verNaTela(
       page,
       info,
       'parcelas da negociacao: 50,17 + 50,17 + 50,16',
-      cartaoDeTitulo(
+      tituloNaLista(
         page,
         `Parcela 3/3 da negociação de dívida #${idNegociacao}`,
       ),
@@ -2828,49 +2880,34 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
     ).toBeVisible()
     await ver(page, info, 'auditoria: situacao do devedor recalculada')
 
-    // por último (achados prováveis): a confirmação da negociação, o título renegociado ainda aceitar baixa, e o aviso da baixa a maior em formato de banco de dados
+    // por último: a confirmação da negociação (achado provável) e o título renegociado, que não recebe pagamento
     expect
       .soft(
         confirmacaoApareceu,
         'a mensagem "Negociação #N confirmada" nunca aparece: fica dentro do formulário, que some assim que a seleção é limpa (painel/src/pages/NegociacaoDivida.tsx:72, :142 e :192-198)',
       )
       .toBe(true)
-    expect
-      .soft(
-        avisoDaBaixaMaior,
-        'o aviso da baixa a maior mostra o saldo como "1234.56" (ponto, sem R$), fora do formato pt-BR do resto da tela (painel/src/pages/Titulos.tsx:358-360)',
-      )
-      .toContain('R$ 1.234,56')
-    await page.goto('/financeiro/titulos?periodo=todos')
-    const original = cartaoDeTitulo(page, D.t4)
-    await expect(original).toContainText('Renegociado')
-    const oferecida =
-      (await original
-        .getByRole('button', { name: 'Baixar', exact: true })
-        .count()) > 0
-    expect
-      .soft(
-        oferecida,
-        'a tela oferece "Baixar" num título Renegociado (a dívida já virou parcelas): Titulos.tsx:646 só esconde o botão quando o status é Pago',
-      )
-      .toBe(false)
-    if (oferecida) {
-      const formBaixa = await abrirBaixa(original)
-      const dadosDaBaixa: DadosBaixa = {
-        centavos: V.t4,
-        forma: 'Pix',
-        contrapartida: a.ativo.descricao,
-      }
-      await preencherBaixa(formBaixa, dadosDaBaixa)
-      await preencherOpcionaisDaBaixa(formBaixa, dadosDaBaixa)
-      const aceita = await enviarBaixa(page, formBaixa)
-      expect
-        .soft(
-          aceita.ok,
-          `o servidor aceitou a baixa de um título Renegociado (${resumo(aceita)}): a mesma dívida passa a ser cobrada nas parcelas e no original (app/routers/financeiro.py:588 só recusa título Pago)`,
-        )
-        .toBe(false)
-    }
+    // nem na lista, nem na página, nem na janela aberta pelo endereço a tela oferece a baixa do título Renegociado
+    const naLista = await procurarTitulo(page, D.t4)
+    await expect(naLista).toContainText('Renegociado')
+    await expect(naLista.getByRole('button')).toHaveCount(0)
+    const renegociado = await abrirTitulo(page, id.t4)
+    await expect(renegociado.getByRole('button')).toHaveCount(0)
+    await page.goto(`/financeiro/titulos?periodo=todos&baixar=${id.t4}`)
+    await expect(
+      janelaDaBaixa(page).getByText(
+        'Este título está renegociado: não há baixa a dar.',
+      ),
+    ).toBeVisible()
+    await verNaTela(page, info, 'titulo renegociado: nao ha baixa a dar')
+    const recusada = await pedirDireto(page, '/baixar-titulo/', {
+      id_titulo: id.t4,
+      valor_pago: paraCampo(V.t4),
+      forma_pagamento: 'Pix',
+      id_conta_contabil_contrapartida: a.ativo.id,
+    })
+    expect(recusada.status, resumo(recusada)).toBe(400)
+    expect(recusada.corpo).toContain('Este título foi renegociado')
     expect(vigia.problemas()).toEqual([])
   })
 })
@@ -3119,16 +3156,15 @@ test.describe('D. Doações, campanha de arrecadação e recibo', () => {
     )
 
     // título pago e lançamento no razão
-    await page.goto('/financeiro/titulos?periodo=todos')
-    const titulo = cartaoDeTitulo(
+    const titulo = await abrirTituloPelaLista(
       page,
       `Doação #${registrada.id_doacao} — recibo nº ${registrada.numero_recibo}`,
     )
-    await expect(titulo).toHaveCount(1)
-    await expect(titulo).toContainText('Pago')
-    await expect(titulo).toContainText(
-      `Original ${reais(VALOR)} · Saldo ${reais(0)}`,
-    )
+    await conferirTitulo(titulo, {
+      original: VALOR,
+      saldo: 0,
+      situacao: 'Pago',
+    })
     await verNaTela(page, info, 'doacao virou titulo pago', titulo)
     await page.goto('/financeiro/razao-contabil')
     const razao = cartaoDoLancamento(
@@ -3270,19 +3306,14 @@ test.describe('D. Doações, campanha de arrecadação e recibo', () => {
     expect(doacao.bens.recibo).toBe(doacao.anonima.recibo + 1)
 
     // em bens não há título nem lançamento (não é dinheiro em caixa); a monetária anônima tem os dois
-    await page.goto('/financeiro/titulos?periodo=todos')
-    await expect(
-      cartaoDeTitulo(
-        page,
-        `Doação #${bens.id_doacao} — recibo nº ${bens.numero_recibo}`,
-      ),
-    ).toHaveCount(0)
-    await expect(
-      cartaoDeTitulo(
-        page,
-        `Doação #${anonima.id_doacao} — recibo nº ${anonima.numero_recibo}`,
-      ),
-    ).toHaveCount(1)
+    await page.goto(
+      `/financeiro/titulos?periodo=todos&busca=${encodeURIComponent(`Doação #${bens.id_doacao} — recibo nº ${bens.numero_recibo}`)}`,
+    )
+    await expect(page.getByText('Nenhum título encontrado.')).toBeVisible()
+    await abrirTituloPelaLista(
+      page,
+      `Doação #${anonima.id_doacao} — recibo nº ${anonima.numero_recibo}`,
+    )
     await page.goto('/financeiro/razao-contabil')
     await expect(
       cartaoDoLancamento(
@@ -3464,16 +3495,16 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     await ver(page, info, 'conta financeira cadastrada com saldo zero')
 
     idTitulo = await criarTituloPelaTela(page, {
-      tipo: 'A Receber',
-      conta: `${CONTA_RECEITA} (Receita)`,
       descricao: DESCRICAO,
       centavos: CENTAVOS,
       vencimentoIso: vencimento.iso,
     })
-    const titulo = cartaoDeTitulo(page, DESCRICAO)
-    await expect(titulo).toContainText(
-      `Original ${reais(CENTAVOS)} · Saldo ${reais(CENTAVOS)}`,
-    )
+    const titulo = await abrirTitulo(page, idTitulo)
+    await conferirTitulo(titulo, {
+      original: CENTAVOS,
+      saldo: CENTAVOS,
+      situacao: 'Pendente',
+    })
     await verNaTela(
       page,
       info,
@@ -3639,13 +3670,10 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const contaDoBanco = conta
     if (!contaDoBanco) throw new Error('o preparo da conciliação não rodou')
     await entrarNoFinanceiro(page, 'tesoureiro')
-    await page.goto('/financeiro/titulos?periodo=todos')
-    const cartao = cartaoDeTitulo(page, DESCRICAO)
-    await expect(cartao).toBeVisible()
     const primeiroDoMes = `${competenciaAtual}-01`
     const baixa = await baixarPelaTela(
       page,
-      cartao,
+      idTitulo,
       {
         centavos: CENTAVOS,
         forma: 'Pix',
@@ -3655,9 +3683,13 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
       'a baixa do título da conciliação',
     )
     baixaDoTitulo = { id: baixa.id_lancamento, numero: baixa.numero_sequencial }
-    await expect(cartao).toContainText('Pago')
-    await expect(cartao).toContainText(`Saldo ${reais(0)}`)
-    await verNaTela(page, info, 'titulo da conciliacao baixado', cartao)
+    const baixado = await abrirTitulo(page, idTitulo)
+    await conferirTitulo(baixado, {
+      original: CENTAVOS,
+      saldo: 0,
+      situacao: 'Pago',
+    })
+    await verNaTela(page, info, 'titulo da conciliacao baixado', baixado)
 
     await page.goto('/financeiro/razao-contabil')
     const razao = cartaoDoLancamento(
@@ -3854,26 +3886,25 @@ test.describe('F. Sondagens do caminho mínimo (cada uma independente)', () => {
     const vigia = vigiar(page)
     await entrarNoFinanceiro(page, 'tesoureiro')
     const descricao = `Sondagem da baixa ${ETIQUETA}`
-    await criarTituloPelaTela(page, {
-      tipo: 'A Receber',
-      conta: `${CONTA_RECEITA} (Receita)`,
+    const idDoTitulo = await criarTituloPelaTela(page, {
       descricao,
       centavos: 1000,
       vencimentoIso: diaEmBelem(5).iso,
     })
-    const cartao = cartaoDeTitulo(page, descricao)
-    const form = await abrirBaixa(cartao)
+    const form = await abrirBaixaPeloTitulo(page, idDoTitulo)
     const dados: DadosBaixa = {
       centavos: 1000,
       forma: 'Pix',
       contrapartida: CONTA_CAIXA_SEMEADA,
     }
     await preencherBaixa(form, dados)
+    const data = form.getByLabel('Data (vazia = hoje)')
     const tentativas: { rotulo: string; antes: () => Promise<void> }[] = [
-      { rotulo: 'só com o obrigatório', antes: () => Promise.resolve() },
+      // a janela já vem com a data de hoje: o robô a apaga
+      { rotulo: 'só com o obrigatório', antes: () => data.fill('') },
       {
         rotulo: 'com a data de competência',
-        antes: () => form.locator('input[type="date"]').fill(diaEmBelem(0).iso),
+        antes: () => data.fill(diaEmBelem(0).iso),
       },
       {
         rotulo: 'com a data e o centro de custo',
@@ -3891,12 +3922,19 @@ test.describe('F. Sondagens do caminho mínimo (cada uma independente)', () => {
       expect
         .soft(
           r.ok,
-          `a baixa ${tentativa.rotulo} foi recusada (${resumo(r)}). campo opcional em branco chega ao servidor como "" na data (Titulos.tsx:250-251 e baixarTituloSchema em schemas.ts: data_competencia continua z.string().optional(); o servidor recusa "" em BaixarTitulo.data_competencia, app/schemas/financeiro.py) e, sem a limpeza de zero do centro de custo, como 0 (chave estrangeira da partida, app/models/financeiro.py PartidaContabil.id_centro_custo)`,
+          `a baixa ${tentativa.rotulo} foi recusada (${resumo(r)}): os campos opcionais em branco não podem barrar a baixa`,
         )
         .toBe(true)
     }
     expect(aceita, 'nenhuma combinação de campos fez a baixa passar').toBe(true)
-    await verNaTela(page, info, 'sondagem da baixa', cartao)
+    await expect(form).toHaveCount(0)
+    const baixado = await abrirTitulo(page, idDoTitulo)
+    await conferirTitulo(baixado, {
+      original: 1000,
+      saldo: 0,
+      situacao: 'Pago',
+    })
+    await verNaTela(page, info, 'sondagem da baixa', baixado)
     expect(vigia.problemas()).toEqual([])
   })
 
@@ -4162,18 +4200,19 @@ test.describe('F. Sondagens do caminho mínimo (cada uma independente)', () => {
     await entrarNoFinanceiro(page, 'tesoureiro')
     const descricao = `Sondagem do Pix ${ETIQUETA}`
     const idDoTitulo = await criarTituloPelaTela(page, {
-      tipo: 'A Receber',
-      conta: `${CONTA_RECEITA} (Receita)`,
       descricao,
       centavos: 5555,
       vencimentoIso: diaEmBelem(7).iso,
     })
-    const cartao = cartaoDeTitulo(page, descricao)
-    await cartao.getByRole('button', { name: 'Ver Pix', exact: true }).click()
-    const qr = cartao.locator('svg')
-    const naoConfigurado = cartao.getByText(/Pix não configurado/)
+    const titulo = await abrirTitulo(page, idDoTitulo)
+    await titulo.getByRole('button', { name: 'Ver Pix', exact: true }).click()
+    const janela = janelaDaBaixa(page)
+    const qr = janela
+      .locator('svg')
+      .filter({ has: page.locator('title', { hasText: 'QR do Pix' }) })
+    const naoConfigurado = janela.getByText(/Pix não configurado/)
     await expect(qr.or(naoConfigurado).first()).toBeVisible()
-    await verNaTela(page, info, 'ver Pix do titulo', cartao)
+    await verNaTela(page, info, 'ver Pix do titulo')
     expect
       .soft(
         await naoConfigurado.count(),
@@ -4181,23 +4220,21 @@ test.describe('F. Sondagens do caminho mínimo (cada uma independente)', () => {
       )
       .toBe(0)
     if ((await naoConfigurado.count()) === 0) {
-      const payload = (await cartao.locator('p.font-mono').innerText()).trim()
+      const payload = (await janela.locator('p.font-mono').innerText()).trim()
       expect(payload.startsWith('000201')).toBe(true)
       expect(payload).toContain('br.gov.bcb.pix')
       expect(payload).toContain('540555.55') // campo 54: tamanho 05, valor 55.55
       expect(payload.slice(-4)).toBe(crc16(payload.slice(0, -4)))
       expect(payload).toContain(String(idDoTitulo))
-      await cartao.getByRole('button', { name: 'Copiar código Pix' }).click()
+      await janela.getByRole('button', { name: 'Copiar código Pix' }).click()
       await expect(
-        cartao.getByRole('button', { name: 'Copiado!' }),
+        janela.getByRole('button', { name: 'Copiado!' }),
       ).toBeVisible()
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
         payload,
       )
-      await cartao
-        .getByRole('button', { name: 'Ocultar Pix', exact: true })
-        .click()
-      await expect(cartao.locator('svg')).toHaveCount(0)
+      await janela.getByRole('button', { name: 'Fechar', exact: true }).click()
+      await expect(janela).toHaveCount(0)
     }
     expect(vigia.problemas()).toEqual([])
   })
