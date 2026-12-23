@@ -14,7 +14,7 @@ from pydantic import BaseModel, field_validator, model_validator
 from app.schemas.financeiro import BaixarTitulo, SaidaRegistrar, TituloCriar
 
 # letras, números e hífen (o `crypto.randomUUID()` do navegador): sem `%` nem `_`, que a busca na Auditoria trataria como curinga
-_FORMATO_DA_CHAVE = re.compile(r"^[A-Za-z0-9-]{16,64}$")
+_FORMATO_DA_CHAVE = re.compile(r"[A-Za-z0-9-]{16,64}")
 
 
 class ComChaveDeEnvio(BaseModel):
@@ -25,7 +25,7 @@ class ComChaveDeEnvio(BaseModel):
     def validar_chave(cls, v):
         if v is None or v == "":
             return None
-        if not _FORMATO_DA_CHAVE.match(v):
+        if not _FORMATO_DA_CHAVE.fullmatch(v):
             raise ValueError("Chave de envio inválida: recarregue a tela e tente de novo.")
         return v
 
