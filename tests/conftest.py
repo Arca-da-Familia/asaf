@@ -45,7 +45,11 @@ if _engine_dos_testes.dialect.name == "sqlite":
 
 
 from app.main import app
-from app.services import armazenamento
+from app.services import armazenamento, contribuicoes
+
+# Os testes de cobrança usam anos distantes (2079 a 2099), um por teste, para não se misturarem; a trava de verdade é provada em
+# tests/test_correcao_cobranca.py, que devolve o valor de produção.
+contribuicoes.ANOS_EM_VOLTA_DE_HOJE = 100
 
 # Uploads de teste vão para uma pasta temporária descartável (não poluem `uploads/` do repositório).
 # O backend de verdade (Blob) é coberto em tests/test_armazenamento.py com um cliente falso.

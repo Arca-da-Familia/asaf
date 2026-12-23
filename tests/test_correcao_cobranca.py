@@ -396,3 +396,25 @@ def test_c5_a_parcela_nao_conta_como_mes_cobrado_entre_dois_semestres(client, au
     _baixar(client, auth_headers, parcela, 1080, c["caixa"])
     _gerar(client, auth_headers, "2080-12")
     assert (_credito_menos_debito(db, c["receita"]), _credito_menos_debito(db, c["passivo"])) == (1080, 0)
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# C9 - só se gera cobrança de um mês perto de hoje: do ano passado ao ano que vem
+# ---------------------------------------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("rota,campo,resto", [
+    (ROTA_LOTE, "competencia", {}),
+    (ROTA_BLOCO, "competencia_inicio", {"id_associado": 1, "id_plano_contribuicao": 1}),
+])
+def test_c9_competencia_longe_de_hoje_e_recusada(client, auth_headers, monkeypatch, rota, campo, resto):
+    monkeypatch.setattr(contribuicoes, "ANOS_EM_VOLTA_DE_HOJE", 1)
+    este_ano = datetime.utcnow().year
+    for competencia in ("9999-12", f"{este_ano - 2}-12", f"{este_ano + 2}-01"):
+        r = client.post(rota, json={campo: competencia, **resto}, headers=auth_headers)
+        assert r.status_code == 400 and "fora do período aceito" in r.json()["detail"], (competencia, r.text)
+    for competencia in (f"{este_ano - 1}-01", f"{este_ano + 1}-12"):
+        r = client.post(rota, json={campo: competencia, **resto}, headers=auth_headers)
+        assert "fora do período aceito" not in r.text, (competencia, r.text)
+    for confirmar in (False, True):  # o ano zero não existe em lugar nenhum
+        for outra in (rota, "/api/contas-a-pagar-recorrentes/gerar/"):
+            r = client.post(outra, json={"competencia": "0000-01", campo: "0000-01", "confirmar": confirmar, **resto}, headers=auth_headers)
+            assert r.status_code == 400 and "Competência inválida" in r.json()["detail"], (outra, r.text)

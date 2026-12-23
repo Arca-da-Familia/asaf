@@ -36,11 +36,26 @@ def _mes_ano(competencia: str) -> tuple[int, int]:
     try:
         ano_str, mes_str = competencia.split("-")
         ano, mes = int(ano_str), int(mes_str)
-        if not (1 <= mes <= 12):
+        if not (1 <= mes <= 12 and ano >= 1):
             raise ValueError
     except (ValueError, AttributeError):
         raise HTTPException(status_code=400, detail="Competência inválida - use o formato AAAA-MM.")
     return ano, mes
+
+
+# Quantos anos antes e depois do atual a geração de títulos aceita: não há rota para cancelar uma cobrança gerada num mês digitado errado.
+ANOS_EM_VOLTA_DE_HOJE = 1
+
+
+def exigir_competencia_em_uso(competencia: str) -> None:
+    """Recusa (400) a competência que não existe ou que está longe demais de hoje para ser de verdade."""
+    ano, _ = _mes_ano(competencia)
+    este_ano = datetime.utcnow().year
+    if abs(ano - este_ano) > ANOS_EM_VOLTA_DE_HOJE:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Competência {competencia} fora do período aceito: use um mês de {este_ano - ANOS_EM_VOLTA_DE_HOJE} a {este_ano + ANOS_EM_VOLTA_DE_HOJE}.",
+        )
 
 
 def data_vencimento_da_competencia(competencia: str, dia_vencimento: int) -> datetime:
@@ -168,6 +183,7 @@ def gerar_cobranca_bloco(
     diferida da campanha, não pra Receita do plano - é assim que `baixar_titulo` (sem precisar de
     nenhuma mudança nele) credita a conta certa quando o associado pagar. Sempre uma ação
     explícita (nunca detecção automática de "associado pagou adiantado")."""
+    exigir_competencia_em_uso(competencia_inicio)
     plano = db.query(PlanoDeContribuicao).filter(PlanoDeContribuicao.id_plano == id_plano_contribuicao, PlanoDeContribuicao.ativo.is_(True)).first()
     if not plano:
         raise HTTPException(status_code=404, detail="Plano de contribuição não encontrado ou inativo.")
@@ -426,6 +442,7 @@ def gerar_cobrancas(
     O que não dá para cobrar vira AVISO na resposta (nunca some em silêncio): categoria com dois planos ativos da mesma periodicidade,
     periodicidade que o sistema não sabe cobrar, plano não mensal sem a conta de receita a reconhecer, plano sem valor cadastrado para o mês, e
     quem escolheu uma forma de pagamento que a categoria dele não tem. O problema de um plano nunca impede a cobrança dos outros."""
+    exigir_competencia_em_uso(competencia)
     data_referencia = data_vencimento_da_competencia(competencia, 1)  # só pra achar o valor vigente do mês
     planos = db.query(PlanoDeContribuicao).filter(PlanoDeContribuicao.ativo.is_(True)).order_by(PlanoDeContribuicao.id_plano).all()
 
