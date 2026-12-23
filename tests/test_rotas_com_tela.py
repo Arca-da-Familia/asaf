@@ -35,6 +35,9 @@ SEM_TELA_CONHECIDAS = {
     # v5.4f — FASE 4 (projetos, reserva, eventos)
     "/api/inscricoes/{id_inscricao}/cobranca": "v5.4f",
     "/api/presencas/entrada": "v5.4f",
+    # desfazer o cupom, a isenção e a faixa de preço de um evento (12/2026): a tela vem no desenho do módulo de Atendimento/Eventos (v9.5, novo visual)
+    "/api/eventos/{id_evento}/cupons/{id_cupom}/situacao-do-cupom": "v9.5",
+    "/api/eventos/{id_evento}/faixas-preco/{id_faixa}/encerrar-faixa": "v9.5",
 }
 
 

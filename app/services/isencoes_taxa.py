@@ -43,6 +43,21 @@ def listar_isencoes(db: Session, *, contexto_tipo: str, id_contexto: int) -> lis
     )
 
 
+def revogar_isencao(db: Session, *, contexto_tipo: str, id_contexto: int, id_isencao: int) -> dict:
+    """Devolve o que foi revogado, para a Auditoria. Vale daqui para a frente: a inscrição já feita com a isenção não é cobrada."""
+    isencao = db.query(IsencaoTaxaContexto).filter(
+        IsencaoTaxaContexto.id_isencao == id_isencao, IsencaoTaxaContexto.contexto_tipo == contexto_tipo, IsencaoTaxaContexto.id_contexto == id_contexto,
+    ).first()
+    if isencao is None:
+        raise HTTPException(status_code=404, detail="Isenção não encontrada neste evento.")
+    revogada = {
+        "id_pessoa": isencao.id_pessoa, "motivo": isencao.motivo, "percentual_isencao": str(isencao.percentual_isencao), "id_usuario_aprovador": isencao.id_usuario_aprovador,
+    }
+    db.delete(isencao)
+    db.commit()
+    return revogada
+
+
 def percentual_isento(db: Session, *, contexto_tipo: str, id_contexto: int, id_pessoa: int) -> Decimal:
     """Maior percentual de isenção concedido a esta pessoa neste contexto (mesma regra de
     `contribuicoes._percentual_isencao`: mais de uma isenção nunca soma, só a maior vale)."""

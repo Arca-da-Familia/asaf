@@ -53,6 +53,19 @@ def listar_cupons(db: Session, *, contexto_tipo: str, id_contexto: int) -> list[
     )
 
 
+def ligar_ou_desligar_cupom(db: Session, *, contexto_tipo: str, id_contexto: int, id_cupom: int, ativo: bool) -> CupomDesconto:
+    """O cupom desligado não vale para inscrição nova; quem já usou continua com o desconto."""
+    cupom = db.query(CupomDesconto).filter(
+        CupomDesconto.id_cupom == id_cupom, CupomDesconto.contexto_tipo == contexto_tipo, CupomDesconto.id_contexto == id_contexto,
+    ).first()
+    if cupom is None:
+        raise HTTPException(status_code=404, detail="Cupom não encontrado neste evento.")
+    cupom.ativo = ativo
+    db.commit()
+    db.refresh(cupom)
+    return cupom
+
+
 def obter_cupom_valido(db: Session, *, contexto_tipo: str, id_contexto: int, codigo: str) -> CupomDesconto:
     """Valida o cupom contra o contexto certo (um cupom do evento X nunca serve pro evento Y,
     mesmo que o código coincida), sem gastar uso nenhum: serve também para quem vai para a lista de espera."""

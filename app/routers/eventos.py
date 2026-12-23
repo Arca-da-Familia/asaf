@@ -18,6 +18,7 @@ from app.schemas.eventos import (
     CotaInscricaoCriar,
     InscreverAssociadoCriar,
     CupomDescontoCriar,
+    CupomSituacao,
     EventoCobrancaConfig,
     EventoCriar,
     EventoEditar,
@@ -534,6 +535,16 @@ def listar_faixas_preco_endpoint(id_evento: int, db: Session = Depends(get_db), 
     ]
 
 
+@router.put("/api/eventos/{id_evento}/faixas-preco/{id_faixa}/encerrar-faixa", summary="Encerrar uma faixa de preço agora (o que já foi cobrado não muda)")
+def encerrar_faixa_preco_endpoint(id_evento: int, id_faixa: int, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_projetos)):
+    faixa = servico_precos_evento.encerrar_faixa_preco(db, id_evento=id_evento, id_faixa=id_faixa)
+    registrar_auditoria(
+        db, usuario, "faixas_preco_evento", "UPDATE", id_registro_afetado=faixa.id_faixa,
+        dados_depois={"id_evento": id_evento, "categoria": faixa.categoria, "valor": str(faixa.valor), "data_vigencia_fim": faixa.data_vigencia_fim}, ip_origem=_ip_origem(request),
+    )
+    return {"mensagem": "Faixa de preço encerrada: ela não vale mais para inscrições novas."}
+
+
 @router.post("/api/eventos/{id_evento}/cupons", summary="Criar cupom de desconto para inscrição no evento")
 def criar_cupom_evento_endpoint(id_evento: int, dados: CupomDescontoCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_projetos)):
     eventos.obter_evento(db, id_evento)  # 404 se não existe
@@ -561,6 +572,16 @@ def listar_cupons_evento_endpoint(id_evento: int, db: Session = Depends(get_db),
     ]
 
 
+@router.put("/api/eventos/{id_evento}/cupons/{id_cupom}/situacao-do-cupom", summary="Desligar (ou religar) um cupom de desconto do evento")
+def ligar_ou_desligar_cupom_endpoint(id_evento: int, id_cupom: int, dados: CupomSituacao, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_projetos)):
+    cupom = servico_cupons.ligar_ou_desligar_cupom(db, contexto_tipo="Evento", id_contexto=id_evento, id_cupom=id_cupom, ativo=dados.ativo)
+    registrar_auditoria(
+        db, usuario, "cupons_desconto", "UPDATE", id_registro_afetado=cupom.id_cupom,
+        dados_depois={"id_evento": id_evento, "codigo": cupom.codigo, "ativo": cupom.ativo}, ip_origem=_ip_origem(request),
+    )
+    return {"mensagem": "Cupom ligado." if cupom.ativo else "Cupom desligado: ele não vale mais para inscrições novas.", "ativo": cupom.ativo}
+
+
 @router.post("/api/eventos/{id_evento}/isencoes", summary="Conceder isenção justificada de taxa de inscrição")
 def conceder_isencao_evento_endpoint(id_evento: int, dados: IsencaoTaxaCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_projetos)):
     isencao, recado = servico_cobranca_evento.conceder_isencao(
@@ -584,6 +605,15 @@ def listar_isencoes_evento_endpoint(id_evento: int, db: Session = Depends(get_db
         }
         for i in servico_isencoes_taxa.listar_isencoes(db, contexto_tipo="Evento", id_contexto=id_evento)
     ]
+
+
+@router.delete("/api/eventos/{id_evento}/isencoes/{id_isencao}", summary="Revogar uma isenção de taxa de inscrição (vale para inscrições novas)")
+def revogar_isencao_evento_endpoint(id_evento: int, id_isencao: int, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_projetos)):
+    revogada = servico_isencoes_taxa.revogar_isencao(db, contexto_tipo="Evento", id_contexto=id_evento, id_isencao=id_isencao)
+    registrar_auditoria(
+        db, usuario, "isencoes_taxa_contexto", "DELETE", id_registro_afetado=id_isencao, dados_antes={"id_evento": id_evento, **revogada}, ip_origem=_ip_origem(request),
+    )
+    return {"mensagem": "Isenção revogada: ela não vale mais para inscrições novas."}
 
 
 @router.post("/api/eventos/{id_evento}/fechamento", summary="Gerar fechamento financeiro do evento (manual, sem esperar a tarefa periódica)")

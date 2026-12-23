@@ -822,6 +822,39 @@ def test_e10_isencao_parcial_troca_a_cobranca_e_nao_mexe_em_quem_ja_pagou(client
     assert _insc(db, pagou.id).id_titulo == pagou.id_titulo and _titulo(db, pagou.id_titulo).status == "Pago"
 
 
+def test_e11_cupom_isencao_e_faixa_podem_ser_desfeitos(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    outro, _t2 = _evento_pago(client, auth_headers, receita, valor=100)
+    codigo = f"VAZOU{uuid.uuid4().hex[:6].upper()}"
+    cupom = client.post(f"/api/eventos/{id_evento}/cupons", json={"codigo": codigo, "tipo_desconto": "percentual", "valor_desconto": "100"}, headers=auth_headers).json()["id_cupom"]
+    faixa = client.post(f"/api/eventos/{id_evento}/faixas-preco", json={"categoria": "COMUNIDADE_EXTERNA", "valor": "1.00"}, headers=auth_headers).json()["id_faixa"]
+    com_isencao = _insc(db, _inscrever(client, id_evento).json()["id_inscricao"])
+    isencao = client.post(f"/api/eventos/{id_evento}/isencoes", json={"id_pessoa": com_isencao.id_pessoa, "motivo": "OUTRO", "percentual_isencao": "100"}, headers=auth_headers).json()["id_isencao"]
+
+    desligar = (("put", "cupons/{}/situacao-do-cupom", cupom, {"ativo": False}), ("put", "faixas-preco/{}/encerrar-faixa", faixa, None), ("delete", "isencoes/{}", isencao, None))
+    def chamar(evento, metodo, rota, id_registro, corpo, headers):
+        return client.request(metodo, f"/api/eventos/{evento}/{rota.format(id_registro)}", json=corpo, headers=headers).status_code
+
+    sem_permissao = _criar_associado_com_acesso(client, auth_headers)
+    assert [chamar(id_evento, *d, sem_permissao) for d in desligar] == [403, 403, 403]
+    assert [chamar(outro, *d, auth_headers) for d in desligar] == [404, 404, 404], "o de outro evento responde como o que não existe"
+    assert float(_inscrever(client, id_evento).json()["valor_cobrado"]) == 1.0  # nada foi desligado ainda
+    assert [chamar(id_evento, *d, auth_headers) for d in desligar] == [200, 200, 200]
+
+    assert _inscrever(client, id_evento, codigo_cupom=codigo).status_code == 404  # o cupom desligado responde como o que não existe
+    assert float(_inscrever(client, id_evento).json()["valor_cobrado"]) == 100.0
+    assert client.get(f"/api/eventos/{id_evento}/isencoes", headers=auth_headers).json() == []
+    assert _insc(db, com_isencao.id).id_titulo is None  # quem já estava isento continua sem cobrança
+    assert chamar(id_evento, *desligar[1], auth_headers) == 400
+    assert client.put(f"/api/eventos/{id_evento}/cupons/{cupom}/situacao-do-cupom", json={"ativo": True}, headers=auth_headers).status_code == 200
+    assert _inscrever(client, id_evento, codigo_cupom=codigo).json()["valor_cobrado"] is None  # religado: 100% de desconto
+    db.rollback()
+    revogacao = db.query(AuditLog).filter(AuditLog.tabela_afetada == "isencoes_taxa_contexto", AuditLog.id_registro_afetado == isencao, AuditLog.acao == "DELETE").one()
+    assert "100" in revogacao.dados_antes  # a Auditoria guarda o que foi revogado
+    db.rollback()
+
+
 def test_e12_nova_edicao_de_evento_pago_nao_nasce_paga_no_site_e_gratuita_na_cobranca(client, auth_headers, db, exercicio_financeiro_aberto):
     receita, _ = _contas(client, auth_headers)
     id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
