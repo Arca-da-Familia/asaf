@@ -29,6 +29,7 @@ from app import classificacao_de_dados as cl
 from app.database import Base
 from app.models.core import AuditLog, ConfiguracaoInstitucional
 from app.services import inventario, retencao
+from tests.apoio_mandatos import com_segundo_passo
 from tests.test_conselho_fiscal import _criar_associado, _headers
 
 
@@ -131,6 +132,7 @@ def test_o_vice_presidente_ve_o_inventario_mas_nao_ajusta(client, db):
                       data_inicio=datetime.utcnow() - timedelta(days=2), data_fim_previsto=datetime.utcnow() + timedelta(days=30))
     db.add(mandato)
     db.commit()
+    com_segundo_passo(db, vice.id_associado)  # v9.6t: quem tem cargo só opera com ele
     try:
         h = _headers(usuario)
         visto = client.get("/api/privacidade/inventario", headers=h)

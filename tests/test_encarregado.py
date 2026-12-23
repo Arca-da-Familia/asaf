@@ -30,6 +30,7 @@ from app.models.core import AuditLog, Catalogo, NivelAcesso, OpcaoCatalogo, Perm
 from app.models.mandatos import Mandato
 from app.models.privacidade import DESCARTADO, RASCUNHO, SUBSTITUIDO, VIGENTE, AtoDoEncarregado
 from app.services import encarregado
+from tests.apoio_mandatos import com_segundo_passo
 from tests.test_conselho_fiscal import _criar_associado, _headers
 
 _PDF = b"%PDF-1.4\n%assinado\n"
@@ -47,6 +48,7 @@ def _mandato(db, associado, cargo: str, inicio: datetime, dias: int = 365) -> Ma
     )
     db.add(mandato)
     db.commit()
+    com_segundo_passo(db, associado.id_associado)  # v9.6t: quem tem cargo só opera com ele
     return mandato
 
 

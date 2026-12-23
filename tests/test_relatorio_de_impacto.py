@@ -26,6 +26,7 @@ from app.services import inventario
 from app.services import relatorio_de_impacto as ripd
 from tests.apoio_ripd import aprovar_relatorio_do_atendimento_social
 from tests.test_beneficiarios import _associado_do_token, _criar_beneficiario, _criar_projeto, _vincular
+from tests.apoio_mandatos import com_segundo_passo
 from tests.test_conselho_fiscal import _criar_associado, _headers
 
 CODIGO = "ATENDIMENTO_SOCIAL"
@@ -175,6 +176,7 @@ def test_quem_ve_quem_aprova_e_quem_so_pergunta_se_esta_liberado(client, db):
                       data_inicio=datetime.utcnow() - timedelta(days=2), data_fim_previsto=datetime.utcnow() + timedelta(days=30))
     db.add(mandato)
     db.commit()
+    com_segundo_passo(db, vice.id_associado)  # v9.6t: quem tem cargo só opera com ele
     try:
         h = _headers(usuario)
         assert client.get("/api/privacidade/relatorios-de-impacto", headers=h).status_code == 200
