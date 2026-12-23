@@ -3281,6 +3281,17 @@ export function criarAlcadaAprovacao(dados: {
   })
 }
 
+// v9.6f - "Editar" na régua: as mesmas regras do cadastro; o antes e o depois ficam na Auditoria.
+export function editarAlcadaAprovacao(
+  idAlcada: number,
+  dados: Parameters<typeof criarAlcadaAprovacao>[0],
+): Promise<{ mensagem: string }> {
+  return apiFetch(`/api/alcadas-aprovacao/${idAlcada}`, {
+    method: 'PUT',
+    body: JSON.stringify(dados),
+  })
+}
+
 export function alternarAlcadaAprovacao(
   idAlcada: number,
   ativo: boolean,
@@ -3332,13 +3343,75 @@ export type SolicitacaoCompra = {
   motivo_reprovacao: string | null
   id_titulo_gerado: number | null
   data_solicitacao: string | null
+  // v9.6f - o que o cartão do quadro mostra, calculado no servidor (`app/services/compras.py::quadro_de_compras`)
+  nome_solicitante: string | null
+  fornecedor: string | null
+  // "paga" vem do título gerado: estornada a baixa, o pedido volta a "aprovada" sozinho
+  etapa: 'esperando' | 'aprovada' | 'paga' | 'reprovada'
+  aprovacoes: {
+    nome: string | null
+    data: string | null
+    por_delegacao: boolean
+  }[]
+  // quantas assinaturas a alçada pede (1 ou 2); nulo sem alçada para o valor e nas reprovadas
+  exigidas: number | null
+  alcada: {
+    valor_minimo: number
+    valor_maximo: number | null
+    exige_dupla_assinatura: boolean
+    cargos: string[]
+  } | null
+  // se ESTA pessoa pode assinar agora (cargo, delegação, quem pediu não aprova, conflito de interesse); aprovar revalida tudo
+  posso_aprovar: boolean
+  faltam_cotacoes: number
+  cotacoes: { id_cotacao: number; fornecedor: string | null; valor: number }[]
+  titulo: {
+    id_titulo: number
+    situacao: string
+    vencimento: string | null
+    pago_em: string | null
+  } | null
 }
 
+export type FiltrosDeCompras = {
+  status?: string
+  id_usuario_solicitante?: number
+  valor_min?: number
+  valor_max?: number
+  so_minha_assinatura?: boolean
+  busca?: string
+}
+
+export type QuadroDeCompras = {
+  mes: string
+  itens: SolicitacaoCompra[]
+  // os de meses anteriores que ainda esperam assinatura (a faixa amarela), com os mesmos filtros
+  de_outros_meses: SolicitacaoCompra[]
+  solicitantes: { id_usuario: number; nome: string }[]
+  meses: { mes: string; total: number }[]
+}
+
+function consultaDeCompras(filtros: FiltrosDeCompras & { mes?: string }) {
+  const query = new URLSearchParams()
+  for (const [chave, valor] of Object.entries(filtros))
+    if (valor !== undefined && valor !== '' && valor !== false)
+      query.set(chave, String(valor))
+  const texto = query.toString()
+  return `/api/solicitacoes-compra/${texto ? `?${texto}` : ''}`
+}
+
+// Sem o mês, a lista de todos; com o mês, o quadro (`obterQuadroDeCompras`).
 export function listarSolicitacoesCompra(
-  status?: string,
+  filtros: FiltrosDeCompras = {},
 ): Promise<SolicitacaoCompra[]> {
-  const query = status ? `?status=${encodeURIComponent(status)}` : ''
-  return apiFetch(`/api/solicitacoes-compra/${query}`)
+  return apiFetch(consultaDeCompras(filtros))
+}
+
+export function obterQuadroDeCompras(
+  mes: string,
+  filtros: FiltrosDeCompras = {},
+): Promise<QuadroDeCompras> {
+  return apiFetch(consultaDeCompras({ ...filtros, mes }))
 }
 
 export function criarSolicitacaoCompra(dados: {
@@ -3355,20 +3428,6 @@ export function criarSolicitacaoCompra(dados: {
   })
 }
 
-export type CotacaoCompra = {
-  id_cotacao: number
-  id_fornecedor: number
-  valor: number
-  anexo: string | null
-  data_cotacao: string | null
-}
-
-export function listarCotacoesCompra(
-  idSolicitacao: number,
-): Promise<CotacaoCompra[]> {
-  return apiFetch(`/api/solicitacoes-compra/${idSolicitacao}/cotacoes`)
-}
-
 export function registrarCotacaoCompra(
   idSolicitacao: number,
   dados: { id_fornecedor: number; valor: number; anexo?: string },
@@ -3377,21 +3436,6 @@ export function registrarCotacaoCompra(
     method: 'POST',
     body: JSON.stringify(dados),
   })
-}
-
-// Trilha de aprovação de uma solicitação de compra: quem aprovou (pelo nome) e quando; `por delegação` quando foi alguém no lugar de quem tem o cargo.
-export type AprovacaoCompra = {
-  id_aprovacao: number
-  id_usuario_aprovador: number | null
-  nome_aprovador: string | null
-  id_delegacao_usada: number | null
-  data_aprovacao: string
-}
-
-export function listarAprovacoesCompra(
-  idSolicitacao: number,
-): Promise<AprovacaoCompra[]> {
-  return apiFetch(`/api/solicitacoes-compra/${idSolicitacao}/aprovacoes`)
 }
 
 export function aprovarSolicitacaoCompra(idSolicitacao: number): Promise<{

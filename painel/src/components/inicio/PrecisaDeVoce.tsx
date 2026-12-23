@@ -45,7 +45,7 @@ export function PrecisaDeVoce({ permissoes }: { permissoes: string[] }) {
 
   const compras = useQuery({
     queryKey: ['solicitacoes-compra', 'Aguardando Aprovação'],
-    queryFn: () => listarSolicitacoesCompra('Aguardando Aprovação'),
+    queryFn: () => listarSolicitacoesCompra({ status: 'Aguardando Aprovação' }),
     enabled: temFinanceiro,
   })
   const vencidos = useQuery({

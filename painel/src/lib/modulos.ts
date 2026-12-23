@@ -80,6 +80,8 @@ export type ItemModulo = {
   fixo?: boolean
   // v9.6b - a chave do número de pendências mostrado ao lado do nome (os números de cada módulo: lib/pendencias-do-modulo.ts)
   pendencia?: string
+  // v9.6f - a tela precisa da largura toda (um quadro de colunas): a coluna do módulo recolhe ao entrar e volta ao sair, sem mudar a escolha guardada
+  telaLarga?: boolean
 }
 
 // v9.6b (decisão do Presidente, 19/11: o menu do Financeiro é o PADRÃO de todos os módulos) - os grupos do módulo, na ordem da coluna, cada um com o seu
@@ -387,6 +389,7 @@ export const modulos: Modulo[] = [
         icone: ShoppingCart,
         grupo: 'Dia a dia',
         pendencia: 'compras',
+        telaLarga: true,
       },
       {
         rota: '/financeiro/reembolso-despesa',

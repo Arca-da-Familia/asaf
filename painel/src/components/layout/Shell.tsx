@@ -26,6 +26,7 @@ import { useTabelasEmCartoes } from '@/lib/tabelas-em-cartoes'
 import { useContarAberturaDaTela } from '@/lib/mais-usados'
 import {
   guardarMenuRecolhido,
+  itemDaRota,
   lerMenuRecolhido,
   MenuRecolhidoContext,
   navNaColuna,
@@ -136,13 +137,8 @@ export function Shell() {
   const { ehEscuro, alternar } = useTheme()
   const { commitAtual, novaVersaoDisponivel, recarregar } = useVersaoBuild()
   // v9.5c: a coluna recolhida em ícones fica guardada neste navegador (lib/menu-do-modulo.ts)
-  const [collapsed, setCollapsed] = useState(lerMenuRecolhido)
-  function alternarColuna() {
-    setCollapsed((v) => {
-      guardarMenuRecolhido(!v)
-      return !v
-    })
-  }
+  const [recolhidaPorEscolha, setRecolhidaPorEscolha] =
+    useState(lerMenuRecolhido)
   const [mobileOpen, setMobileOpen] = useState(false)
   const location = useLocation()
 
@@ -155,6 +151,27 @@ export function Shell() {
       (location.pathname === m.rota ||
         location.pathname.startsWith(`${m.rota}/`)),
   )
+
+  // v9.6f: a tela larga (o quadro de Compras) recolhe a coluna ao entrar e a devolve ao sair; "Abrir o menu" ali vale só enquanto a pessoa está nela e
+  // não mexe na escolha guardada
+  const itemAberto = itemDaRota(moduloAtivo?.itens ?? [], location.pathname)
+  const telaLarga = itemAberto?.telaLarga ? itemAberto.rota : null
+  const [abertaNaTelaLarga, setAbertaNaTelaLarga] = useState<string | null>(
+    null,
+  )
+  if (abertaNaTelaLarga && abertaNaTelaLarga !== telaLarga)
+    setAbertaNaTelaLarga(null)
+  const collapsed = telaLarga
+    ? abertaNaTelaLarga !== telaLarga
+    : recolhidaPorEscolha
+  function alternarColuna() {
+    if (telaLarga) {
+      setAbertaNaTelaLarga(collapsed ? telaLarga : null)
+      return
+    }
+    guardarMenuRecolhido(!collapsed)
+    setRecolhidaPorEscolha(!collapsed)
+  }
 
   const emConfiguracoes =
     location.pathname === ROTA_CONFIGURACOES ||
