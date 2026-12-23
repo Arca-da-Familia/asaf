@@ -17,9 +17,7 @@ from tests.test_parcerias import Razao
 
 @pytest.fixture()
 def livro(db, exercicio_financeiro_aberto):
-    exercicio = db.query(Exercicio).filter(Exercicio.status == "Aberto").first()
-    assert exercicio is not None
-    return Razao(db, exercicio)
+    return Razao(db)
 
 
 def _publica(client, id_campanha: int) -> dict:

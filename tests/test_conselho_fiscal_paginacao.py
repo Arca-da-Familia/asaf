@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime, timedelta
 
 from app.models.core import AuditLog
-from app.models.financeiro import Exercicio, LancamentoContabil, TituloFinanceiro
+from app.models.financeiro import LancamentoContabil, TituloFinanceiro
 from tests.test_documentos_institucionais import _usuario
 from tests.test_parcerias import Razao  # noqa: F401  (o livro-caixa de teste)
 
@@ -37,9 +37,7 @@ def _titulos(db, quantidade: int, marca: str) -> list[int]:
 def _lancamentos(db, quantidade: int, marca: str) -> None:
     from tests.test_parcerias import Razao as RazaoDeTeste
 
-    exercicio = db.query(Exercicio).filter(Exercicio.status == "Aberto").first()
-    assert exercicio is not None
-    razao = RazaoDeTeste(db, exercicio)
+    razao = RazaoDeTeste(db)
     for n in range(quantidade):
         razao.receber(None, 5 + n, historico=f"{marca} lançamento {n:02d}")
 

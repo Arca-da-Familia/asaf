@@ -5,6 +5,8 @@ cabeçalho com N partidas de débito/crédito, sempre balanceado), Numeric/Decim
 imutabilidade do lançamento (correção só por estorno motivado, nunca edição/exclusão)."""
 from datetime import datetime, timedelta
 
+from app.models.financeiro import Exercicio
+
 _ISO = "%Y-%m-%dT%H:%M:%S"
 
 
@@ -99,7 +101,7 @@ def test_lancamento_desbalanceado_e_sempre_recusado_pelo_servico(db, auth_header
     from fastapi import HTTPException
     import pytest
 
-    exercicio = db.query(Exercicio).filter(Exercicio.status == "Aberto").first()
+    exercicio = db.query(Exercicio).filter(Exercicio.ano == exercicio_financeiro_aberto, Exercicio.status == "Aberto").first()
     conta_a = PlanoDeContas(codigo_contabil="Z.1.001", descricao_conta="Conta A desbalanceio", tipo="Ativo")
     conta_b = PlanoDeContas(codigo_contabil="Z.1.002", descricao_conta="Conta B desbalanceio", tipo="Despesa")
     db.add_all([conta_a, conta_b])
@@ -196,14 +198,14 @@ def test_estorno_reverte_saldo_e_marca_lancamento_original_sem_apagar(client, au
         assert r.status_code in (404, 405), f"lançamento deveria ser imutável, veio {r.status_code}"
 
 
-def test_nao_pode_abrir_dois_exercicios_ao_mesmo_tempo(client, auth_headers, exercicio_financeiro_aberto):
+def test_com_dois_exercicios_abertos_nao_abre_mais_um(client, auth_headers, exercicio_financeiro_aberto):
     r = client.post("/api/exercicios/", json={"ano": 2100}, headers=auth_headers)
     assert r.status_code == 400
 
 
-def test_exercicio_fechado_bloqueia_lancamento_novo(client, auth_headers, exercicio_financeiro_aberto):
+def test_exercicio_fechado_bloqueia_lancamento_novo(client, auth_headers, db, exercicio_financeiro_aberto):
     exercicios = client.get("/api/exercicios/", headers=auth_headers).json()
-    aberto = next(e for e in exercicios if e["status"] == "Aberto")
+    aberto = next(e for e in exercicios if e["ano"] == exercicio_financeiro_aberto)
 
     conta_despesa = _criar_conta(client, auth_headers, "4.1.9002", "Despesa Teste Exercicio Fechado", tipo="Despesa")
     conta_caixa = _criar_conta(client, auth_headers, "1.1.9003", "Caixa Teste Exercicio Fechado", tipo="Ativo")
@@ -228,8 +230,9 @@ def test_exercicio_fechado_bloqueia_lancamento_novo(client, auth_headers, exerci
         r = client.post(f"/api/exercicios/{aberto['id_exercicio']}/fechar", headers=auth_headers)
         assert r.status_code == 400
     finally:
-        # reabre um exercício pra não quebrar outros testes da suíte que dependem de haver um aberto.
-        client.post("/api/exercicios/", json={"ano": 2101}, headers=auth_headers)
+        # reabre direto no banco (nenhuma rota reabre): os outros testes da suíte lançam no ano de hoje.
+        db.query(Exercicio).filter(Exercicio.id_exercicio == aberto["id_exercicio"]).update({"status": "Aberto"})
+        db.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -371,7 +374,8 @@ def test_transferencia_entre_contas_financeiras_move_saldo(client, auth_headers,
     assert caixa["saldo"] == 70.0
     assert banco["saldo"] == 50.0
 
-    lancamento = client.get("/api/livro-caixa/", headers=auth_headers).json()["lancamentos"][0]
+    id_transferencia = r.json()["id_lancamento"]
+    lancamento = next(l for l in client.get("/api/livro-caixa/", headers=auth_headers).json()["lancamentos"] if l["id_lancamento"] == id_transferencia)
     assert lancamento["tipo_origem"] == "TRANSFERENCIA"
     total_debito = sum(p["valor"] for p in lancamento["partidas"] if p["tipo_partida"] == "Debito")
     total_credito = sum(p["valor"] for p in lancamento["partidas"] if p["tipo_partida"] == "Credito")
