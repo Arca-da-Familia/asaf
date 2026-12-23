@@ -504,6 +504,7 @@ def configurar_reembolso_evento_endpoint(id_evento: int, dados: EventoReembolsoC
 
 @router.post("/api/eventos/{id_evento}/faixas-preco", summary="Criar faixa de preço de inscrição (por categoria/vigência)")
 def criar_faixa_preco_endpoint(id_evento: int, dados: FaixaPrecoEventoCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_projetos)):
+    eventos.obter_evento(db, id_evento)  # 404 se não existe
     faixa = servico_precos_evento.criar_faixa_preco(
         db, id_evento=id_evento, categoria=dados.categoria, valor=dados.valor,
         data_vigencia_inicio=dados.data_vigencia_inicio, data_vigencia_fim=dados.data_vigencia_fim, id_usuario=usuario.id_usuario,
@@ -528,6 +529,7 @@ def listar_faixas_preco_endpoint(id_evento: int, db: Session = Depends(get_db), 
 
 @router.post("/api/eventos/{id_evento}/cupons", summary="Criar cupom de desconto para inscrição no evento")
 def criar_cupom_evento_endpoint(id_evento: int, dados: CupomDescontoCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_projetos)):
+    eventos.obter_evento(db, id_evento)  # 404 se não existe
     cupom = servico_cupons.criar_cupom(
         db, codigo=dados.codigo, contexto_tipo="Evento", id_contexto=id_evento, tipo_desconto=dados.tipo_desconto,
         valor_desconto=dados.valor_desconto, limite_uso=dados.limite_uso,

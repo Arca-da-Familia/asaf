@@ -802,6 +802,39 @@ def test_e12_nova_edicao_leva_o_preco_por_categoria_e_a_regra_de_devolucao_e_dei
     assert (prazo, float(percentual)) == (72, 50.0)
 
 
+def test_e13a_cupom_faixa_e_isencao_recusam_evento_e_pessoa_que_nao_existem(client, auth_headers, db):
+    fantasma = 98765432
+    id_evento = _criar_evento(client, auth_headers)
+    resultados = {}
+    chamadas = {
+        "cupom em evento que não existe": lambda: client.post(f"/api/eventos/{fantasma}/cupons", json={"codigo": f"FANT{uuid.uuid4().hex[:6]}", "tipo_desconto": "percentual", "valor_desconto": "10"}, headers=auth_headers),
+        "faixa de preço em evento que não existe": lambda: client.post(f"/api/eventos/{fantasma}/faixas-preco", json={"categoria": "ASSOCIADO", "valor": "10.00"}, headers=auth_headers),
+        "isenção em evento que não existe": lambda: client.post(f"/api/eventos/{fantasma}/isencoes", json={"id_pessoa": 1, "motivo": "OUTRO", "percentual_isencao": "100"}, headers=auth_headers),
+        "isenção para pessoa que não existe": lambda: client.post(f"/api/eventos/{id_evento}/isencoes", json={"id_pessoa": fantasma, "motivo": "OUTRO", "percentual_isencao": "100"}, headers=auth_headers),
+    }
+    for nome, chamar in chamadas.items():
+        try:
+            resultados[nome] = chamar().status_code
+        except Exception as erro:  # o TestClient deixa subir o erro que em produção vira 500
+            resultados[nome] = f"500 ({type(erro).__name__})"
+        db.rollback()
+    assert all(codigo == 404 for codigo in resultados.values()), resultados
+
+
+def test_e13b_cupom_com_limite_de_usos_zero_ou_negativo_e_recusado(client, auth_headers):
+    id_evento = _criar_evento(client, auth_headers)
+    respostas = {
+        limite: client.post(f"/api/eventos/{id_evento}/cupons", json={"codigo": f"LIM{uuid.uuid4().hex[:6]}", "tipo_desconto": "percentual", "valor_desconto": "10", "limite_uso": limite}, headers=auth_headers).status_code
+        for limite in (0, -3)
+    }
+    assert all(codigo == 422 for codigo in respostas.values()), respostas
+
+
+def test_e13c_o_percentual_padrao_de_reembolso_existe_nas_configuracoes(client, auth_headers):
+    r = client.get("/api/configuracoes/PERCENTUAL_REEMBOLSO_CANCELAMENTO_PADRAO", headers=auth_headers)
+    assert r.status_code == 200, "o 'padrão global' que o código lê não existe nas configurações e a API não cria chave: ninguém consegue definir"
+
+
 def test_certo_ator_errado_nas_escritas_de_dinheiro_do_evento(client, auth_headers, db):
     id_evento = _criar_evento(client, auth_headers)
     escritas = [

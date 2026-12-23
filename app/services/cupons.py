@@ -27,6 +27,8 @@ def criar_cupom(
         raise HTTPException(status_code=422, detail="Valor do desconto precisa ser maior que zero.")
     if tipo_desconto == TIPO_DESCONTO_PERCENTUAL and valor_desconto > 100:
         raise HTTPException(status_code=422, detail="Desconto percentual não pode passar de 100%.")
+    if limite_uso is not None and limite_uso < 1:
+        raise HTTPException(status_code=422, detail="O limite de usos do cupom precisa ser pelo menos 1 (ou vazio, para não ter limite).")
     if db.query(CupomDesconto).filter(CupomDesconto.codigo == codigo_normalizado).first():
         raise HTTPException(status_code=400, detail=f"Já existe um cupom com o código '{codigo_normalizado}'.")
 

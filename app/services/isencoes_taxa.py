@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.models.financeiro_evento import IsencaoTaxaContexto
+from app.models.pessoas import Pessoa
 from app.services.catalogos import validar_codigo_em_catalogo
 
 
@@ -18,6 +19,8 @@ def conceder_isencao(
     validar_codigo_em_catalogo(db, "motivo_isencao_taxa_evento", motivo, "Motivo de isenção")
     if not (Decimal("0") < percentual_isencao <= Decimal("100")):
         raise HTTPException(status_code=422, detail="Percentual de isenção precisa ser maior que 0 e no máximo 100.")
+    if not db.query(Pessoa.id_pessoa).filter(Pessoa.id_pessoa == id_pessoa).first():
+        raise HTTPException(status_code=404, detail="Pessoa não encontrada.")
     isencao = IsencaoTaxaContexto(
         contexto_tipo=contexto_tipo, id_contexto=id_contexto, id_pessoa=id_pessoa, motivo=motivo,
         percentual_isencao=percentual_isencao, id_usuario_aprovador=id_usuario_aprovador,
