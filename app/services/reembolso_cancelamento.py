@@ -121,7 +121,7 @@ def _foi_cancelado(db: Session, id_titulo: int) -> bool:
 
 
 def acompanhar_estorno(
-    db: Session, *, cobranca: TituloFinanceiro, lancamento: LancamentoContabil, valor: Decimal, motivo: str, id_usuario: Optional[int],
+    db: Session, *, cobranca: TituloFinanceiro, lancamento: LancamentoContabil, valor: Decimal, motivo: str, id_usuario: Optional[int], ip_origem: Optional[str] = None,
 ) -> dict:
     """O pagamento (`lancamento`, que quitou `valor`) de uma inscrição ou reserva já cancelada vai ser estornado: ninguém volta a dever por ela, e a devolução passa a ser só do que
     ficou pago, com o percentual que valeu no cancelamento (zero = devolução cancelada). Devolução já paga recusa o estorno. Quem chama já travou a cobrança; a devolução é travada
@@ -156,7 +156,7 @@ def acompanhar_estorno(
             devolucao.status = "Cancelado"
         registrar_auditoria(
             db, usuario, "titulos_financeiros", "UPDATE" if a_devolver > 0 else "CANCELAMENTO", id_registro_afetado=devolucao.id_titulo,
-            dados_antes=antes, dados_depois={"status": devolucao.status, "valor": str(a_devolver), **origem}, confirmar=False,
+            dados_antes=antes, dados_depois={"status": devolucao.status, "valor": str(a_devolver), **origem}, ip_origem=ip_origem, confirmar=False,
         )
         mudou["devolucao_ajustada"] = {"id_titulo": devolucao.id_titulo, "valor": str(a_devolver)}
 
@@ -164,6 +164,6 @@ def acompanhar_estorno(
     cobranca.status, cobranca.saldo_devedor = "Cancelado", Decimal("0")
     registrar_auditoria(
         db, usuario, "titulos_financeiros", "ESTORNO", id_registro_afetado=cobranca.id_titulo,
-        dados_antes=antes, dados_depois={"status": cobranca.status, "valor_pago": str(pago), **origem}, confirmar=False,
+        dados_antes=antes, dados_depois={"status": cobranca.status, "valor_pago": str(pago), **origem}, ip_origem=ip_origem, confirmar=False,
     )
     return mudou

@@ -91,6 +91,10 @@ def test_a_auditoria_mostra_a_cobranca_e_a_devolucao_mudadas_pelo_estorno(client
     db.rollback()
     do_estorno = db.query(AuditLog).filter(AuditLog.tabela_afetada == "lancamentos_contabeis", AuditLog.id_registro_afetado == baixa, AuditLog.acao == "ESTORNO").one()
     assert json.loads(do_estorno.dados_depois)["devolucao_ajustada"] == {"id_titulo": id_devolucao, "valor": "0.00"}
+    das_mudancas = db.query(AuditLog.ip_origem).filter(
+        AuditLog.tabela_afetada == "titulos_financeiros", AuditLog.id_registro_afetado.in_([inscricao.id_titulo, id_devolucao]), AuditLog.acao.in_(["ESTORNO", "CANCELAMENTO"]),
+    ).all()
+    assert do_estorno.ip_origem and [ip for (ip,) in das_mudancas] == [do_estorno.ip_origem] * 2, "as três linhas são do mesmo ato e trazem o mesmo endereço"
 
 
 def test_estornar_uma_de_duas_baixas_deixa_a_devolucao_pelo_que_ficou_com_o_mesmo_percentual(client, auth_headers, db):

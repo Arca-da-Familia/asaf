@@ -86,7 +86,7 @@ def _desfazer_doacao(db: Session, titulo: Optional[TituloFinanceiro], motivo: st
     return {"id_doacao": doacao.id_doacao, "recibo_anulado": doacao.numero_recibo, "pedidos_do_site": [p.protocolo for p in pedidos]}
 
 
-def estornar(db: Session, *, id_lancamento: int, motivo: str, id_usuario: Optional[int]) -> tuple[LancamentoContabil, LancamentoContabil, dict]:
+def estornar(db: Session, *, id_lancamento: int, motivo: str, id_usuario: Optional[int], ip_origem: Optional[str] = None) -> tuple[LancamentoContabil, LancamentoContabil, dict]:
     """Devolve (original, estorno, o que mais foi desfeito, para a Auditoria). Não confirma a transação."""
     if abs(id_lancamento) > _MAIOR_NUMERO:
         raise HTTPException(status_code=404, detail="Lançamento não encontrado.")
@@ -129,7 +129,9 @@ def estornar(db: Session, *, id_lancamento: int, motivo: str, id_usuario: Option
             meses = _desfazer_reconhecimentos(db, titulo, motivo, id_usuario)
             if meses:
                 desfeito["receita_desreconhecida"] = meses
-        do_cancelamento = reembolso_cancelamento.acompanhar_estorno(db, cobranca=titulo, lancamento=original, valor=devolvido, motivo=motivo, id_usuario=id_usuario)
+        do_cancelamento = reembolso_cancelamento.acompanhar_estorno(
+            db, cobranca=titulo, lancamento=original, valor=devolvido, motivo=motivo, id_usuario=id_usuario, ip_origem=ip_origem,
+        )
         desfeito.update(do_cancelamento)
         if not do_cancelamento:
             titulo.saldo_devedor = min(titulo.saldo_devedor + devolvido, titulo.valor_original)
