@@ -245,7 +245,7 @@ def _dar_posse_a_quem_assume(db: Session, usuario, sai: Mandato, quem: QuemAssum
     (Estatuto, art. 21, parágrafo único), e a posse entra na MESMA transação do encerramento."""
     if quem.id_associado == sai.id_associado:
         raise HTTPException(status_code=400, detail="Quem deixa a Presidência não pode ser quem assume no mesmo ato.")
-    ato, fim = referencia_ato, quem.data_fim_previsto
+    ato, inicio, fim = referencia_ato, para_belem(sai.data_fim_efetivo).date(), quem.data_fim_previsto
     if quem.forma == "INTERINO":
         if not any(m.id_associado == quem.id_associado for m in em_exercicio_na_diretoria(db, *VICE_PRESIDENTES)):
             raise HTTPException(status_code=400, detail="Só o 1º ou o 2º Vice-Presidente em exercício assume a Presidência interinamente (Estatuto, art. 21).")
@@ -256,9 +256,16 @@ def _dar_posse_a_quem_assume(db: Session, usuario, sai: Mandato, quem: QuemAssum
                 Mandato.data_fim_efetivo.is_(None),
             ).scalar()
             fim = min(filter(None, (sai.data_fim_previsto, proximo))).date()
+            if fim <= inicio:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "O mandato do Presidente termina hoje, então o interino não teria prazo: informe o fim do mandato de quem assume, "
+                        "ou registre o novo Presidente eleito."
+                    ),
+                )
     return dar_posse(db, usuario, MandatoCriar(
-        id_associado=quem.id_associado, orgao_codigo=ORGAO_DIRETORIA, cargo_codigo=PRESIDENTE, data_inicio=para_belem(sai.data_fim_efetivo).date(),
-        data_fim_previsto=fim, ato_origem=ato,
+        id_associado=quem.id_associado, orgao_codigo=ORGAO_DIRETORIA, cargo_codigo=PRESIDENTE, data_inicio=inicio, data_fim_previsto=fim, ato_origem=ato,
     ))
 
 

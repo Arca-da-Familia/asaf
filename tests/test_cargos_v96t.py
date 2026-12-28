@@ -287,6 +287,23 @@ def test_o_interino_para_quando_comeca_o_presidente_ja_eleito(client, db, cargos
     db.commit()
 
 
+def test_no_ultimo_dia_do_mandato_a_recusa_do_interino_diz_o_que_fazer(client, db, cargos, monkeypatch):
+    import app.routers.mandatos as mandatos
+
+    monkeypatch.setattr(mandatos, "para_belem", lambda momento: momento)  # de madrugada (UTC), em Belém ainda é a véspera: o teste não depende da hora
+    id_mandato, vice, hoje = cargos["PRESIDENTE"][2], cargos["VICE_PRESIDENTE"][0], datetime.utcnow().date()
+    db.get(Mandato, id_mandato).data_fim_previsto = datetime.combine(hoje, datetime.max.time())
+    db.commit()
+    quem = {"id_associado": vice.id_associado, "forma": "INTERINO"}
+    r = _encerrar(client, cargos["SECRETARIO"][1], id_mandato, quem_assume=quem)
+    assert r.status_code == 400 and "termina hoje" in r.json()["detail"] and "informe o fim do mandato de quem assume" in r.json()["detail"], r.text
+    assert [m.id_mandato for m in _vigentes(db, "PRESIDENTE")] == [id_mandato], "nada mudou"
+    # fazer o que a mensagem diz resolve
+    r = _encerrar(client, cargos["SECRETARIO"][1], id_mandato, quem_assume={**quem, "data_fim_previsto": str(hoje + timedelta(days=60))})
+    assert r.status_code == 200, r.text
+    assert [m.id_associado for m in _vigentes(db, "PRESIDENTE")] == [vice.id_associado]
+
+
 @pytest.mark.parametrize("forma,quem,codigo", [
     ("INTERINO", "TESOUREIRO", 400), ("INTERINO", "PRESIDENTE", 400), ("ELEITO", "PRESIDENTE", 400), ("ELEITO", None, 404), ("OUTRA", "VICE_PRESIDENTE", 422),
 ])
