@@ -9,3 +9,5 @@ O tempo real de cada frente, em horas de relógio dos agentes. As estimativas co
 | 23/12/2026 | v9.6t, cargos e mandatos | não havia | cerca de 4 h | código entregue, falta homologar |
 | 23/12/2026 | v9.6f, Compras e Alçadas | não havia | cerca de 2 h 30 min | código entregue, falta homologar |
 | 23/12/2026 | v9.6d, Títulos | não havia | cerca de 3 h | em andamento |
+| 28/12/2026 | Dinheiro e cobrança, 2ª revisão antes da produção | não havia | cerca de 39 min | aprovado; falta a autorização para publicar |
+| 28/12/2026 | Dinheiro de eventos, correções e testes | não havia | ao menos 50 min (medição parcial) | código entregue; homologação com 14 de 22 conferências certas |
