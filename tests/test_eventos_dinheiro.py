@@ -922,6 +922,84 @@ def test_e13c_o_percentual_padrao_de_reembolso_existe_nas_configuracoes(client, 
     assert r.status_code == 200, "o 'padrão global' que o código lê não existe nas configurações e a API não cria chave: ninguém consegue definir"
 
 
+_PERCENTUAL_PADRAO = "PERCENTUAL_REEMBOLSO_CANCELAMENTO_PADRAO"
+
+
+@pytest.fixture()
+def percentual_padrao(client, auth_headers):
+    """Grava o percentual padrão pela rota da tela "Regras do sistema"; no fim, volta ao de fábrica."""
+    def gravar(valor):
+        return client.put(f"/api/configuracoes/{_PERCENTUAL_PADRAO}", json={"valor": valor}, headers=auth_headers)
+    yield gravar
+    assert gravar("0").status_code == 200
+
+
+def _ler_percentual_padrao(client, auth_headers):
+    return client.get(f"/api/configuracoes/{_PERCENTUAL_PADRAO}", headers=auth_headers).json()["valor"]
+
+
+@pytest.mark.parametrize("valor", ["150", "100,01", "-1", "nan", "inf", "-inf", "sNaN", "1e3", "abc", "1.234,5"])
+def test_e16_o_percentual_padrao_so_aceita_numero_de_0_a_100_na_tela_e_na_importacao(client, auth_headers, percentual_padrao, valor):
+    assert percentual_padrao("30").status_code == 200
+    pela_tela = percentual_padrao(valor)
+    importado = client.post("/api/configuracoes/importar", headers=auth_headers, json={"configuracoes": [{"chave": _PERCENTUAL_PADRAO, "valor": valor}]})
+    assert (pela_tela.status_code, importado.status_code) == (422, 422)
+    assert "de 0 a 100" in pela_tela.json()["detail"] and "de 0 a 100" in importado.json()["detail"]
+    assert _ler_percentual_padrao(client, auth_headers) == "30"
+
+
+@pytest.mark.parametrize("escrito, gravado", [("50,5", "50.5"), (" 50.5 ", "50.5"), ("1e2", "100"), ("0", "0"), ("100", "100"), ("33,33", "33.33")])
+def test_e16_o_percentual_padrao_aceita_a_virgula_e_fica_gravado_de_um_jeito_so(client, auth_headers, percentual_padrao, escrito, gravado):
+    assert percentual_padrao(escrito).json()["valor"] == gravado
+    assert percentual_padrao("7").status_code == 200
+    r = client.post("/api/configuracoes/importar", headers=auth_headers, json={"configuracoes": [{"chave": _PERCENTUAL_PADRAO, "valor": escrito}]})
+    assert r.status_code == 200, r.text
+    assert _ler_percentual_padrao(client, auth_headers) == gravado
+
+
+@pytest.mark.parametrize("no_banco, devolvido", [("150", None), ("-10", None), ("nan", None), ("inf", None), ("abc", None), ("", None), (None, None), ("1e2", "100.00"), ("50,5", "50.50")])
+def test_e16_percentual_errado_que_ja_estava_no_banco_nao_devolve_a_mais_nem_derruba_o_cancelamento(
+    client, auth_headers, db, percentual_padrao, exercicio_financeiro_aberto, no_banco, devolvido,
+):
+    from app.config_cache import invalidar_cache_configuracao
+    from app.models.core import ConfiguracaoInstitucional
+
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    r = client.put(f"/api/eventos/{id_evento}/reembolso-config", json={"prazo_cancelamento_horas": 60 * 24}, headers=auth_headers)  # o evento é daqui a 30 dias: já passou do prazo
+    assert r.status_code == 200, r.text
+    insc = _inscrever(client, id_evento).json()
+    id_titulo = _insc(db, insc["id_inscricao"]).id_titulo
+    baixa = _baixar(client, auth_headers, id_titulo, 100, caixa)["id_lancamento"]
+    # grava direto no banco, como um valor de antes da conferência
+    db.query(ConfiguracaoInstitucional).filter(ConfiguracaoInstitucional.chave_configuracao == _PERCENTUAL_PADRAO).update({"valor_configuracao": no_banco})
+    db.commit()
+    invalidar_cache_configuracao(_PERCENTUAL_PADRAO)
+
+    r = _cancelar_pelo_link(client, insc["token_cancelamento"])
+    assert r.status_code == 200, r.text
+    assert [d[3] for d in _reembolsos_de(db, id_titulo)] == ([devolvido] if devolvido else []), "valor que não vale é como não ter percentual definido: não devolve nada fora do prazo"
+    r = client.post(f"/api/lancamentos/{baixa}/estornar", json={"motivo": "O Pix não era desta inscrição"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+
+
+def test_e16_o_estorno_le_o_percentual_em_notacao_cientifica_de_uma_devolucao_antiga(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    insc = _inscrever(client, id_evento).json()
+    id_titulo = _insc(db, insc["id_inscricao"]).id_titulo
+    _baixar(client, auth_headers, id_titulo, 60, caixa)
+    segunda = _baixar(client, auth_headers, id_titulo, 40, caixa)["id_lancamento"]
+    id_devolucao = _cancelar_pelo_link(client, insc["token_cancelamento"]).json()["reembolso"]["id_titulo"]
+    devolucao = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == id_devolucao).one()
+    assert devolucao.descricao.startswith("Reembolso (100%) - ")
+    devolucao.descricao = devolucao.descricao.replace("(100%)", "(1E+2%)")
+    db.commit()
+    r = client.post(f"/api/lancamentos/{segunda}/estornar", json={"motivo": "O Pix não era desta inscrição"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert _titulo(db, id_devolucao).valor == "60.00"
+
+
 def test_e15_so_vale_a_maior_isencao_e_a_faixa_de_preco_dentro_da_vigencia(client, auth_headers, db, exercicio_financeiro_aberto):
     from decimal import Decimal
 

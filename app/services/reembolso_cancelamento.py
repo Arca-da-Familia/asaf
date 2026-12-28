@@ -7,7 +7,7 @@ o que faltava pagar é encerrado por quem cancela (app/services/cobranca_evento.
 pagamento é estornado (não era dali, não caiu no banco), a devolução acompanha: `acompanhar_estorno`."""
 import re
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Optional
 
 from fastapi import HTTPException
@@ -23,8 +23,19 @@ from app.models.motores import CANCELADO, Inscricao
 from app.services import auditoria_financeira
 from app.services.contabilidade import CREDITO
 
-_CHAVE_PERCENTUAL_PADRAO = "PERCENTUAL_REEMBOLSO_CANCELAMENTO_PADRAO"
-_PERCENTUAL_NA_DESCRICAO = re.compile(r"^Reembolso \((\d+(?:\.\d+)?)%\) - ")  # como `gerar_reembolso` escreve
+CHAVE_PERCENTUAL_PADRAO = "PERCENTUAL_REEMBOLSO_CANCELAMENTO_PADRAO"
+_PERCENTUAL_NA_DESCRICAO = re.compile(r"^Reembolso \((\d+(?:\.\d+)?(?:E\+\d+)?)%\) - ")  # como `gerar_reembolso` escreve (e como já escreveu: "1E+2")
+
+
+def ler_percentual_padrao(texto: Optional[str]) -> Optional[Decimal]:
+    """O percentual padrão escrito na configuração (com vírgula ou ponto), com duas casas como o do evento e o do espaço, ou `None` se não for um número de 0 a 100."""
+    try:
+        percentual = Decimal((texto or "").strip().replace(",", "."))
+    except InvalidOperation:
+        return None
+    if not percentual.is_finite() or not 0 <= percentual <= 100:
+        return None
+    return abs(percentual.quantize(Decimal("0.01")))
 
 
 def calcular_percentual_reembolso(
@@ -34,12 +45,12 @@ def calcular_percentual_reembolso(
     configurável pra baixo disso, cancelar a tempo nunca deveria custar nada. Fora do prazo usa o
     percentual configurado (por evento/espaço, ou o padrão global) - pode ser 0 (sem reembolso
     nenhum fora do prazo) até 100 (reembolso total mesmo em cima da hora, se a diretoria decidir
-    assim)."""
+    assim). O padrão global que não for um número de 0 a 100 é ignorado, como se não estivesse definido."""
     if horas_ate_evento >= prazo_horas:
         return Decimal("100")
     if percentual_override is not None:
         return Decimal(percentual_override)
-    return Decimal(obter_configuracao(db, _CHAVE_PERCENTUAL_PADRAO, "0") or "0")
+    return ler_percentual_padrao(obter_configuracao(db, CHAVE_PERCENTUAL_PADRAO)) or Decimal("0")
 
 
 def travar_titulo(db: Session, id_titulo: Optional[int]) -> Optional[TituloFinanceiro]:
@@ -85,7 +96,7 @@ def gerar_reembolso(
     reembolso = TituloFinanceiro(
         tipo_titulo="A Pagar", id_conta_contabil=titulo_original.id_conta_contabil,
         id_associado=titulo_original.id_associado,
-        descricao=f"Reembolso ({percentual}%) - {motivo} - título original #{titulo_original.id_titulo}",
+        descricao=f"Reembolso ({percentual:f}%) - {motivo} - título original #{titulo_original.id_titulo}",
         valor_original=valor_reembolso, saldo_devedor=valor_reembolso,
         data_vencimento=datetime.utcnow(), status="Pendente",
         id_titulo_reembolso_de=titulo_original.id_titulo,
