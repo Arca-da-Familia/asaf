@@ -10,7 +10,7 @@ import pytest
 
 from app.models.associados import Associado
 from app.models.core import AuditLog, ConfiguracaoInstitucional
-from app.models.financeiro import LembreteMensalidadeEnviado, PlanoDeContas, TituloFinanceiro
+from app.models.financeiro import LembreteMensalidadeEnviado, PlanoDeContas, PlanoDeContribuicao, TituloFinanceiro
 from app.services import comunicacao, contas_a_pagar, lembretes, preferencias_de_comunicacao
 from tests.test_cobranca_periodicidade import _escolher, _gerar, _plano
 from tests.test_contribuicoes import _criar_conta
@@ -292,6 +292,7 @@ def test_a_conta_recorrente_gera_no_dia_cadastrado_uma_vez_e_a_desativada_nao_ge
 
     with pytest.MonkeyPatch.context() as m:
         m.setattr(tarefa_mensal_financeiro, "datetime", Relogio)
+        m.setattr(tarefa_mensal_financeiro, "_cobrancas_do_mes", lambda *_: True)  # só as contas a pagar: a cobrança acusa quem outros testes deixaram sem plano
         primeira, segunda = _rodar(tarefa_mensal_financeiro), _rodar(tarefa_mensal_financeiro)
     assert primeira[0] == segunda[0] == 0
     assert "contas a pagar recorrentes geradas: 0" not in primeira[1] and "contas a pagar recorrentes geradas: 0" in segunda[1]
@@ -369,14 +370,23 @@ def test_o_mes_sem_a_cobranca_do_dia_1_deixa_a_conferencia_vermelha_ate_a_cobran
     nome = db.get(Associado, _criar_associado(client, categoria=categoria)["id_associado"]).nome_completo
 
     def no_dia(dia):
-        monkeypatch.setattr(comunicacao, "hoje", lambda: date(2087, 11, dia))
+        monkeypatch.setattr(comunicacao, "hoje", lambda: date(2087, 10, dia))
         return _rodar(roteiro)
+
+    # quem pagou adiantado já tem a cobrança dele do mês: isso não quer dizer que a dos outros saiu
+    adiantado = _criar_associado(client)["id_associado"]
+    plano = db.query(PlanoDeContribuicao).filter(PlanoDeContribuicao.categoria == categoria).one()
+    db.add(TituloFinanceiro(
+        tipo_titulo="A Receber", id_associado=adiantado, descricao="Pagamento adiantado", valor_original=180, saldo_devedor=180, data_vencimento=datetime(2087, 10, 5),
+        id_conta_contabil=conta, id_plano_contribuicao=plano.id_plano, competencia="2087-10", competencia_fim="2087-11", status="Pendente",
+    ))
+    db.commit()
 
     antes = db.query(TituloFinanceiro).count()
     assert no_dia(1)[0] == 0  # a cobrança ainda pode sair hoje
     codigo, impresso = no_dia(2)
-    assert codigo == 1 and "11/2087" in impresso and nome not in impresso
+    assert codigo == 1 and "10/2087" in impresso and nome not in impresso
     db.rollback()
     assert db.query(TituloFinanceiro).count() == antes  # só confere: não gera nada
-    _gerar(client, auth_headers, "2087-11")
+    _gerar(client, auth_headers, "2087-10")
     assert no_dia(2)[0] == 0
