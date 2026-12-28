@@ -15,7 +15,7 @@ from decimal import Decimal
 import pytest
 
 from app.models.core import AuditLog, NivelAcesso, PermissaoSistema, Usuario, perfil_permissao
-from app.models.financeiro import CentroDeCusto, Exercicio, Fornecedor, PlanoDeContas, TituloFinanceiro
+from app.models.financeiro import CentroDeCusto, Fornecedor, PlanoDeContas, TituloFinanceiro
 from app.security import criar_access_token, hash_senha
 from app.services import contabilidade
 from tests.test_documentos_verificacao import CPF_VALIDO
@@ -57,8 +57,8 @@ def aprovador(db):  # Presidente ou Secretário: só aprova
 class Razao:
     """O livro-caixa de teste: contas (caixa, receita, despesa) e os dois movimentos de uma parceria."""
 
-    def __init__(self, db, exercicio):
-        self.db, self.exercicio = db, exercicio
+    def __init__(self, db):
+        self.db = db
         sufixo = uuid.uuid4().hex[:6]
         self.caixa = PlanoDeContas(codigo_contabil=f"P1-{sufixo}", descricao_conta=f"Caixa parceria {sufixo}", tipo="Ativo")
         self.receita = PlanoDeContas(codigo_contabil=f"P2-{sufixo}", descricao_conta=f"Repasse de emenda {sufixo}", tipo="Receita")
@@ -69,7 +69,7 @@ class Razao:
     def receber(self, id_centro_custo, valor, historico="Repasse da emenda"):
         valor = Decimal(str(valor))
         lancamento = contabilidade.criar_lancamento(
-            self.db, exercicio=self.exercicio, historico=historico, tipo_origem="TESTE",
+            self.db, historico=historico, tipo_origem="TESTE",
             partidas=[(self.caixa.id_conta, contabilidade.DEBITO, valor, id_centro_custo),
                       (self.receita.id_conta, contabilidade.CREDITO, valor, id_centro_custo)],
         )
@@ -79,7 +79,7 @@ class Razao:
     def pagar(self, id_centro_custo, valor, historico="Pagamento", id_titulo=None):
         valor = Decimal(str(valor))
         lancamento = contabilidade.criar_lancamento(
-            self.db, exercicio=self.exercicio, historico=historico, tipo_origem="TESTE", id_titulo=id_titulo,
+            self.db, historico=historico, tipo_origem="TESTE", id_titulo=id_titulo,
             partidas=[(self.despesa.id_conta, contabilidade.DEBITO, valor, id_centro_custo),
                       (self.caixa.id_conta, contabilidade.CREDITO, valor, id_centro_custo)],
         )
@@ -108,9 +108,7 @@ class Razao:
 
 @pytest.fixture()
 def razao(db, exercicio_financeiro_aberto):
-    exercicio = db.query(Exercicio).filter(Exercicio.status == "Aberto").first()
-    assert exercicio is not None
-    return Razao(db, exercicio)
+    return Razao(db)
 
 
 def _dados(**sobrescrever):

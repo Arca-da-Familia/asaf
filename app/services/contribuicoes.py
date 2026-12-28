@@ -12,7 +12,9 @@ from typing import Optional
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.auditoria import registrar_auditoria
 from app.models.associados import Associado, DependenteFamiliar
+from app.models.core import Usuario
 from app.models.financeiro import (
     CampanhaDescontoAntecipado, CreditoAssociado, Exercicio, IsencaoContribuicao,
     PlanoDeContribuicao, ReconhecimentoReceitaDiferida, TituloFinanceiro, ValorPlanoContribuicao,
@@ -25,16 +27,35 @@ from app.services import contabilidade
 # de geração).
 STATUS_ELEGIVEIS_PARA_COBRANCA = {"Ativo - Em Dia", "Ativo - Inadimplente", "Em Experiência"}
 
+# Título que já cobre os meses dele para a contribuição: qualquer um de um plano, menos o cancelado (o desligamento cancela o que não venceu; quem volta
+# é cobrado de novo). O renegociado cobre: a dívida passou para as parcelas, que ficam sem plano e por isso não contam aqui.
+COBRE_A_CONTRIBUICAO = (TituloFinanceiro.id_plano_contribuicao.isnot(None), TituloFinanceiro.status.is_distinct_from("Cancelado"))
+
 
 def _mes_ano(competencia: str) -> tuple[int, int]:
     try:
         ano_str, mes_str = competencia.split("-")
         ano, mes = int(ano_str), int(mes_str)
-        if not (1 <= mes <= 12):
+        if not (1 <= mes <= 12 and ano >= 1):
             raise ValueError
     except (ValueError, AttributeError):
         raise HTTPException(status_code=400, detail="Competência inválida - use o formato AAAA-MM.")
     return ano, mes
+
+
+# Quantos anos antes e depois do atual a geração de títulos aceita: não há rota para cancelar uma cobrança gerada num mês digitado errado.
+ANOS_EM_VOLTA_DE_HOJE = 1
+
+
+def exigir_competencia_em_uso(competencia: str) -> None:
+    """Recusa (400) a competência que não existe ou que está longe demais de hoje para ser de verdade."""
+    ano, _ = _mes_ano(competencia)
+    este_ano = datetime.utcnow().year
+    if abs(ano - este_ano) > ANOS_EM_VOLTA_DE_HOJE:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Competência {competencia} fora do período aceito: use um mês de {este_ano - ANOS_EM_VOLTA_DE_HOJE} a {este_ano + ANOS_EM_VOLTA_DE_HOJE}.",
+        )
 
 
 def data_vencimento_da_competencia(competencia: str, dia_vencimento: int) -> datetime:
@@ -85,6 +106,7 @@ def _titular_do_nucleo(db: Session, associado: Associado) -> Optional[Associado]
     vinculo = (
         db.query(DependenteFamiliar)
         .filter(DependenteFamiliar.id_pessoa_vinculada == associado.pessoa.id_pessoa)
+        .order_by(DependenteFamiliar.id_dependente)
         .first()
     )
     if not vinculo:
@@ -95,7 +117,8 @@ def _titular_do_nucleo(db: Session, associado: Associado) -> Optional[Associado]
     return titular
 
 
-def _percentual_isencao(db: Session, id_associado: int, id_plano: int, data_referencia: datetime) -> Decimal:
+def _percentual_isencao(db: Session, id_associado: int, id_plano: Optional[int], data_referencia: datetime) -> Decimal:
+    """O desconto que vale para o associado neste plano (sem plano, só a isenção que vale para todos)."""
     isencoes = (
         db.query(IsencaoContribuicao)
         .filter(
@@ -137,6 +160,22 @@ def _meses_gatilho(campanha: CampanhaDescontoAntecipado) -> set[int]:
     return {int(m) for m in campanha.meses_gatilho.split(",") if m.strip()}
 
 
+def _gravar_titulo_de_contribuicao(db: Session, cancelado: Optional[TituloFinanceiro], **campos) -> TituloFinanceiro:
+    """Grava a cobrança. Se já existe uma CANCELADA do mesmo associado, plano e mês (`cancelado`), é ela que volta a valer, com os dados de agora: há
+    um só título por associado, plano e mês (`uq_titulo_cobranca_por_competencia`). O que já tinha sido pago nela continua abatido."""
+    if cancelado is None:
+        titulo = TituloFinanceiro(**campos, saldo_devedor=campos["valor_original"], status="Pendente")
+        db.add(titulo)
+        return titulo
+    pago = cancelado.valor_original - cancelado.saldo_devedor
+    for campo, valor in campos.items():
+        setattr(cancelado, campo, valor)
+    cancelado.valor_original = max(campos["valor_original"], pago)
+    cancelado.saldo_devedor = cancelado.valor_original - pago
+    cancelado.status = "Pendente" if cancelado.saldo_devedor > 0 else "Pago"
+    return cancelado
+
+
 def gerar_cobranca_bloco(
     db: Session, *, id_associado: int, id_plano_contribuicao: int, competencia_inicio: str, id_usuario: Optional[int] = None,
 ) -> TituloFinanceiro:
@@ -146,6 +185,7 @@ def gerar_cobranca_bloco(
     diferida da campanha, não pra Receita do plano - é assim que `baixar_titulo` (sem precisar de
     nenhuma mudança nele) credita a conta certa quando o associado pagar. Sempre uma ação
     explícita (nunca detecção automática de "associado pagou adiantado")."""
+    exigir_competencia_em_uso(competencia_inicio)
     plano = db.query(PlanoDeContribuicao).filter(PlanoDeContribuicao.id_plano == id_plano_contribuicao, PlanoDeContribuicao.ativo.is_(True)).first()
     if not plano:
         raise HTTPException(status_code=404, detail="Plano de contribuição não encontrado ou inativo.")
@@ -154,6 +194,11 @@ def gerar_cobranca_bloco(
         raise HTTPException(status_code=404, detail="Associado não encontrado.")
     if associado.status_arrolamento not in STATUS_ELEGIVEIS_PARA_COBRANCA:
         raise HTTPException(status_code=400, detail=f"Associado com status '{associado.status_arrolamento}' não é elegível para cobrança.")
+    if plano.categoria != associado.categoria:
+        raise HTTPException(status_code=400, detail=f"O plano {plano.descricao} é da categoria {plano.categoria}, e este associado é da categoria {associado.categoria}.")
+    if meses_da_periodicidade(plano.periodicidade) != 1:
+        # a conta abaixo é o valor do MÊS vezes os meses da campanha: o plano de vários meses já tem o valor próprio do período
+        raise HTTPException(status_code=400, detail="O pagamento antecipado com desconto parte do valor mensal: escolha o plano mensal da categoria do associado.")
 
     data_referencia = data_vencimento_da_competencia(competencia_inicio, 1)
     campanha = campanha_vigente(db, data_referencia)
@@ -168,7 +213,7 @@ def gerar_cobranca_bloco(
         db.query(TituloFinanceiro)
         .filter(
             TituloFinanceiro.id_associado == id_associado,
-            TituloFinanceiro.id_plano_contribuicao == id_plano_contribuicao,
+            *COBRE_A_CONTRIBUICAO,  # em qualquer plano: o mesmo mês nunca é cobrado duas vezes
             TituloFinanceiro.competencia <= competencia_fim,
             (TituloFinanceiro.competencia_fim.is_(None) & (TituloFinanceiro.competencia >= competencia_inicio))
             | (TituloFinanceiro.competencia_fim.isnot(None) & (TituloFinanceiro.competencia_fim >= competencia_inicio)),
@@ -189,23 +234,49 @@ def gerar_cobranca_bloco(
     if valor_final <= 0:
         raise HTTPException(status_code=400, detail="Valor do bloco ficaria zero ou negativo (isenção + desconto somados excedem 100%).")
 
-    titulo = TituloFinanceiro(
+    cancelado = db.query(TituloFinanceiro).filter(
+        TituloFinanceiro.id_associado == id_associado, TituloFinanceiro.id_plano_contribuicao == plano.id_plano,
+        TituloFinanceiro.competencia == competencia_inicio, TituloFinanceiro.status == "Cancelado",
+    ).first()
+    titulo = _gravar_titulo_de_contribuicao(
+        db, cancelado,
         tipo_titulo="A Receber", id_conta_contabil=campanha.id_conta_contabil_receita_diferida,
         id_associado=id_associado,
         descricao=f"{plano.descricao} — bloco de {campanha.quantidade_meses} meses ({competencia_inicio} a {competencia_fim}), desconto de {campanha.percentual_desconto}% por pagamento antecipado",
-        valor_original=valor_final, saldo_devedor=valor_final,
+        valor_original=valor_final,
         data_vencimento=data_vencimento_da_competencia(competencia_inicio, plano.dia_vencimento),
-        status="Pendente", id_plano_contribuicao=plano.id_plano,
+        id_plano_contribuicao=plano.id_plano,
         competencia=competencia_inicio, competencia_fim=competencia_fim,
         id_campanha_desconto_antecipado=campanha.id_campanha,
     )
-    db.add(titulo)
     db.commit()
     db.refresh(titulo)
     return titulo
 
 
-def reconhecer_receita_diferida_do_mes(db: Session, *, competencia: str, id_usuario: Optional[int] = None) -> list[dict]:
+def _plano_do_titulo(db: Session, titulo: TituloFinanceiro) -> Optional[PlanoDeContribuicao]:
+    """O plano do título; o da parcela de uma negociação é o do título renegociado que deu a ela a conta de receita a reconhecer."""
+    while titulo is not None and titulo.id_plano_contribuicao is None and titulo.id_negociacao_parcela is not None:
+        titulo = db.query(TituloFinanceiro).filter(
+            TituloFinanceiro.id_negociacao_origem == titulo.id_negociacao_parcela, TituloFinanceiro.id_conta_contabil == titulo.id_conta_contabil,
+        ).order_by(TituloFinanceiro.id_titulo).first()
+    if titulo is None or titulo.id_plano_contribuicao is None:
+        return None
+    return db.get(PlanoDeContribuicao, titulo.id_plano_contribuicao)
+
+
+def _exercicio_do_reconhecimento(db: Session, mes: str, competencia: str) -> tuple[Optional[Exercicio], str]:
+    """Em que exercício (e em que mês) entra a receita de `mes`, na geração de `competencia`: no exercício aberto do ano do próprio mês; se esse
+    ano já não aceita lançamento, como ajuste no mês da geração (a regra do `Exercicio`: ajuste de ano fechado só no exercício corrente).
+    Sem nenhum dos dois aberto, `None`: o reconhecimento fica para depois."""
+    for candidato in (mes, competencia):
+        exercicio = db.query(Exercicio).filter(Exercicio.status == "Aberto", Exercicio.ano == _mes_ano(candidato)[0]).first()
+        if exercicio:
+            return exercicio, candidato
+    return None, mes
+
+
+def reconhecer_receita_diferida_do_mes(db: Session, *, competencia: str, avisos: Optional[list[str]] = None, id_usuario: Optional[int] = None) -> list[dict]:
     """v3.2.3 - pra cada título-bloco já PAGO (o dinheiro só existe na conta de receita diferida
     depois de baixado - baixa parcial não reconhece nada até o bloco inteiro estar quitado) cuja
     janela já começou, reclassifica a fatia de cada mês de Passivo (receita diferida) pra
@@ -218,13 +289,20 @@ def reconhecer_receita_diferida_do_mes(db: Session, *, competencia: str, id_usua
     v9.6a - o título do semestre é cobrado em janeiro e julho e a pessoa pode pagar com atraso: os meses do bloco que já passaram e ainda não
     foram reconhecidos são reconhecidos no mês do pagamento, cada um com a sua própria data de competência (antes, os meses antes do
     pagamento ficavam todos no último mês, e um bloco pago depois de terminado nunca saía da receita a reconhecer). A soma nunca passa do valor
-    do título: o último mês fica com o que sobrar."""
+    do título: o último mês fica com o que sobrar.
+
+    O título do semestre renegociado vira receita pelo que de fato entrou: a parte paga nele antes da negociação e cada parcela paga (as parcelas
+    levam o período do título original, ver `app/services/negociacao.py`).
+
+    Sem exercício aberto para o lançamento, nada falha: o mês continua por reconhecer, entra na próxima geração, e `avisos` recebe o motivo."""
     filtro = (
         TituloFinanceiro.competencia_fim.isnot(None),
-        TituloFinanceiro.status == "Pago",
+        TituloFinanceiro.status.in_(("Pago", "Renegociado")),
+        TituloFinanceiro.valor_original > TituloFinanceiro.saldo_devedor,
         TituloFinanceiro.competencia <= competencia,
     )
-    blocos = db.query(TituloFinanceiro).filter(*filtro).order_by(TituloFinanceiro.id_titulo).all()
+    # as linhas ficam seguras até o fim (o título antes do exercício, a mesma ordem do estorno): quem está estornando o pagamento termina antes
+    blocos = db.query(TituloFinanceiro).filter(*filtro).order_by(TituloFinanceiro.id_titulo).with_for_update().populate_existing().all()
     if not blocos:
         return []
     feitos: dict[int, dict[str, Decimal]] = {}
@@ -239,7 +317,7 @@ def reconhecer_receita_diferida_do_mes(db: Session, *, competencia: str, id_usua
     pendentes: list[tuple[TituloFinanceiro, list[str]]] = []
     for titulo in blocos:
         ja = feitos.get(titulo.id_titulo, {})
-        if sum(ja.values(), Decimal("0")) >= titulo.valor_original:
+        if sum(ja.values(), Decimal("0")) >= titulo.valor_original - titulo.saldo_devedor:
             continue  # já reconhecido por inteiro
         meses, mes = [], titulo.competencia
         while mes <= min(titulo.competencia_fim, competencia):
@@ -251,41 +329,49 @@ def reconhecer_receita_diferida_do_mes(db: Session, *, competencia: str, id_usua
     if not pendentes:
         return []
 
-    exercicio = contabilidade.exigir_exercicio_aberto(db)
-    planos: dict[int, PlanoDeContribuicao] = {}
+    anos_sem_exercicio: set[int] = set()
     resultado = []
     for titulo, meses in pendentes:
-        plano = planos.get(titulo.id_plano_contribuicao)
-        if plano is None:
-            plano = db.query(PlanoDeContribuicao).filter(PlanoDeContribuicao.id_plano == titulo.id_plano_contribuicao).first()
-            planos[titulo.id_plano_contribuicao] = plano
+        plano = _plano_do_titulo(db, titulo)
+        recebido = titulo.valor_original - titulo.saldo_devedor
         total_meses = _quantidade_meses_entre(titulo.competencia, titulo.competencia_fim)
         soma = sum(feitos.get(titulo.id_titulo, {}).values(), Decimal("0"))
         for mes in meses:
-            restante = titulo.valor_original - soma
+            restante = recebido - soma
             if restante <= 0:
+                break
+            exercicio, mes_do_lancamento = _exercicio_do_reconhecimento(db, mes, competencia)
+            if exercicio is None:
+                anos_sem_exercicio.add(_mes_ano(mes)[0])
                 break
             if mes == titulo.competencia_fim:
                 # último mês do bloco: absorve o arredondamento, pra soma bater exatamente com o total.
                 valor_fatia = restante
             else:
-                valor_fatia = min((titulo.valor_original / total_meses).quantize(Decimal("0.01")), restante)
+                valor_fatia = min((recebido / total_meses).quantize(Decimal("0.01")), restante)
 
             lancamento = contabilidade.criar_lancamento(
                 db, exercicio=exercicio,
-                historico=f"Reconhecimento de receita diferida — título-bloco #{titulo.id_titulo}, competência {mes}",
+                historico=f"Reconhecimento de receita diferida — título-bloco #{titulo.id_titulo}, competência {mes}"
+                + ("" if mes_do_lancamento == mes else f" (ajuste: o exercício de {mes[:4]} não está aberto)"),
                 tipo_origem="RECONHECIMENTO_RECEITA_DIFERIDA",
                 partidas=[
                     (titulo.id_conta_contabil, contabilidade.DEBITO, valor_fatia),
                     (plano.id_conta_contabil, contabilidade.CREDITO, valor_fatia),
                 ],
                 id_titulo=titulo.id_titulo, id_usuario=id_usuario,
-                data_competencia=data_vencimento_da_competencia(mes, 1),
+                data_competencia=data_vencimento_da_competencia(mes_do_lancamento, 1),
             )
             db.add(ReconhecimentoReceitaDiferida(id_titulo=titulo.id_titulo, competencia=mes, valor=valor_fatia, id_lancamento=lancamento.id_lancamento))
             soma += valor_fatia
             resultado.append({"id_titulo": titulo.id_titulo, "competencia": mes, "valor": valor_fatia, "id_lancamento": lancamento.id_lancamento})
     db.commit()
+    if avisos is not None:
+        avisos.extend(
+            f"O exercício contábil de {ano} não está aberto: a receita dos períodos já pagos ainda não foi reconhecida. "
+            "Abra o exercício; a próxima geração de cobranças reconhece o que faltou."
+            for ano in sorted(anos_sem_exercicio)
+        )
     return resultado
 
 
@@ -329,7 +415,7 @@ def _meses_cobertos(db: Session, id_associado: int, inicio: str, fim: str) -> se
         db.query(TituloFinanceiro)
         .filter(
             TituloFinanceiro.id_associado == id_associado,
-            TituloFinanceiro.id_plano_contribuicao.isnot(None),
+            *COBRE_A_CONTRIBUICAO,
             TituloFinanceiro.competencia.isnot(None),
             TituloFinanceiro.competencia <= fim,
         )
@@ -346,7 +432,9 @@ def _meses_cobertos(db: Session, id_associado: int, inicio: str, fim: str) -> se
     return cobertos
 
 
-def gerar_cobrancas(db: Session, *, competencia: str, confirmar: bool, id_usuario: Optional[int] = None) -> dict:
+def gerar_cobrancas(
+    db: Session, *, competencia: str, confirmar: bool, id_usuario: Optional[int] = None, ip_origem: Optional[str] = None,
+) -> dict:
     """Geração em lote de `TituloFinanceiro` (A Receber) por competência, sempre com prévia
     disponível (`confirmar=False` não grava nada) e sempre idempotente: rodar duas vezes na
     mesma competência nunca duplica cobrança - a `UniqueConstraint` do modelo é a trava real,
@@ -360,8 +448,10 @@ def gerar_cobrancas(db: Session, *, competencia: str, confirmar: bool, id_usuari
       ou julho (entrou depois, estava licenciado, passou a semestral no meio) paga o resto do período: do mês em que é cobrado até o fim,
       proporcional (meses/6 do valor) - igual ao mensal, que também nunca cobra mês em que a pessoa não era cobrada.
     O que não dá para cobrar vira AVISO na resposta (nunca some em silêncio): categoria com dois planos ativos da mesma periodicidade,
-    periodicidade que o sistema não sabe cobrar, plano não mensal sem a conta de receita a reconhecer, e quem escolheu uma forma de pagamento
-    que a categoria dele não tem."""
+    periodicidade que o sistema não sabe cobrar, plano não mensal sem a conta de receita a reconhecer, plano sem valor cadastrado para o mês, e
+    quem escolheu uma forma de pagamento que a categoria dele não tem, e o dependente cuja família não teve ninguém cobrado. O problema de um
+    plano nunca impede a cobrança dos outros."""
+    exigir_competencia_em_uso(competencia)
     data_referencia = data_vencimento_da_competencia(competencia, 1)  # só pra achar o valor vigente do mês
     planos = db.query(PlanoDeContribuicao).filter(PlanoDeContribuicao.ativo.is_(True)).order_by(PlanoDeContribuicao.id_plano).all()
 
@@ -370,6 +460,7 @@ def gerar_cobrancas(db: Session, *, competencia: str, confirmar: bool, id_usuari
     for plano in planos:
         por_chave.setdefault((plano.categoria, (plano.periodicidade or "").strip().lower()), []).append(plano)
     plano_da_chave: dict[tuple[str, str], PlanoDeContribuicao] = {}
+    valor_da_chave: dict[tuple[str, str], Decimal] = {}
     chaves_com_problema: set[tuple[str, str]] = set()
     categorias_com_plano = {plano.categoria for plano in planos}
     for chave, lista in por_chave.items():
@@ -395,14 +486,27 @@ def gerar_cobrancas(db: Session, *, competencia: str, confirmar: bool, id_usuari
                 "Informe a conta em Planos de contribuição."
             )
             continue
+        try:
+            valor_da_chave[chave] = valor_vigente(db, plano.id_plano, data_referencia)
+        except HTTPException:
+            chaves_com_problema.add(chave)
+            avisos.append(
+                f"O plano {plano.descricao} ({rotulo.lower()}) não tem valor cadastrado para {_mes_ano_br(competencia)}: ninguém foi cobrado por ele "
+                "neste mês. Confira em Planos de contribuição a data em que o valor começa a valer."
+            )
+            continue
         plano_da_chave[chave] = plano
 
     # v9.6a - "já cobrado neste mês" é por associado, em qualquer plano de contribuição (quem trocou de mensal para semestral depois da cobrança
     # do mês não ganha um segundo título do mesmo mês).
     chaves_existentes = {
         t.id_associado
+        for t in db.query(TituloFinanceiro).filter(TituloFinanceiro.competencia == competencia, *COBRE_A_CONTRIBUICAO).all()
+    }
+    cancelados = {
+        (t.id_associado, t.id_plano_contribuicao): t
         for t in db.query(TituloFinanceiro).filter(
-            TituloFinanceiro.competencia == competencia, TituloFinanceiro.id_plano_contribuicao.isnot(None),
+            TituloFinanceiro.competencia == competencia, TituloFinanceiro.id_plano_contribuicao.isnot(None), TituloFinanceiro.status == "Cancelado",
         ).all()
     }
     # v3.2.3 - associado com um título-bloco (pagamento antecipado, ver `gerar_cobranca_bloco`, ou o título do semestre, v9.6a) cuja janela
@@ -411,6 +515,7 @@ def gerar_cobrancas(db: Session, *, competencia: str, confirmar: bool, id_usuari
     cobertos_por_bloco = {
         t.id_associado
         for t in db.query(TituloFinanceiro).filter(
+            *COBRE_A_CONTRIBUICAO,
             TituloFinanceiro.competencia_fim.isnot(None),
             TituloFinanceiro.competencia <= competencia,
             TituloFinanceiro.competencia_fim >= competencia,
@@ -420,7 +525,9 @@ def gerar_cobrancas(db: Session, *, competencia: str, confirmar: bool, id_usuari
     detalhes: list[dict] = []
     valor_total = Decimal("0")
     total_gerados = total_ja_existentes = total_dependentes_pulados = total_isentos_totais = total_cobertos_por_bloco = 0
+    total_com_plano_com_problema = 0
     sem_plano: dict[tuple[str, str], list[Associado]] = {}
+    pulados: dict[int, tuple[Associado, int, int]] = {}  # dependente -> (ele, o titular que paga pela família, o plano)
 
     associados = (
         db.query(Associado)
@@ -432,26 +539,33 @@ def gerar_cobrancas(db: Session, *, competencia: str, confirmar: bool, id_usuari
         escolha = (associado.periodicidade_contribuicao or "Mensal").strip()
         chave = (associado.categoria, escolha.lower())
         plano = plano_da_chave.get(chave)
-        if plano is None:
-            # categoria sem plano nenhum (uma categoria que não contribui) segue sem cobrança e sem aviso, como sempre; o aviso é para quem
-            # escolheu uma forma de pagamento que a categoria dele não tem
-            if chave not in chaves_com_problema and associado.categoria in categorias_com_plano:
-                sem_plano.setdefault((associado.categoria, escolha), []).append(associado)
-            continue
-        meses = meses_da_periodicidade(plano.periodicidade) or 1
-
         if associado.id_associado in chaves_existentes:
             total_ja_existentes += 1
             continue
         if associado.id_associado in cobertos_por_bloco:
             total_cobertos_por_bloco += 1
             continue
-        if plano.cobranca_por_nucleo_familiar and _titular_do_nucleo(db, associado) is not None:
+        if plano is None:
+            # categoria sem plano nenhum (uma categoria que não contribui) segue sem cobrança e sem aviso, como sempre; o aviso é para quem
+            # escolheu uma forma de pagamento que a categoria dele não tem
+            if associado.categoria not in categorias_com_plano:
+                continue
+            if _percentual_isencao(db, associado.id_associado, None, data_referencia) >= 100:
+                total_isentos_totais += 1
+            elif chave in chaves_com_problema:
+                total_com_plano_com_problema += 1
+            else:
+                sem_plano.setdefault((associado.categoria, escolha), []).append(associado)
+            continue
+        meses = meses_da_periodicidade(plano.periodicidade) or 1
+        titular = _titular_do_nucleo(db, associado) if plano.cobranca_por_nucleo_familiar else None
+        if titular is not None:
             total_dependentes_pulados += 1
+            pulados[associado.id_associado] = (associado, titular.id_associado, plano.id_plano)
             continue
 
         data_vencimento = data_vencimento_da_competencia(competencia, plano.dia_vencimento)
-        valor_base = valor_vigente(db, plano.id_plano, data_referencia)
+        valor_base = valor_da_chave[chave]
         competencia_inicio, competencia_fim = competencia, None
         meses_cobrados = 1
         if meses > 1:
@@ -487,15 +601,16 @@ def gerar_cobrancas(db: Session, *, competencia: str, confirmar: bool, id_usuari
         total_gerados += 1
 
         if confirmar:
-            db.add(TituloFinanceiro(
+            _gravar_titulo_de_contribuicao(
+                db, cancelados.get((associado.id_associado, plano.id_plano)),
                 tipo_titulo="A Receber",
                 id_conta_contabil=plano.id_conta_contabil if competencia_fim is None else plano.id_conta_contabil_receita_diferida,
                 id_associado=associado.id_associado,
                 descricao=descricao,
-                valor_original=valor_final, saldo_devedor=valor_final,
-                data_vencimento=data_vencimento, status="Pendente",
+                valor_original=valor_final, data_vencimento=data_vencimento,
                 id_plano_contribuicao=plano.id_plano, competencia=competencia_inicio, competencia_fim=competencia_fim,
-            ))
+                id_campanha_desconto_antecipado=None,
+            )
 
     # o aviso não leva nome (a rotina do dia 1 o grava no log); quem são vai em `associados_sem_plano`, para a tela
     associados_sem_plano: list[dict] = []
@@ -508,20 +623,70 @@ def gerar_cobrancas(db: Session, *, competencia: str, confirmar: bool, id_usuari
             {"id_associado": a.id_associado, "nome": a.nome_completo, "categoria": categoria, "periodicidade": escolha} for a in lista
         )
 
+    # A família paga por um só: o dependente só fica fora se alguém acima dele foi cobrado. Quando ninguém foi (um é dependente do outro, ou o titular
+    # é isento ou não tem plano), a cobrança não escolhe quem paga: avisa. O dependente que também é isento não faz falta.
+    com_cobranca = {d["id_associado"] for d in detalhes} | chaves_existentes | cobertos_por_bloco
+    familia_sem_cobranca: list[Associado] = []
+    for associado, titular_id, id_plano in pulados.values():
+        vistos: set[int] = set()
+        while titular_id in pulados and titular_id not in vistos:
+            vistos.add(titular_id)
+            titular_id = pulados[titular_id][1]
+        if titular_id not in com_cobranca and _percentual_isencao(db, associado.id_associado, id_plano, data_referencia) < 100:
+            familia_sem_cobranca.append(associado)
+    if familia_sem_cobranca:
+        avisos.append(
+            f"{len(familia_sem_cobranca)} associado(s) não foram cobrados porque a família paga por um só, mas ninguém da família foi cobrado em "
+            f"{_mes_ano_br(competencia)}. Confira no cadastro quem é o titular e se ele tem plano ou isenção."
+        )
+        associados_sem_plano.extend(
+            {"id_associado": a.id_associado, "nome": a.nome_completo, "categoria": a.categoria, "periodicidade": a.periodicidade_contribuicao or "Mensal"}
+            for a in familia_sem_cobranca
+        )
+
+    # quantos deviam ter sido cobrados e não foram, por motivo (só contagens: a rotina do dia 1 as escreve num registro público)
+    sem_cobranca = {
+        motivo: quantidade
+        for motivo, quantidade in (
+            ("o plano tem um problema de cadastro", total_com_plano_com_problema),
+            ("a categoria não tem plano ativo da forma de pagamento escolhida", sum(len(lista) for lista in sem_plano.values())),
+            ("a família paga por um só, e ninguém da família foi cobrado", len(familia_sem_cobranca)),
+        )
+        if quantidade
+    }
+
     reconhecimentos_receita_diferida: list[dict] = []
+    avisos_da_receita: list[str] = []
     if confirmar:
-        db.commit()
+        # a linha da Auditoria sai daqui (e não da rota) para existir também quando quem gera é a rotina do dia 1 (sem usuário), e é gravada na
+        # mesma transação dos títulos: nunca um sem o outro
+        registrar_auditoria(
+            db, db.get(Usuario, id_usuario) if id_usuario else None, "titulos_financeiros", "GERACAO_COBRANCAS_LOTE",
+            dados_depois={
+                "competencia": competencia, "total_gerados": total_gerados, "valor_total": str(valor_total),
+                "total_sem_cobranca": sum(sem_cobranca.values()),
+            },
+            ip_origem=ip_origem,
+        )
         # v3.2.3 - mesma rotina mensal que já existe: reconhece a fatia deste mês de qualquer
         # título-bloco pago que cubra esta competência (regime de competência, nunca mexe em
         # caixa) - ninguém precisa lembrar de rodar isso separado.
-        reconhecimentos_receita_diferida = reconhecer_receita_diferida_do_mes(db, competencia=competencia, id_usuario=id_usuario)
+        # Os títulos e a Auditoria já estão gravados: uma recusa da contabilidade daqui em diante é AVISO, nunca erro para quem gerou.
+        try:
+            reconhecimentos_receita_diferida = reconhecer_receita_diferida_do_mes(
+                db, competencia=competencia, avisos=avisos_da_receita, id_usuario=id_usuario,
+            )
+        except HTTPException as recusa:
+            db.rollback()
+            avisos_da_receita.append(f"As cobranças foram geradas, mas a receita dos períodos já pagos não foi reconhecida: {recusa.detail}")
 
     return {
         "competencia": competencia, "confirmado": confirmar,
         "total_gerados": total_gerados, "total_ja_existentes": total_ja_existentes,
         "total_dependentes_pulados": total_dependentes_pulados, "total_isentos_totais": total_isentos_totais,
         "total_cobertos_por_bloco": total_cobertos_por_bloco,
-        "valor_total": valor_total, "detalhes": detalhes, "avisos": avisos, "associados_sem_plano": associados_sem_plano,
+        "valor_total": valor_total, "detalhes": detalhes, "avisos": avisos + avisos_da_receita, "associados_sem_plano": associados_sem_plano,
+        "sem_cobranca": sem_cobranca, "receita_por_reconhecer": bool(avisos_da_receita),
         "reconhecimentos_receita_diferida": reconhecimentos_receita_diferida,
     }
 
