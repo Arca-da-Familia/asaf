@@ -1,13 +1,14 @@
 """O estorno de um lançamento desfaz também o que NASCEU dele, conforme a origem (`tipo_origem`), numa transação só (quem chama confirma):
 
 - BAIXA_TITULO: devolve ao título só o que a baixa quitou (não o que virou crédito) e zera o crédito do pagamento a maior;
+- BAIXA_TITULO e APLICACAO_CREDITO de inscrição, evento ou reserva já cancelados: a dívida não volta e a devolução acompanha (reembolso_cancelamento.py);
 - APLICACAO_CREDITO: devolve a dívida ao título e o crédito à pessoa;
 - RECONHECIMENTO_RECEITA_DIFERIDA: é um acerto entre contas, não mexe na dívida; o mês volta a poder ser reconhecido;
 - DOACAO: o título é cancelado (não vira dívida de quem doou), o recibo deixa de valer e o pedido do site volta para "não localizado";
 - TRANSFERENCIA e as demais: só o razão.
 
 Quando desfazer cobraria a pessoa duas vezes ou deixaria dinheiro que não existe, recusa (409) dizendo o que fazer antes. As linhas são travadas sempre na
-mesma ordem (título, lançamento, crédito, exercício), para dois estornos ao mesmo tempo não se atropelarem."""
+mesma ordem (título, lançamento, crédito, devolução, exercício), para dois estornos ao mesmo tempo não se atropelarem."""
 import re
 from datetime import datetime
 from decimal import Decimal
@@ -19,7 +20,7 @@ from sqlalchemy.orm import Session
 from app.models.doacoes import Doacao
 from app.models.financeiro import CreditoAssociado, LancamentoContabil, ReconhecimentoReceitaDiferida, TituloFinanceiro
 from app.models.intencoes_de_doacao import NAO_LOCALIZADA, IntencaoDeDoacao
-from app.services import auditoria_financeira, contabilidade
+from app.services import auditoria_financeira, contabilidade, reembolso_cancelamento
 from app.services.formato import reais
 
 _QUITAM_O_TITULO = ("BAIXA_TITULO", "APLICACAO_CREDITO")
@@ -125,9 +126,12 @@ def estornar(db: Session, *, id_lancamento: int, motivo: str, id_usuario: Option
             meses = _desfazer_reconhecimentos(db, titulo, motivo, id_usuario)
             if meses:
                 desfeito["receita_desreconhecida"] = meses
-        titulo.saldo_devedor = min(titulo.saldo_devedor + devolvido, titulo.valor_original)
-        if titulo.status != "Cancelado":  # desfazer o pagamento não ressuscita uma cobrança cancelada
-            titulo.status = "Pendente"
+        do_cancelamento = reembolso_cancelamento.acompanhar_estorno(db, cobranca=titulo, lancamento=original, valor=devolvido, motivo=motivo, id_usuario=id_usuario)
+        desfeito.update(do_cancelamento)
+        if not do_cancelamento:
+            titulo.saldo_devedor = min(titulo.saldo_devedor + devolvido, titulo.valor_original)
+            if titulo.status != "Cancelado":  # desfazer o pagamento não ressuscita uma cobrança cancelada
+                titulo.status = "Pendente"
     elif original.tipo_origem == "RECONHECIMENTO_RECEITA_DIFERIDA":
         db.query(ReconhecimentoReceitaDiferida).filter(ReconhecimentoReceitaDiferida.id_lancamento == id_lancamento).delete()
     elif original.tipo_origem == "DOACAO":

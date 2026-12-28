@@ -3,18 +3,28 @@ paga). Nunca estorna o título original (o dinheiro realmente entrou - ver o com
 `TituloFinanceiro.id_titulo_reembolso_de`, app/models/financeiro.py): gera um título "A Pagar"
 novo, devolvendo o percentual aplicável, pago pelo mesmo `POST /baixar-titulo/` de sempre - nunca
 uma devolução "por fora". Devolve só o que de fato entrou (o título pago em parte devolve a parte);
-o que faltava pagar é encerrado por quem cancela (app/services/cobranca_evento.py)."""
+o que faltava pagar é encerrado por quem cancela (app/services/cobranca_evento.py). Se depois o
+pagamento é estornado (não era dali, não caiu no banco), a devolução acompanha: `acompanhar_estorno`."""
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.auditoria import registrar_auditoria
 from app.config_cache import obter_configuracao
+from app.models.core import Usuario
+from app.models.espacos import Reserva
+from app.models.eventos import STATUS_EVENTO_CANCELADO
 from app.models.financeiro import LancamentoContabil, PartidaContabil, TituloFinanceiro
+from app.models.motores import CANCELADO, Inscricao
+from app.services import auditoria_financeira
 from app.services.contabilidade import CREDITO
 
 _CHAVE_PERCENTUAL_PADRAO = "PERCENTUAL_REEMBOLSO_CANCELAMENTO_PADRAO"
+_PERCENTUAL_NA_DESCRICAO = re.compile(r"^Reembolso \((\d+(?:\.\d+)?)%\) - ")  # como `gerar_reembolso` escreve
 
 
 def calcular_percentual_reembolso(
@@ -57,6 +67,10 @@ def devolucao_de(db: Session, titulo: TituloFinanceiro) -> Optional[TituloFinanc
     return db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo_reembolso_de == titulo.id_titulo, TituloFinanceiro.status != "Cancelado").first()
 
 
+def _parte(pago: Decimal, percentual: Decimal) -> Decimal:
+    return (pago * percentual / Decimal("100")).quantize(Decimal("0.01"))
+
+
 def gerar_reembolso(
     db: Session, *, titulo_original: TituloFinanceiro, percentual: Decimal, motivo: str, id_usuario: Optional[int] = None,
 ) -> Optional[TituloFinanceiro]:
@@ -64,7 +78,7 @@ def gerar_reembolso(
     titulo_original = travar_titulo(db, titulo_original.id_titulo)
     if percentual <= 0 or devolucao_de(db, titulo_original) is not None:
         return None
-    valor_reembolso = (valor_pago(db, titulo_original) * percentual / Decimal("100")).quantize(Decimal("0.01"))
+    valor_reembolso = _parte(valor_pago(db, titulo_original), percentual)
     if valor_reembolso <= 0:
         return None
 
@@ -79,3 +93,66 @@ def gerar_reembolso(
     db.add(reembolso)
     db.flush()  # quem cancela grava a devolução junto com o cancelamento
     return reembolso
+
+
+def _foi_cancelado(db: Session, id_titulo: int) -> bool:
+    """O título é a cobrança de uma inscrição, de um evento ou de uma reserva que foi cancelada."""
+    from app.services.reservas import CANCELADA
+    from app.services.status_do_evento import evento_do_contexto  # import local: aquele módulo depende deste
+
+    if db.query(Reserva.id_reserva).filter(Reserva.id_titulo_cobranca == id_titulo, Reserva.status == CANCELADA).first():
+        return True
+    for status, contexto_tipo, id_contexto in db.query(Inscricao.status, Inscricao.contexto_tipo, Inscricao.id_contexto).filter(Inscricao.id_titulo_cobranca == id_titulo):
+        evento = evento_do_contexto(db, contexto_tipo, id_contexto)
+        if status == CANCELADO or (evento is not None and evento.status == STATUS_EVENTO_CANCELADO):
+            return True
+    return False
+
+
+def acompanhar_estorno(
+    db: Session, *, cobranca: TituloFinanceiro, lancamento: LancamentoContabil, valor: Decimal, motivo: str, id_usuario: Optional[int],
+) -> dict:
+    """O pagamento (`lancamento`, que quitou `valor`) de uma inscrição ou reserva já cancelada vai ser estornado: ninguém volta a dever por ela, e a devolução passa a ser só do que
+    ficou pago, com o percentual que valeu no cancelamento (zero = devolução cancelada). Devolução já paga recusa o estorno. Quem chama já travou a cobrança; a devolução é travada
+    depois dela, sempre nesta ordem. Devolve o que mudou, ou vazio se nada foi cancelado (aí o estorno segue a regra de todo título). Não confirma a transação."""
+    devolucao = devolucao_de(db, cobranca)
+    if devolucao is None and not _foi_cancelado(db, cobranca.id_titulo):
+        return {}
+    usuario = db.get(Usuario, id_usuario) if id_usuario else None
+    origem = {"id_lancamento_estornado": lancamento.id_lancamento, "motivo": motivo}
+    pago_antes = valor_pago(db, cobranca)
+    pago = max(Decimal("0.00"), pago_antes - valor)
+    mudou: dict = {"cobranca_encerrada": cobranca.id_titulo}
+
+    if devolucao is not None:
+        devolucao = travar_titulo(db, devolucao.id_titulo)
+        if devolucao.saldo_devedor < devolucao.valor_original:
+            raise HTTPException(
+                status_code=409,
+                detail=f"A devolução deste pagamento (título nº {devolucao.id_titulo}) já foi paga. Se o dinheiro dela não saiu do banco, estorne antes o pagamento dela e depois "
+                       "este lançamento. Nada foi estornado.",
+            )
+        auditoria_financeira.exigir_titulo_destravado(db, devolucao.id_titulo, f"mudar a devolução (título nº {devolucao.id_titulo}) que nasceu deste pagamento")
+        percentual = _PERCENTUAL_NA_DESCRICAO.match(devolucao.descricao or "")
+        if percentual is None:
+            raise HTTPException(status_code=409, detail="Não foi possível achar o percentual da devolução deste pagamento. Nada foi estornado: avise o suporte do sistema.")
+        antes = {"status": devolucao.status, "valor": str(devolucao.valor_original)}
+        a_devolver = _parte(pago, Decimal(percentual.group(1)))
+        devolucao.saldo_devedor = a_devolver
+        if a_devolver > 0:
+            devolucao.valor_original = a_devolver
+        else:
+            devolucao.status = "Cancelado"
+        registrar_auditoria(
+            db, usuario, "titulos_financeiros", "UPDATE" if a_devolver > 0 else "CANCELAMENTO", id_registro_afetado=devolucao.id_titulo,
+            dados_antes=antes, dados_depois={"status": devolucao.status, "valor": str(a_devolver), **origem}, confirmar=False,
+        )
+        mudou["devolucao_ajustada"] = {"id_titulo": devolucao.id_titulo, "valor": str(a_devolver)}
+
+    antes = {"status": cobranca.status, "valor_pago": str(pago_antes)}
+    cobranca.status, cobranca.saldo_devedor = "Cancelado", Decimal("0")
+    registrar_auditoria(
+        db, usuario, "titulos_financeiros", "ESTORNO", id_registro_afetado=cobranca.id_titulo,
+        dados_antes=antes, dados_depois={"status": cobranca.status, "valor_pago": str(pago), **origem}, confirmar=False,
+    )
+    return mudou

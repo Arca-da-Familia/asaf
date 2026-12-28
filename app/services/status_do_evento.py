@@ -109,8 +109,9 @@ def sem_fuso(momento: Optional[datetime]) -> Optional[datetime]:
 
 
 def inscricoes_do_evento(db: Session, evento: Evento, status: tuple) -> list:
+    """Na ordem do número da cobrança: quem trava as cobranças do evento trava na mesma ordem da negociação de dívida, e nenhuma fica esperando a outra."""
     ids_sessoes = [i for (i,) in db.query(SessaoEvento.id_sessao).filter(SessaoEvento.id_evento == evento.id_evento).all()]
-    consulta = db.query(Inscricao).filter(Inscricao.status.in_(status))
+    consulta = db.query(Inscricao).filter(Inscricao.status.in_(status)).order_by(Inscricao.id_titulo_cobranca, Inscricao.id_inscricao)
     de_evento = (Inscricao.contexto_tipo == "Evento") & (Inscricao.id_contexto == evento.id_evento)
     if ids_sessoes:
         de_sessao = (Inscricao.contexto_tipo == "SessaoEvento") & (Inscricao.id_contexto.in_(ids_sessoes))

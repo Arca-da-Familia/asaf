@@ -1,0 +1,301 @@
+"""O estorno do pagamento de uma inscrição ou de uma reserva que já tinha sido cancelada: ninguém volta a dever pelo que foi cancelado, e a devolução passa a ser só do dinheiro que
+ficou de fato na ASAF. Cada teste cria o próprio evento (ou espaço), as contas e as pessoas (dados inventados)."""
+import json
+import uuid
+from datetime import datetime, timedelta
+from decimal import Decimal
+
+import pytest
+from fastapi import HTTPException
+
+from app.models.core import AuditLog
+from app.models.financeiro import CreditoAssociado, LancamentoContabil
+from app.models.motores import PRE_INSCRITO
+from app.services import contabilidade, status_do_evento
+from tests.test_auditoria_financeira import _conselho, _decidir
+from tests.test_espacos import _criar_espaco
+from tests.test_eventos_dinheiro import (
+    _ISO, EM_DIA, _associado_com_acesso, _baixar, _cancelar_pelo_link, _categoria, _contas, _evento_pago, _insc, _inscrever, _passaram_31_dias_do_vencimento, _reembolsos_de, _titulo,
+)
+from tests.test_financeiro import _criar_conta
+
+pytestmark = pytest.mark.usefixtures("exercicio_financeiro_aberto")
+MOTIVO = "O Pix não era desta inscrição"
+
+
+def _estornar(client, auth_headers, id_lancamento, esperado=200):
+    r = client.post(f"/api/lancamentos/{id_lancamento}/estornar", json={"motivo": MOTIVO}, headers=auth_headers)
+    assert r.status_code == esperado, r.text
+    return r.json()
+
+
+def _situacao(db, id_titulo):
+    t = _titulo(db, id_titulo)
+    return t.status, Decimal(t.valor), Decimal(t.saldo)
+
+
+def _devolucao(db, id_cobranca):
+    """(status, valor, saldo) da devolução da cobrança, que é uma só."""
+    (devolucao,) = _reembolsos_de(db, id_cobranca)
+    return _situacao(db, devolucao[0])
+
+
+def _na_auditoria(db, id_titulo, acao):
+    db.rollback()
+    linhas = db.query(AuditLog).filter(AuditLog.tabela_afetada == "titulos_financeiros", AuditLog.id_registro_afetado == id_titulo, AuditLog.acao == acao).all()
+    dados = [(linha.id_usuario, json.loads(linha.dados_antes), json.loads(linha.dados_depois)) for linha in linhas]
+    db.rollback()
+    return dados
+
+
+def _inscrito(client, auth_headers, db, receita, caixa, *pagamentos, percentual=None):
+    """Uma inscrição de R$ 100 com os pagamentos dados. Com `percentual`, já passou do prazo de cancelar: a devolução é dessa parte."""
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    if percentual is not None:  # o evento é daqui a 30 dias, e o prazo pede 60
+        r = client.put(f"/api/eventos/{id_evento}/reembolso-config", json={"prazo_cancelamento_horas": 60 * 24, "percentual_reembolso_cancelamento": percentual}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+    inscricao = _insc(db, _inscrever(client, id_evento).json()["id_inscricao"])
+    return id_evento, inscricao, [_baixar(client, auth_headers, inscricao.id_titulo, valor, caixa)["id_lancamento"] for valor in pagamentos]
+
+
+def _cancelar_o_evento(client, auth_headers, id_evento):
+    r = client.post(f"/api/eventos/{id_evento}/status", json={"status": "Cancelado", "motivo": "Chuva forte"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+
+
+# ------------------------------------------------------------------ inscrição cancelada
+@pytest.mark.parametrize("pago", [100, 40], ids=["pagou tudo", "pagou uma parte"])
+def test_estorno_depois_de_cancelar_a_inscricao_nao_deixa_divida_nem_devolucao(client, auth_headers, db, pago):
+    receita, caixa = _contas(client, auth_headers)
+    _ev, inscricao, (baixa,) = _inscrito(client, auth_headers, db, receita, caixa, pago)
+    assert _cancelar_pelo_link(client, inscricao.token).status_code == 200
+    assert _devolucao(db, inscricao.id_titulo) == ("Pendente", pago, pago)
+    _estornar(client, auth_headers, baixa)
+    assert _situacao(db, inscricao.id_titulo) == ("Cancelado", 100, 0), "a inscrição foi cancelada: ninguém deve por ela"
+    assert _devolucao(db, inscricao.id_titulo) == ("Cancelado", pago, 0), "o dinheiro não ficou na ASAF: não há o que devolver"
+
+
+def test_a_auditoria_mostra_a_cobranca_e_a_devolucao_mudadas_pelo_estorno(client, auth_headers, db):
+    receita, caixa = _contas(client, auth_headers)
+    _ev, inscricao, (baixa,) = _inscrito(client, auth_headers, db, receita, caixa, 100)
+    _cancelar_pelo_link(client, inscricao.token)
+    _estornar(client, auth_headers, baixa)
+    ((id_devolucao, *_),) = _reembolsos_de(db, inscricao.id_titulo)
+    id_usuario = client.get("/auth/me", headers=auth_headers).json()["id_usuario"]
+    assert _na_auditoria(db, inscricao.id_titulo, "ESTORNO") == [(
+        id_usuario, {"status": "Pago", "valor_pago": "100.00"}, {"status": "Cancelado", "valor_pago": "0.00", "id_lancamento_estornado": baixa, "motivo": MOTIVO},
+    )]
+    assert _na_auditoria(db, id_devolucao, "CANCELAMENTO") == [(
+        id_usuario, {"status": "Pendente", "valor": "100.00"}, {"status": "Cancelado", "valor": "0.00", "id_lancamento_estornado": baixa, "motivo": MOTIVO},
+    )]
+    db.rollback()
+    do_estorno = db.query(AuditLog).filter(AuditLog.tabela_afetada == "lancamentos_contabeis", AuditLog.id_registro_afetado == baixa, AuditLog.acao == "ESTORNO").one()
+    assert json.loads(do_estorno.dados_depois)["devolucao_ajustada"] == {"id_titulo": id_devolucao, "valor": "0.00"}
+
+
+def test_estornar_uma_de_duas_baixas_deixa_a_devolucao_pelo_que_ficou_com_o_mesmo_percentual(client, auth_headers, db):
+    receita, caixa = _contas(client, auth_headers)
+    _ev, inscricao, (primeira, segunda) = _inscrito(client, auth_headers, db, receita, caixa, 60, 40, percentual=50)
+    _cancelar_pelo_link(client, inscricao.token)
+    assert _devolucao(db, inscricao.id_titulo) == ("Pendente", 50, 50)
+    _estornar(client, auth_headers, segunda)
+    assert _devolucao(db, inscricao.id_titulo) == ("Pendente", 30, 30), "ficaram R$ 60 na ASAF e a regra do cancelamento devolvia a metade"
+    assert _situacao(db, inscricao.id_titulo) == ("Cancelado", 100, 0), "os R$ 40 estornados não voltam a ser cobrados"
+    ((id_devolucao, *_),) = _reembolsos_de(db, inscricao.id_titulo)
+    ((_quem, antes, depois),) = _na_auditoria(db, id_devolucao, "UPDATE")
+    assert (antes["valor"], depois["valor"]) == ("50.00", "30.00")
+    _estornar(client, auth_headers, primeira)
+    assert _devolucao(db, inscricao.id_titulo) == ("Cancelado", 30, 0)
+    assert _situacao(db, inscricao.id_titulo) == ("Cancelado", 100, 0)
+
+
+def test_percentual_com_casas_decimais_e_o_mesmo_do_cancelamento(client, auth_headers, db):
+    receita, caixa = _contas(client, auth_headers)
+    _ev, inscricao, (_primeira, segunda) = _inscrito(client, auth_headers, db, receita, caixa, 60, 40, percentual="33.33")
+    _cancelar_pelo_link(client, inscricao.token)
+    assert _devolucao(db, inscricao.id_titulo)[1] == Decimal("33.33")
+    _estornar(client, auth_headers, segunda)
+    assert _devolucao(db, inscricao.id_titulo) == ("Pendente", Decimal("20.00"), Decimal("20.00"))
+
+
+def test_estorno_quando_o_cancelamento_nao_devolvia_nada_tambem_nao_cria_divida(client, auth_headers, db):
+    receita, caixa = _contas(client, auth_headers)
+    _ev, inscricao, (baixa,) = _inscrito(client, auth_headers, db, receita, caixa, 100, percentual=0)
+    _cancelar_pelo_link(client, inscricao.token)
+    assert _reembolsos_de(db, inscricao.id_titulo) == []
+    _estornar(client, auth_headers, baixa)
+    assert _situacao(db, inscricao.id_titulo) == ("Cancelado", 100, 0) and _reembolsos_de(db, inscricao.id_titulo) == []
+
+
+def test_quem_voltou_ao_evento_com_cobranca_nova_so_tem_a_antiga_encerrada(client, auth_headers, db):
+    receita, caixa = _contas(client, auth_headers)
+    _ev, inscricao, (baixa,) = _inscrito(client, auth_headers, db, receita, caixa, 100)
+    _cancelar_pelo_link(client, inscricao.token)
+    r = client.put(f"/api/inscricoes/{inscricao.id}/status", json={"status": PRE_INSCRITO}, headers=auth_headers)
+    nova = _insc(db, inscricao.id).id_titulo
+    assert r.status_code == 200 and nova != inscricao.id_titulo, r.text
+    _estornar(client, auth_headers, baixa)
+    assert _situacao(db, inscricao.id_titulo) == ("Cancelado", 100, 0) and _devolucao(db, inscricao.id_titulo)[0] == "Cancelado"
+    assert _situacao(db, nova) == ("Pendente", 100, 100)
+
+
+# ------------------------------------------------------------------ evento cancelado pela ASAF
+def test_estorno_depois_de_a_asaf_cancelar_o_evento_nao_deixa_divida(client, auth_headers, db):
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, inscricao, (baixa,) = _inscrito(client, auth_headers, db, receita, caixa, 100)
+    _cancelar_o_evento(client, auth_headers, id_evento)
+    _estornar(client, auth_headers, baixa)
+    assert _situacao(db, inscricao.id_titulo) == ("Cancelado", 100, 0)
+    assert _cancelar_pelo_link(client, inscricao.token).json()["reembolso"] is None, "o pagamento foi desfeito: não há o que devolver"
+
+
+def test_a_cobranca_encerrada_pelo_estorno_volta_a_valer_se_o_evento_voltar(client, auth_headers, db):
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, inscricao, (_primeira, segunda) = _inscrito(client, auth_headers, db, receita, caixa, 60, 40)
+    _cancelar_o_evento(client, auth_headers, id_evento)
+    _estornar(client, auth_headers, segunda)
+    assert _situacao(db, inscricao.id_titulo) == ("Cancelado", 100, 0)
+    r = client.post(f"/api/eventos/{id_evento}/status", json={"status": "Programado"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert _situacao(db, inscricao.id_titulo) == ("Pendente", 100, 40), "pagou R$ 60 de verdade: falta o resto"
+
+
+def test_devolucao_do_evento_cancelado_pela_asaf_acompanha_o_estorno(client, auth_headers, db):
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, inscricao, (_primeira, segunda) = _inscrito(client, auth_headers, db, receita, caixa, 60, 40, percentual=50)
+    _cancelar_o_evento(client, auth_headers, id_evento)
+    _cancelar_pelo_link(client, inscricao.token)
+    assert _devolucao(db, inscricao.id_titulo)[1] == 100, "quem cancelou foi a ASAF: devolve tudo"
+    _estornar(client, auth_headers, segunda)
+    assert _devolucao(db, inscricao.id_titulo) == ("Pendente", 60, 60)
+
+
+def test_estorno_do_credito_usado_na_inscricao_devolve_o_credito_sem_recriar_a_divida(client, auth_headers, db):
+    receita, _caixa = _contas(client, auth_headers)
+    adiantamento = _criar_conta(client, auth_headers, f"2.8.{uuid.uuid4().hex[:6]}", "Adiantamento de associados", "Passivo")
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100, visibilidade="Interna")
+    cabecalhos, id_associado, _cpf = _associado_com_acesso(client, auth_headers, db)
+    inscricao = _insc(db, client.post(f"/api/eventos/{id_evento}/inscricao", headers=cabecalhos).json()["id_inscricao"])
+    credito = CreditoAssociado(id_associado=id_associado, valor=100, valor_original=100, origem="Crédito do teste")
+    db.add(credito)
+    db.commit()
+    id_credito = credito.id_credito
+    r = client.post("/api/creditos-associado/aplicar", json={"id_credito": id_credito, "id_titulo": inscricao.id_titulo, "id_conta_contabil_adiantamento": adiantamento}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    db.rollback()
+    uso = db.query(LancamentoContabil.id_lancamento).filter(LancamentoContabil.id_titulo == inscricao.id_titulo, LancamentoContabil.tipo_origem == "APLICACAO_CREDITO").scalar()
+    _cancelar_o_evento(client, auth_headers, id_evento)
+    _estornar(client, auth_headers, uso)
+    assert _situacao(db, inscricao.id_titulo) == ("Cancelado", 100, 0)
+    assert db.query(CreditoAssociado.valor).filter(CreditoAssociado.id_credito == id_credito).scalar() == 100
+    _passaram_31_dias_do_vencimento(db, inscricao.id_titulo)
+    assert _categoria(db, id_associado) == EM_DIA
+
+
+# ------------------------------------------------------------------ reserva cancelada
+def test_estorno_depois_de_cancelar_a_reserva_nao_deixa_divida_nem_devolucao(client, auth_headers, db):
+    receita, caixa = _contas(client, auth_headers)
+    id_espaco = _criar_espaco(client, auth_headers, valor_reserva=60, isento_para_associado_adimplente=False, id_conta_contabil_receita=receita)
+    _cab, id_associado, _cpf = _associado_com_acesso(client, auth_headers, db)
+    inicio = datetime.utcnow() + timedelta(days=10)
+    reserva = client.post("/api/reservas-espaco/", json={
+        "id_espaco": id_espaco, "id_associado_solicitante": id_associado, "data_hora_inicio": inicio.strftime(_ISO),
+        "data_hora_fim": (inicio + timedelta(hours=2)).strftime(_ISO), "finalidade": "Reserva do teste de estorno",
+    }, headers=auth_headers).json()
+    id_titulo = reserva["id_titulo_cobranca"]
+    primeira, segunda = (_baixar(client, auth_headers, id_titulo, valor, caixa)["id_lancamento"] for valor in (35, 25))
+    r = client.post(f"/api/reservas-espaco/{reserva['id_reserva']}/cancelar", json={"motivo": "Desistência"}, headers=auth_headers)
+    assert r.status_code == 200 and float(r.json()["reembolso"]["valor"]) == 60, r.text
+    _estornar(client, auth_headers, segunda)
+    assert _situacao(db, id_titulo) == ("Cancelado", 60, 0) and _devolucao(db, id_titulo) == ("Pendente", 35, 35)
+    _estornar(client, auth_headers, primeira)
+    assert _situacao(db, id_titulo) == ("Cancelado", 60, 0) and _devolucao(db, id_titulo) == ("Cancelado", 35, 0)
+
+
+# ------------------------------------------------------------------ quando o estorno é recusado
+@pytest.mark.parametrize("devolvido", [100, 30], ids=["devolução paga", "devolução paga em parte"])
+def test_com_a_devolucao_ja_paga_o_estorno_e_recusado_ate_desfazer_o_pagamento_dela(client, auth_headers, db, devolvido):
+    receita, caixa = _contas(client, auth_headers)
+    _ev, inscricao, (baixa,) = _inscrito(client, auth_headers, db, receita, caixa, 100)
+    _cancelar_pelo_link(client, inscricao.token)
+    ((id_devolucao, *_),) = _reembolsos_de(db, inscricao.id_titulo)
+    pagamento = _baixar(client, auth_headers, id_devolucao, devolvido, caixa)["id_lancamento"]
+    antes = (_situacao(db, inscricao.id_titulo), _situacao(db, id_devolucao), contabilidade.saldo_conta(db, caixa))
+    recusa = _estornar(client, auth_headers, baixa, esperado=409)["detail"]
+    assert "já foi paga" in recusa and "não saiu do banco" in recusa and "estorne antes o pagamento dela" in recusa and f"nº {id_devolucao}" in recusa
+    assert (_situacao(db, inscricao.id_titulo), _situacao(db, id_devolucao), contabilidade.saldo_conta(db, caixa)) == antes
+    assert _na_auditoria(db, inscricao.id_titulo, "ESTORNO") == []
+    # o dinheiro da devolução não saiu do banco: desfeito o pagamento dela, a entrada também se desfaz
+    _estornar(client, auth_headers, pagamento)
+    assert _situacao(db, id_devolucao) == ("Pendente", 100, 100)
+    _estornar(client, auth_headers, baixa)
+    assert _situacao(db, inscricao.id_titulo) == ("Cancelado", 100, 0) and _situacao(db, id_devolucao) == ("Cancelado", 100, 0)
+    db.rollback()
+    assert contabilidade.saldo_conta(db, caixa) == 0
+
+
+def test_devolucao_aprovada_pelo_conselho_fiscal_nao_muda_sem_ele_reabrir(client, auth_headers, db):
+    receita, caixa = _contas(client, auth_headers)
+    _ev, inscricao, (baixa,) = _inscrito(client, auth_headers, db, receita, caixa, 100)
+    _cancelar_pelo_link(client, inscricao.token)
+    ((id_devolucao, *_),) = _reembolsos_de(db, inscricao.id_titulo)
+    (_, c1), (_, c2), _terceiro = _conselho(db)
+    _decidir(client, c1, id_devolucao, "Aprovado")
+    assert _decidir(client, c2, id_devolucao, "Aprovado").json()["situacao"] == "Aprovado"
+    assert "travado" in _estornar(client, auth_headers, baixa, esperado=409)["detail"]
+    assert _situacao(db, inscricao.id_titulo) == ("Pago", 100, 0) and _situacao(db, id_devolucao) == ("Pendente", 100, 100)
+    assert _decidir(client, c1, id_devolucao, "Reaberto", "O pagamento que ela devolve foi desfeito.").status_code == 200
+    _estornar(client, auth_headers, baixa)
+    assert _situacao(db, id_devolucao) == ("Cancelado", 100, 0)
+
+
+def test_se_o_estorno_falha_nada_fica_gravado_pela_metade(client, auth_headers, db, monkeypatch):
+    receita, caixa = _contas(client, auth_headers)
+    _ev, inscricao, (baixa,) = _inscrito(client, auth_headers, db, receita, caixa, 100)
+    _cancelar_pelo_link(client, inscricao.token)
+
+    def recusar(*_args, **_kw):
+        raise HTTPException(status_code=400, detail="O exercício fechou no meio")
+
+    with monkeypatch.context() as troca:
+        troca.setattr(contabilidade, "estornar_lancamento", recusar)
+        _estornar(client, auth_headers, baixa, esperado=400)
+    assert _situacao(db, inscricao.id_titulo) == ("Pago", 100, 0) and _devolucao(db, inscricao.id_titulo) == ("Pendente", 100, 100)
+    assert _na_auditoria(db, inscricao.id_titulo, "ESTORNO") == []
+
+
+# ------------------------------------------------------------------ o que não foi cancelado segue como sempre
+def test_o_que_nao_foi_cancelado_volta_a_dever_como_sempre(client, auth_headers, db):
+    """Quem continua inscrito, e o título que não é de evento nem de reserva: o estorno devolve a dívida e não escreve nada além do de sempre na Auditoria."""
+    receita, caixa = _contas(client, auth_headers)
+    _ev, inscricao, (baixa,) = _inscrito(client, auth_headers, db, receita, caixa, 40)
+    r = client.post("/titulos/", json={
+        "tipo_titulo": "A Receber", "id_conta_contabil": receita, "descricao": "Título que não é de evento", "valor_original": 100, "data_vencimento": "2099-01-10T00:00:00",
+    }, headers=auth_headers)
+    avulso = r.json()["id_titulo"]
+    baixa_avulsa = _baixar(client, auth_headers, avulso, 100, caixa)["id_lancamento"]
+    for id_titulo, id_lancamento in ((inscricao.id_titulo, baixa), (avulso, baixa_avulsa)):
+        _estornar(client, auth_headers, id_lancamento)
+        assert _situacao(db, id_titulo) == ("Pendente", 100, 100)
+        assert _na_auditoria(db, id_titulo, "ESTORNO") == [] and _reembolsos_de(db, id_titulo) == []
+        db.rollback()
+        linha = db.query(AuditLog).filter(AuditLog.tabela_afetada == "lancamentos_contabeis", AuditLog.id_registro_afetado == id_lancamento, AuditLog.acao == "ESTORNO").one()
+        assert set(json.loads(linha.dados_depois)) == {"id_lancamento_estorno", "numero_sequencial", "motivo"}
+
+
+def test_as_inscricoes_do_evento_vem_na_ordem_das_cobrancas(client, auth_headers, db):
+    """Quem trava várias cobranças trava sempre na mesma ordem (a do número do título), para duas operações nunca ficarem uma esperando a outra."""
+    from app.models.eventos import Evento
+    from app.models.motores import Inscricao
+
+    receita, _caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    ids = [_inscrever(client, id_evento).json()["id_inscricao"] for _ in range(3)]
+    db.rollback()
+    titulos = [db.query(Inscricao.id_titulo_cobranca).filter(Inscricao.id_inscricao == i).scalar() for i in ids]
+    for id_inscricao, id_titulo in zip(ids, reversed(titulos)):  # a primeira inscrição fica com a cobrança mais nova
+        db.query(Inscricao).filter(Inscricao.id_inscricao == id_inscricao).update({Inscricao.id_titulo_cobranca: id_titulo})
+    db.commit()
+    evento = db.query(Evento).filter(Evento.id_evento == id_evento).one()
+    assert [i.id_titulo_cobranca for i in status_do_evento.inscricoes_do_evento(db, evento, (PRE_INSCRITO,))] == sorted(titulos)
+    db.rollback()

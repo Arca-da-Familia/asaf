@@ -214,7 +214,7 @@ def cancelar_reserva(db: Session, *, id_reserva: int, motivo: str, id_usuario: O
     if reserva.id_titulo_cobranca:
         from app.services import reembolso_cancelamento
 
-        titulo_original = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == reserva.id_titulo_cobranca).first()
+        titulo_original = reembolso_cancelamento.travar_titulo(db, reserva.id_titulo_cobranca)
         if titulo_original and titulo_original.status == "Pendente" and titulo_original.saldo_devedor == titulo_original.valor_original:
             # a cobrança nunca foi paga: não há o que devolver, e ela não pode ficar "Pendente" cobrando por uma reserva que não existe mais
             titulo_original.status = "Cancelado"
