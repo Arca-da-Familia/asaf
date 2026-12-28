@@ -390,3 +390,36 @@ def test_o_mes_sem_a_cobranca_do_dia_1_deixa_a_conferencia_vermelha_ate_a_cobran
     assert db.query(TituloFinanceiro).count() == antes  # só confere: não gera nada
     _gerar(client, auth_headers, "2087-10")
     assert no_dia(2)[0] == 0
+
+
+def test_a_geracao_que_deixou_gente_sem_cobranca_nao_cala_a_conferencia(client, auth_headers, db, conta, monkeypatch):
+    from scripts import conferir_cobranca_do_mes as roteiro
+
+    categoria = f"CategoriaConferenciaFalta{conta}"
+    _plano(client, auth_headers, categoria=categoria, periodicidade="Mensal", valor=90, conta_receita=conta)
+    associado = db.get(Associado, _criar_associado(client, categoria=categoria)["id_associado"])
+    associado.periodicidade_contribuicao = "Semestral"  # a categoria só tem o plano mensal: fica sem cobrança
+    db.commit()
+    assert sum(_gerar(client, auth_headers, "2087-08")["sem_cobranca"].values()) >= 1
+    monkeypatch.setattr(comunicacao, "hoje", lambda: date(2087, 8, 5))
+    assert _rodar(roteiro)[0] == 0  # ainda não há como cobrar: quem acusou foi a própria rotina do dia 1
+
+    associado.periodicidade_contribuicao = "Mensal"  # o cadastro foi acertado, mas ninguém gerou de novo
+    db.commit()
+    codigo, impresso = _rodar(roteiro)
+    assert codigo == 1 and "08/2087" in impresso
+    _gerar(client, auth_headers, "2087-08")
+    assert _rodar(roteiro)[0] == 0
+
+
+def test_quem_entra_depois_de_uma_geracao_completa_nao_acende_a_conferencia(client, auth_headers, db, conta, monkeypatch):
+    from scripts import conferir_cobranca_do_mes as roteiro
+
+    categoria = f"CategoriaConferenciaNovato{conta}"
+    _plano(client, auth_headers, categoria=categoria, periodicidade="Mensal", valor=90, conta_receita=conta)
+    db.add(AuditLog(acao="GERACAO_COBRANCAS_LOTE", tabela_afetada="titulos_financeiros",
+                    dados_depois=json.dumps({"competencia": "2087-09", "total_gerados": 3, "valor_total": "270.00", "total_sem_cobranca": 0})))
+    db.commit()
+    _criar_associado(client, categoria=categoria)
+    monkeypatch.setattr(comunicacao, "hoje", lambda: date(2087, 9, 5))
+    assert _rodar(roteiro)[0] == 0
