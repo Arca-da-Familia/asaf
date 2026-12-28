@@ -32,6 +32,17 @@ def test_criar_espaco_valida_tipo_de_catalogo(client, auth_headers):
     assert r.status_code == 422
 
 
+def test_percentual_de_devolucao_do_espaco_vai_de_0_a_100(client, auth_headers):
+    """A devolução de uma reserva cancelada nunca passa do que foi pago."""
+    base = {"nome": f"Salão {uuid.uuid4().hex[:8]}", "tipo": "SALA"}
+    for invalido in (150, -1, 100.01, "nan", "inf"):
+        r = client.post("/api/espacos/", json={**base, "percentual_reembolso_cancelamento": invalido}, headers=auth_headers)
+        assert r.status_code == 422 and "percentual" in r.text, (invalido, r.text)
+    for valido in (0, 100):
+        r = client.post("/api/espacos/", json={**base, "nome": f"{base['nome']} {valido}", "percentual_reembolso_cancelamento": valido}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+
+
 def test_reserva_instantanea_confirma_na_hora_e_conflito_e_recusado(client, auth_headers):
     id_espaco = _criar_espaco(client, auth_headers)
     associado = _criar_associado(client)
