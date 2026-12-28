@@ -1248,15 +1248,7 @@ def gerar_cobranca_bloco_endpoint(dados: GerarCobrancaBlocoRequest, request: Req
     cobrir algum mês do intervalo (ver app/services/contribuicoes.py::gerar_cobranca_bloco)."""
     titulo = contribuicoes.gerar_cobranca_bloco(
         db, id_associado=dados.id_associado, id_plano_contribuicao=dados.id_plano_contribuicao,
-        competencia_inicio=dados.competencia_inicio, id_usuario=usuario.id_usuario,
-    )
-    registrar_auditoria(
-        db, usuario, "titulos_financeiros", "GERACAO_COBRANCA_BLOCO", id_registro_afetado=titulo.id_titulo,
-        dados_depois={
-            "id_associado": titulo.id_associado, "competencia": titulo.competencia,
-            "competencia_fim": titulo.competencia_fim, "valor_original": str(titulo.valor_original),
-        },
-        ip_origem=_ip_origem(request),
+        competencia_inicio=dados.competencia_inicio, id_usuario=usuario.id_usuario, ip_origem=_ip_origem(request),
     )
     return {
         "mensagem": "Título-bloco gerado.", "id_titulo": titulo.id_titulo,

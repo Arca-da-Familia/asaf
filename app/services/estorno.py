@@ -22,6 +22,7 @@ from app.models.intencoes_de_doacao import NAO_LOCALIZADA, IntencaoDeDoacao
 from app.services import auditoria_financeira, contabilidade
 from app.services.formato import reais
 
+_MAIOR_NUMERO = 2**31 - 1  # o maior número de lançamento que o banco guarda
 _QUITAM_O_TITULO = ("BAIXA_TITULO", "APLICACAO_CREDITO")
 _CREDITO_NO_HISTORICO = re.compile(r"^Aplicação de crédito #(\d+) ")
 
@@ -86,6 +87,8 @@ def _desfazer_doacao(db: Session, titulo: Optional[TituloFinanceiro], motivo: st
 
 def estornar(db: Session, *, id_lancamento: int, motivo: str, id_usuario: Optional[int]) -> tuple[LancamentoContabil, LancamentoContabil, dict]:
     """Devolve (original, estorno, o que mais foi desfeito, para a Auditoria). Não confirma a transação."""
+    if abs(id_lancamento) > _MAIOR_NUMERO:
+        raise HTTPException(status_code=404, detail="Lançamento não encontrado.")
     id_titulo = db.query(LancamentoContabil.id_titulo).filter(LancamentoContabil.id_lancamento == id_lancamento).scalar()
     titulo = _travar(db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == id_titulo)).first() if id_titulo else None
     original = _travar(db.query(LancamentoContabil).filter(LancamentoContabil.id_lancamento == id_lancamento)).first()
