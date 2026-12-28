@@ -5,9 +5,11 @@ import {
   entrar,
   escolherPorTexto,
   exigirHomologacao,
+  fotoDeTeste,
   RODADA,
   sair,
   ver,
+  versaoDoTermo,
   vigiar,
   type Papel,
 } from './apoio'
@@ -17,7 +19,9 @@ import {
 //     recebem a mesma recusa, para o mandato que existe e o que não existe, e a tela não mostra os botões a eles;
 //  2. ninguém registra o próprio mandato;
 //  3. a Presidência nunca fica vaga: encerrar o mandato do Presidente sem dizer quem assume é recusado e nada muda; com o 1º Vice, interino, no mesmo
-//     ato, ela troca de mãos; a volta (a Ana Lúcia, eleita) usa o mesmo caminho e devolve o estado do começo.
+//     ato, ela troca de mãos; a volta (a Ana Lúcia, eleita) usa o mesmo caminho e devolve o estado do começo;
+//  4. quem fica sem mandato perde a foto do site na hora: a da Ana Lúcia sai quando o Vice assume e o roteiro a repõe quando ela volta (o v5.7d-02
+//     confere a foto dela).
 // O segundo passo (MFA) de quem tem cargo não existe na homologação (decisão do Presidente, 05/10/2026): é provado pela suíte do servidor.
 test.describe.configure({ mode: 'serial' })
 test.beforeAll(() => exigirHomologacao())
@@ -121,7 +125,45 @@ async function trocarOPresidente(
   await expect(linhaDoPresidente(page)).toContainText(quem)
 }
 
-/** Se o roteiro parou no meio, o Vice ainda está na Presidência: a Ana Lúcia volta. */
+const rotaDaFoto = (m: Mandato) =>
+  `/api/mandatos/associados/${m.id_associado}/foto-publica`
+
+async function temFoto(page: Page, m: Mandato): Promise<boolean> {
+  const { status, corpo } = await pedir(page, 'GET', rotaDaFoto(m))
+  expect(status).toBe(200)
+  return (corpo as { foto: unknown }).foto !== null
+}
+
+let fotoDoComeco: Buffer | null = null
+
+/** A Presidente de teste sempre termina o roteiro com foto: a que ela tinha ou, se uma rodada interrompida a deixou sem, uma de teste. */
+async function reporAFoto(page: Page): Promise<void> {
+  const presidente = await oDoCargo(page, 'PRESIDENTE')
+  if (await temFoto(page, presidente)) return
+  const r = await page.request.post(`${API_HML}${rotaDaFoto(presidente)}`, {
+    headers: { Authorization: autorizacao },
+    multipart: {
+      autorizacao_imagem: 'true',
+      meio: 'termo_em_papel',
+      // ontem: depois das 21h em Belém o dia de hoje em UTC já é amanhã, e o servidor recusa a data futura
+      assinado_em: new Date(Date.now() - 86_400_000).toISOString().slice(0, 10),
+      versao_do_termo: await versaoDoTermo(
+        page,
+        autorizacao,
+        'foto_da_diretoria',
+      ),
+      arquivo: {
+        name: 'foto.jpg',
+        mimeType: 'image/jpeg',
+        buffer: fotoDoComeco ?? (await fotoDeTeste(page, 'Presidente')),
+      },
+    },
+  })
+  expect(r.status(), await r.text()).toBe(201)
+  expect(await temFoto(page, presidente)).toBe(true)
+}
+
+/** Se o roteiro parou no meio, o Vice ainda está na Presidência: a Ana Lúcia volta, com a foto. */
 async function devolverAPresidencia(page: Page): Promise<void> {
   await abrirMandatos(page)
   if (await linhaDoPresidente(page).filter({ hasText: VICE }).count()) {
@@ -132,6 +174,7 @@ async function devolverAPresidencia(page: Page): Promise<void> {
       '2030-01-15',
     )
   }
+  await reporAFoto(page)
 }
 
 test.afterAll(async ({ browser }) => {
@@ -257,7 +300,19 @@ test('a Presidência não fica vaga: sem quem assume é recusado; o 1º Vice ass
   await ver(page, info, 'encerrar o presidente pede quem assume')
   await linha.getByRole('button', { name: 'Cancelar' }).click()
 
+  await reporAFoto(page) // para a saída dela provar alguma coisa
+  const arquivo = await page.request.get(
+    `${API_HML}${rotaDaFoto(antes)}/arquivo`,
+    { headers: { Authorization: autorizacao } },
+  )
+  expect(arquivo.status()).toBe(200)
+  fotoDoComeco = await arquivo.body()
+
   await trocarOPresidente(page, 'Vice-Presidente, interinamente', VICE)
+  await expect(
+    page.getByText('A foto desta pessoa no site foi apagada junto'),
+  ).toBeVisible()
+  expect(await temFoto(page, antes)).toBe(false)
   await ver(page, info, 'o 1o vice assumiu interinamente')
   const interino = await oDoCargo(page, 'PRESIDENTE')
   expect(interino.id_associado).not.toBe(antes.id_associado)
@@ -268,6 +323,7 @@ test('a Presidência não fica vaga: sem quem assume é recusado; o 1º Vice ass
     PRESIDENTE,
     '2030-01-15',
   )
+  await reporAFoto(page)
   await ver(page, info, 'a presidente eleita assumiu')
   const depois = await oDoCargo(page, 'PRESIDENTE')
   expect(depois.id_associado).toBe(antes.id_associado)
