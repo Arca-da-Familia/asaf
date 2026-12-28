@@ -167,6 +167,13 @@ export async function ver(
   // `paginaInteira: false` tira o print só da parte visível: a tela do Conselho Fiscal lista TODOS os títulos e, na homologação cheia de dado, fica alta demais para o navegador fotografar
   { paginaInteira = true }: { paginaInteira?: boolean } = {},
 ): Promise<void> {
+  // página recém-aberta ainda em branco também não prova nada: espera ter texto na tela
+  await expect
+    .poll(async () => (await page.locator('body').innerText()).trim(), {
+      message: 'a tela ficou em branco',
+      timeout: 45_000,
+    })
+    .not.toBe('')
   // print de tela "Carregando…" não prova nada: espera o dado chegar (uma tela travada nisso é defeito e reprova aqui); aviso escondido (`hidden`) não conta
   await expect(
     page.getByText(/^Carregando/).filter({ visible: true }),

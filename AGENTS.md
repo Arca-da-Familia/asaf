@@ -1,4 +1,4 @@
-# Instruções para agentes (Codex e outros)
+# Instruções para agentes (Antigravity, Codex e outros)
 
 Antes de mexer em qualquer coisa neste repositório:
 
@@ -17,3 +17,17 @@ O que outro colaborador precisa saber vai para os documentos do repositório (`P
 para a memória de um computador.
 
 Responda ao usuário sempre em português do Brasil, em linguagem simples (ele não programa).
+
+## No Antigravity (Google) e no Codex
+
+- **Um por vez no projeto.** Antes de começar, a linha "Em uso por" do `HANDOFF.md` da bancada: se estiver com o Claude ou com outra pessoa,
+  não comece. Ao pegar: `Em uso por: <nome> (Antigravity) desde dd/mm/aaaa hh:mm`, com commit e push na bancada; ao parar, a passagem
+  completa e "Livre". As regras completas do Antigravity estão em `C:MCPancadaantigravitycomplemento-regras.md`.
+- **O `CLAUDE.md` vale para você também**, inteiro (homologação antes da produção, produção só por leitura, MFA, última versão estável).
+- **Ferramentas do projeto** (fora deste repositório público, na bancada privada): a rodada da homologação
+  `C:MCPancadaprojetosasaferramentasodada_hml.sh` (publica um ramo na hml e roda os robôs; o uso está no começo do arquivo),
+  o plano do Financeiro `C:MCPancadaprojetosasafplanosplano_financeiro.md` e as fontes das rodadas de desenho
+  `C:MCPancadaprojetosasafdesenho`. Os worktrees das versões ficam em `C:	mpasaf-<versão>` (cada um com o seu `DIARIO-<versão>.md`)
+  e a revisão do que está no ar em `C:	mpasaf-revisao` (`PLANO-DE-REVISAO.md`).
+- **Commits** terminam com `Co-Authored-By: Antigravity (Google) <noreply@google.com>` (no Codex, a linha dele). Commit estreito, com o caminho
+  de cada arquivo: nunca `git add -A`, `git add .` nem `git commit -a`.

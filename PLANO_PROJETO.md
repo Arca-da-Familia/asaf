@@ -2562,6 +2562,33 @@ Antes de seguir adiante: aplicar o checklist padrão da seção 4.1 e conferir e
       fato e de direito, o módulo atual". Nenhuma rodada de telas de outro módulo enquanto o atual não estiver pronto (construído, homologação
       verde, produção conferida, bloco aqui no PLANO). Ordem: Associados (fechado com a v9.5k) → **Financeiro** (rodadas 7, 7b e a Auditoria
       da 8b) → Atendimento (8b) → Governança (9) → demais.
+- [ ] **ENTRADA EM USO EM 01/01/2027 (plano aprovado pelo Presidente em 25/11/2026; ajustes ao longo dos dias).** Em 01/01 o sistema
+      passa a ser usado de verdade, com o básico pronto; o resto entra com as atualizações dos meses seguintes. O básico: Membros (Associados,
+      pronto desde 21/11), as telas principais e as configurações (funcionam; não estão na fila de redesenho), o Financeiro do dia a dia no
+      desenho novo, a segurança de acesso e o dinheiro corretos. Datas:
+      - até 30/11: v9.6s (segurança de acesso) no ar; v9.6c (Relatórios) com as correções do portão.
+      - 01–06/12: v9.6d (Títulos); correção dos defeitos de dinheiro já achados (estorno, fechamento do mês, baixa em título cancelado).
+      - 01–06/12 (antes da v9.6d): **v9.6t — cargos** (decisões do Presidente de 25/11/2026): o mandato de QUALQUER cargo (Diretoria Executiva e
+        Conselho Fiscal) só é registrado ou encerrado pelo Presidente ou pelo 1º Secretário em exercício (o 2º só quando substitui o 1º, art. 22;
+        a primeira carga, sem cargo nenhum, por quem cuida dos acessos); a Presidência nunca fica vaga (encerrar o mandato do Presidente exige,
+        no mesmo ato, quem assume: o novo eleito ou um Vice-Presidente interino, art. 21); o segundo passo do login é obrigatório para toda
+        pessoa com cargo ativo (não só pelo nível da conta).
+      - 07–13/12: v9.6e (Fornecedores + Registrar saída); v9.6h (Cobranças e planos); **a parte da v9.6m que põe o lançamento no exercício
+        pela DATA** (hoje, em janeiro, com 2026 ainda aberto, todo lançamento de 2027 cairia em 2026 — tem de estar certo antes do uso real).
+      - 14–20/12: v9.6f (Compras e Alçadas); v9.6g (Reembolsos e Doações); v9.6i (Contas fixas).
+      - 21–23/12: v9.6j (Conciliação bancária); últimas correções do revisor permanente.
+      - 24–31/12: CONGELADO (só correção) e a preparação da entrada: associados reais, contas da Diretoria com o segundo passo, planos e valores
+        reais, contas do banco e saldo inicial.
+      - 01/01/2027: entra em uso.
+      - janeiro–fevereiro: v9.6k (Negociação), v9.6n (Gerador de relatórios), v9.6o (Orçamento e Razão), v9.6m completa (Fechar o ano), v9.6p
+        (Controle) e v9.6l (Cadastros); depois Atendimento e Governança no desenho novo.
+      - fevereiro–março: o site com desenho novo (funciona hoje; o desenho é melhoria).
+      Revisor permanente (ligado pelo Presidente em 25/11): ~60 partes de ~30 min (`C:\tmp\asaf-revisao\PLANO-DE-REVISAO.md`, fora do
+      repositório); termina por volta de 10–12/12. Antes de 01/01 é obrigatório o que toca dado real: dinheiro, acesso, LGPD, Associados, o site
+      e a infraestrutura; os outros módulos podem terminar em janeiro. Os achados vão para a fila do construtor (corretor); o que BLOQUEIA passa
+      na frente. Condições: a Parte A da rodada 10 respondida até ~03/12 (as versões de 07/12 em diante dependem dela); a cota não parar o
+      serviço mais de 1–2 dias no mês; se o plano apertar, o Presidente decide se em dezembro trabalham 2 construtores (um nas telas, outro só
+      corrigindo, em código separado).
 - [ ] Módulo FINANCEIRO no desenho escolhido (v9.6). Primeira versão: a cobrança respeitar a periodicidade — hoje `gerar_cobrancas` cobra todo
       plano ativo todo mês (um plano semestral sairia todo mês). Decisões do Presidente (21/11/2026): a associação terá os planos MENSAL e
       SEMESTRAL; cada associado escolhe o seu (marcado na ficha); o semestral é cobrado em janeiro (jan–jun) e julho (jul–dez), igual para todos,
@@ -2618,6 +2645,17 @@ Antes de seguir adiante: aplicar o checklist padrão da seção 4.1 e conferir e
       duas rodadas; painel 1123 em duas (e de novo em duas depois de `d953453`).
       **Produção**: `fc624fc` (a v9.6b `d953453` + a main `8346e05`, só documento) — Deploy API e Deploy Painel verdes;
       `painel.asaf.org.br/version.json` = `fc624fc`; `GET /api/financeiro/pendencias` está no `openapi.json` e sem login = 401. Só leitura.
+- [x] v9.6s — SEGURANÇA DE ACESSO **[FEITO (2026-12-23) — A conta nova nasce sempre no nível Associado; outro nível, só quem cuida dos
+      acessos concede. Com a senha provisória só se troca a senha, e a troca encerra as outras sessões daquela conta. O segundo passo do login
+      é cobrado também pelo servidor, e cada código vale uma vez só. Duas migrações, que só acrescentam colunas em `usuarios`
+      (`b4d6f8a0c2e9` e `c7e9a1b3d5f0`).]**
+      **Homologação**: `2ffff62` — v9.6s-01, v6.2d-01, v6.2d-03, v5.4h-11, v7.1d-01, v9.6b-01, v5.4c-fase0 e v7.1a-01 verdes. O v6.2d-01 e o
+      v7.1a-01 ainda usavam a tela antiga de filiação e foram corrigidos; uma foto do v9.6s-01 saíra em branco, os robôs passaram a esperar o
+      conteúdo da tela, e as fotos foram conferidas. Revisor do portão: aprovado para a produção, nada que bloqueie. Servidor: 2047 testes
+      passaram e 1 foi pulado; 75 que tinham falhado porque a sessão de teste venceu no meio da rodada foram repetidos, e passaram.
+      **Produção**: `968c7f0` (PR 3) — Deploy API e Deploy Painel verdes, com as migrações aplicadas; `painel.asaf.org.br/version.json` =
+      `968c7f0`; `POST /auth/senha/alterar` está no `openapi.json`; `/auth/me`, `/api/niveis-acesso/` e `/api/configuracoes/` sem login = 401.
+      Só leitura.
 - [ ] Etapa 3 · módulo a módulo: cada módulo numa rodada própria de escolha, com todas as telas dele. As escolhas da rodada 2 estão guardadas
       no artefato para quando cada módulo chegar: Financeiro (notebook "saldo em destaque e botões de ação", celular "saldo verde e atalhos"),
       Associados (tabela com abas; cartões no celular), Ficha (cabeçalho, abas e três colunas; abas no alto no celular), Formulário (passo a
