@@ -9,7 +9,7 @@
 - Fase: Execução
 - % concluído: ~23% (no marco de 01/01/2027, 3 das 13 versões do básico estão no ar; as FASES 0 a 8 já foram concluídas)
 - Próximo marco: Entrada em uso — era 01/01/2027; adiada, data nova a definir pelo Presidente
-- Atrasos / alertas: cerca de 20 dias (de 26/11 a 22/12 o serviço ficou parado por falta de cota dos agentes de IA); a v9.6s (segurança de acesso) entrou no ar em 23/12/2026; faltam 15 das 23 decisões da rodada 10 do desenho
+- Atrasos / alertas: cerca de 20 dias (de 26/11 a 22/12 o serviço ficou parado por falta de cota dos agentes de IA); a v9.6s (segurança de acesso) entrou no ar em 23/12/2026; trabalho pausado em 23/12/2026 pelo Presidente, por alguns dias, com as demais versões guardadas; faltam 15 das 23 decisões da rodada 10 do desenho
 - IDP: a medir | IDC: a medir (as tarefas ainda não têm estimativa em horas; passam a ter quando o backlog for para as issues do GitHub)
 
 ## Termo de abertura
