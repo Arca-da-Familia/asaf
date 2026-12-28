@@ -138,7 +138,7 @@ Para atualizar a tabela: `az keyvault secret list --vault-name kv-asaf-arca --qu
 | Fluxo (nome em Actions) | Quando (hora UTC) | O que faz |
 |---|---|---|
 | Monitorar o site (está no ar?) | a cada 15 min | confere site, painel, API e `/health`; abre e fecha o aviso |
-| Tarefa Diária (lembretes de mensalidade por e-mail) | todo dia, 12:00 | lembretes de mensalidade |
+| Tarefa Diária (lembretes de mensalidade por e-mail) | todo dia, 12:00 | lembretes de mensalidade; do dia 2 em diante, confere se a cobrança do mês saiu |
 | Tarefa Periódica (expira promoções de lista de espera vencidas) | a cada 15 min | vagas, prazos de atendimento, retenção de dados, avisos agendados e por e-mail |
 | Tarefa Periódica (fecha financeiramente eventos encerrados) | todo dia, 06:00 | fecha os eventos encerrados |
 | Tarefa Mensal (cobrança do mês + contas a pagar recorrentes) | dia 1, 09:00 | rotina financeira do mês |
@@ -147,8 +147,37 @@ Para atualizar a tabela: `az keyvault secret list --vault-name kv-asaf-arca --qu
 | Voltar a API a uma versão anterior | só à mão | seção 5 |
 | Revisão de desempenho (gatilhos de escala) | dia 15 de jan., abr., jul. e out., 12:00 | mede 90 dias e abre aviso se um gatilho for atingido (seção 11) |
 
+A hora da tabela é a marcada, não a garantida: o agendador do GitHub já começou rotinas mais de 20 horas depois e já pulou dias. Os lembretes toleram até
+2 dias sem rodada (o aviso do vencimento sai depois, com o texto certo).
+
+O que cada passo vermelho da **Tarefa Diária** pede:
+
+- **Enviar os lembretes**, com `parou: login`: o servidor de e-mail recusou a senha (ou houve tentativas demais): confira o segredo `SMTP-SENHA` no cofre;
+  `parou: configuracao`: falta a chave Pix em Instituição; `parou: conexao`, `limite` ou `remetente`: o servidor de e-mail; "JWT-SECRET não veio do cofre": o
+  segredo que assina o link de descadastro. Nada se perde se for resolvido em até 2 dias: a rodada seguinte manda o que faltou.
+- **Conferir se a cobrança do mês saiu**: a rotina do dia 1 não rodou, ou deixou alguém de fora e o cadastro já foi acertado. Rode a **Tarefa Mensal** à mão (Run workflow) ou gere a cobrança
+  pela tela do Financeiro; repetir não cobra em dobro. O passo fica vermelho todo dia até a cobrança sair.
+
 Uma rotina vermelha não para o sistema: abra a execução, leia o erro e, se não for passageiro (rede, Azure), corrija pelo caminho normal (homologação
 primeiro).
+
+A **Tarefa Mensal** também fica vermelha quando gerou as cobranças mas alguém ficou de fora ("FALTOU COBRAR") ou quando falta reconhecer receita. Quem são está
+no painel, na prévia de **Gerar cobranças** do mês. Acerte o plano, a forma de pagamento, a família ou o exercício contábil e rode a tarefa de novo: ela não
+cobra ninguém duas vezes.
+
+### 10.1 A virada do ano no Financeiro
+
+Cada lançamento entra no exercício do **ano da data dele**. Sem o exercício daquele ano aberto, o sistema recusa o lançamento e diz qual abrir. O passo, todo ano:
+
+1. **Em dezembro, abra o ano que vem:** Financeiro → Exercícios → **Abrir exercício** → o ano (em dezembro de 2026, `2027`). Os dois ficam abertos juntos; nunca
+   mais que dois. Tem de estar feito antes de 01/01: dali em diante todo lançamento do dia é do ano novo, inclusive o que a rotina do dia 1 reconhece.
+2. **Em janeiro, termine o ano que passou:** lance o que ainda é dele e, em Conciliação, feche dezembro com o saldo do extrato. Feche sempre o mês que já acabou:
+   o mês fechado não recebe mais lançamento naquela conta.
+3. **Só então feche o exercício que terminou.** Confira o ano no botão e na pergunta: haverá dois botões **Fechar** na tela. O exercício fechado não reabre pelo
+   sistema, e nenhum lançamento com data daquele ano entra mais.
+
+Na **homologação** vale o mesmo. O robô `v5.4e-02` lança até três meses à frente e abre sozinho o exercício seguinte quando precisa (de outubro a dezembro); para
+adiantar, ou para explorar as telas, abra-o à mão como acima. Não clique em **Fechar** ao explorar: só recriando o banco de teste ele volta.
 
 ## 11. Quando crescer (gatilhos de escala)
 

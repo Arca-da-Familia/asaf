@@ -10,6 +10,23 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - Antes de registrar um mandato que passa a outra pessoa o poder de registrar, a tela avisa, diz se ela já tem acesso e mostra a ordem certa.
 - Cinco tentativas erradas de entrar bloqueiam a conta por 15 minutos.
 
+## Ainda não publicado: dinheiro e cobrança
+
+- Cada lançamento entra no exercício do ano da data dele. Na virada do ano, o que termina e o seguinte ficam abertos juntos.
+- O mês conferido e fechado na Conciliação não recebe mais lançamento naquela conta. A tela já propõe o último mês encerrado e avisa antes de fechar um mês que ainda não acabou.
+- Fechar um exercício agora pede confirmação, com o ano e o que deixa de ser aceito.
+- Estornar um lançamento desfaz também o que nasceu dele: a dívida, o crédito, a receita do semestre e o recibo da doação.
+- A saída registrada só aceita nota e comprovante enviados, e o mesmo envio repetido não é lançado duas vezes.
+- Gerar cobranças diz quem ficou sem cobrança e por quê, e o problema de um plano não impede a cobrança dos outros.
+- Quem é readmitido volta a ser cobrado pelo resto do período, sem perder o que já tinha pago; a parcela de uma negociação paga também vira receita.
+
+## Ainda não publicado: rotinas, lembretes e Pix
+
+- O lembrete de vencimento que não saiu no dia é enviado na rodada seguinte, uma vez só, e o texto só diz o que vale para aquela pessoa.
+- Quando a conta de e-mail falha, a rotina para e avisa, em vez de seguir como se tivesse enviado.
+- Todo dia o sistema confere se a cobrança do mês saiu para todos e avisa quem cuida das rotinas se faltou alguém.
+- O código Pix das cobranças e das doações segue à risca o padrão do Banco Central.
+
 ## v9.6s, 23/12/2026: segurança de acesso
 
 - Quem recebe acesso entra sempre no nível Associado; outro nível, só quem cuida dos acessos concede.

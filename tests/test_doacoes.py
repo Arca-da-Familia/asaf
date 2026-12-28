@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime, timedelta
 
 from app.database import SessaoLocal
-from tests.apoio_mandatos import dar_posse_direto
+from tests.apoio_mandatos import dar_posse_direto, liberar_cargo
 from tests.test_pessoas import _cpf_unico
 from tests.apoio_auth import cabecalho_admin, entrar_trocando_a_senha_provisoria
 
@@ -140,6 +140,7 @@ def test_destinacao_especifica_bloqueia_gasto_em_outra_finalidade(client, auth_h
     senha = "SenhaForteTeste1"
     client.post(f"/api/associados/{id_associado}/conceder-acesso", json={"email": f"{cpf}@acesso.example.com", "senha_provisoria": senha}, headers=auth_headers)
     headers_presidente = entrar_trocando_a_senha_provisoria(client, cpf, senha)  # v9.6s: a senha provisória só serve para trocá-la
+    liberar_cargo(client, auth_headers, "DIRETORIA_EXECUTIVA", "PRESIDENTE")  # outro arquivo pode ter deixado o cargo ocupado
     with SessaoLocal() as db:
         dar_posse_direto(db, id_associado, "PRESIDENTE")
 

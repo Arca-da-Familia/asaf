@@ -2856,6 +2856,19 @@ async function lerExercicios(page: Page): Promise<ExercicioLido[]> {
 
 const cartaoDoExercicio = (page: Page, ano: number) =>
   cartoes(page).filter({ hasText: new RegExp(`Exercício ${ano} \\(`) })
+/** Clica em Fechar no cartão do ano e confirma na pergunta, que diz o ano e que não há volta. */
+async function fecharExercicio(page: Page, ano: number): Promise<void> {
+  await cartaoDoExercicio(page, ano)
+    .getByRole('button', { name: 'Fechar', exact: true })
+    .click()
+  const janela = page.getByRole('alertdialog')
+  await expect(janela).toContainText(
+    `Nenhum lançamento com data de ${ano} será mais aceito`,
+  )
+  await janela
+    .getByRole('button', { name: `Fechar o exercício de ${ano}` })
+    .click()
+}
 const formularioDeExercicio = (page: Page) =>
   page.locator('form').filter({
     has: page.getByRole('button', { name: 'Abrir', exact: true }),
@@ -2908,7 +2921,7 @@ test.afterAll(async ({ browser }) => {
   }
 })
 
-test('exercício: ano inválido e segundo exercício aberto são recusados; fechar bloqueia lançamento (transferência e estorno); fechar de novo e reabrir o mesmo ano são recusados; o do ano seguinte reinicia a numeração', async ({
+test('exercício: ano inválido, ano distante do aberto e ano repetido são recusados; fechar bloqueia lançamento (transferência e estorno); fechar de novo e reabrir o mesmo ano são recusados; o do ano seguinte aberto não recebe o que é de hoje', async ({
   page,
 }, info) => {
   // FECHAR o exercício aberto da homologação não tem volta (o do mesmo ano não reabre) e deixa tudo que tem a data de hoje sem exercício: fica para o
@@ -2943,10 +2956,16 @@ test('exercício: ano inválido e segundo exercício aberto são recusados; fech
     )
     exercicios = await lerExercicios(page)
   }
-  const aberto = exercicios.find((e) => e.status === 'Aberto')
-  if (!aberto) throw new Error('não há exercício aberto')
-  const anoAberto = aberto.ano
-  const anoSeguinte = Math.max(...exercicios.map((e) => e.ano)) + 1
+  const abertos = exercicios
+    .filter((e) => e.status === 'Aberto')
+    .map((e) => e.ano)
+  if (abertos.length === 0) throw new Error('não há exercício aberto')
+  const anoAberto = Math.min(...abertos)
+  // na virada do ano o seguinte já pode estar aberto (o roteiro v5.4e-02 o abre de outubro a dezembro): então a recusa é a dos dois abertos
+  const seguinteJaAberto = abertos.length > 1
+  const anoSeguinte = seguinteJaAberto
+    ? Math.max(...abertos)
+    : Math.max(...exercicios.map((e) => e.ano)) + 1
 
   // recusas da tela: ano vazio, antes de 2000 e depois de 2200
   const formulario = formularioDeExercicio(page)
@@ -2964,23 +2983,30 @@ test('exercício: ano inválido e segundo exercício aberto são recusados; fech
   }
   await ver(page, info, 'exercicio com ano invalido: recusado')
 
-  // recusa do servidor: já existe um exercício aberto (para o ano seguinte e para o próprio ano)
-  const jaAberto =
-    'Já existe um exercício aberto. Feche-o antes de abrir outro.'
-  for (const tentativa of [String(anoSeguinte), String(anoAberto)]) {
+  // recusas do servidor: junto com o aberto só pode ficar o ano vizinho dele; e cada ano tem um exercício só
+  const distante = seguinteJaAberto
+    ? `Já existem dois exercícios abertos (${anoAberto} e ${anoSeguinte}). Feche o mais antigo antes de abrir outro.`
+    : `Já existe um exercício aberto (${anoAberto}). Junto com ele só pode ficar aberto o ano vizinho, na virada do ano.`
+  const repetido = seguinteJaAberto
+    ? distante
+    : 'Já existe um exercício cadastrado para este ano.'
+  for (const [tentativa, mensagem] of [
+    [String(anoAberto), repetido],
+    [String(anoSeguinte + 1), distante],
+  ]) {
     const recusa = await abrirExercicio(page, tentativa)
     expect(recusa.status).toBe(400)
     await expect(
-      formulario.getByRole('alert').filter({ hasText: jaAberto }),
+      formulario.getByRole('alert').filter({ hasText: mensagem }),
     ).toBeVisible()
   }
-  const copias = await page.getByText(jaAberto).count()
+  const copias = await page.getByText(distante).count()
   if (copias !== 1) {
     registrarAchado(
-      `Exercícios: a recusa "${jaAberto}" aparece ${copias} vezes na tela (no formulário e de novo abaixo dele): Exercicios.tsx guarda o erro da abertura em estado próprio (onError) além do que o FormShell já mostra`,
+      `Exercícios: a recusa "${distante}" aparece ${copias} vezes na tela (no formulário e de novo abaixo dele): Exercicios.tsx guarda o erro da abertura em estado próprio (onError) além do que o FormShell já mostra`,
     )
   }
-  await ver(page, info, 'segundo exercicio aberto: recusado')
+  await ver(page, info, 'exercicio de ano distante do aberto: recusado')
   await page
     .getByRole('button', { name: 'Cancelar', exact: true })
     .first()
@@ -3012,10 +3038,7 @@ test('exercício: ano inválido e segundo exercício aberto são recusados; fech
     page,
     'POST',
     /^\/api\/exercicios\/\d+\/fechar$/,
-    () =>
-      cartaoDoExercicio(page, anoAberto)
-        .getByRole('button', { name: 'Fechar', exact: true })
-        .click(),
+    () => fecharExercicio(page, anoAberto),
   )
   expect(fechou.status).toBe(200)
   const idFechado = Number(
@@ -3037,18 +3060,14 @@ test('exercício: ano inválido e segundo exercício aberto são recusados; fech
   await ver(page, info, 'exercicio fechado: sem botao de fechar')
 
   // recusa: fechar de novo (a aba parada)
-  await outra
-    .getByRole('button', { name: 'Fechar', exact: true })
-    .first()
-    .click()
+  await fecharExercicio(outra, anoAberto)
   await expect(outra.getByText('Este exercício já está fechado.')).toBeVisible()
   await ver(outra, info, 'fechar um exercicio ja fechado: recusado')
   expect(vigiaOutra.problemas()).toEqual([])
   await outra.close()
 
-  // sem exercício aberto, nenhum lançamento novo: a transferência e o estorno são recusados
-  const semExercicio =
-    'Nenhum exercício contábil aberto. Abra um exercício antes de lançar.'
+  // com o exercício do ano de hoje fechado, nenhum lançamento de hoje: a transferência e o estorno são recusados
+  const semExercicio = `O exercício contábil de ${hoje.br.slice(-4)} está fechado e não aceita lançamento`
   await abrirTela(
     page,
     '/financeiro/razao-contabil',
@@ -3130,18 +3149,21 @@ test('exercício: ano inválido e segundo exercício aberto são recusados; fech
       .filter({ hasText: 'Já existe um exercício cadastrado para este ano.' }),
   ).toBeVisible()
   await ver(page, info, 'reabrir o mesmo ano: recusado')
-  const novo = await abrirExercicio(page, String(anoSeguinte))
-  expect(novo.status, JSON.stringify(novo.corpo)).toBe(200)
-  const idNovo = novo.corpo.id_exercicio
-  await expect(formularioDeExercicio(page)).toHaveCount(0)
+  let idNovo = 0
+  if (!seguinteJaAberto) {
+    const novo = await abrirExercicio(page, String(anoSeguinte))
+    expect(novo.status, JSON.stringify(novo.corpo)).toBe(200)
+    idNovo = novo.corpo.id_exercicio
+    await expect(formularioDeExercicio(page)).toHaveCount(0)
+    await expect(cartaoDoExercicio(page, anoSeguinte)).toContainText(
+      `Aberto em ${hoje.br}`,
+    )
+  }
   await expect(cartaoDoExercicio(page, anoSeguinte)).toContainText('(Aberto)')
-  await expect(cartaoDoExercicio(page, anoSeguinte)).toContainText(
-    `Aberto em ${hoje.br}`,
-  )
   await expect(cartaoDoExercicio(page, anoAberto)).toContainText('(Fechado)')
   await ver(page, info, 'exercicio do ano seguinte aberto, o anterior fechado')
 
-  // com o exercício novo aberto, o razão volta a aceitar lançamento, e a numeração recomeça em #1
+  // o exercício do ano seguinte, aberto, NÃO recebe o que é de hoje: o lançamento é do ano da data dele, e esse está fechado
   await abrirTela(
     page,
     '/financeiro/razao-contabil',
@@ -3165,27 +3187,22 @@ test('exercício: ano inválido e segundo exercício aberto são recusados; fech
   await transferencia
     .getByPlaceholder('Histórico', { exact: true })
     .fill(HISTORICO.t5)
-  const aceita = await enviar<{ id_lancamento: number }>(
-    page,
-    'POST',
-    '/api/transferencias/',
-    () =>
-      transferencia
-        .getByRole('button', { name: 'Confirmar transferência' })
-        .click(),
+  const deHoje = await enviar(page, 'POST', '/api/transferencias/', () =>
+    transferencia
+      .getByRole('button', { name: 'Confirmar transferência' })
+      .click(),
   )
-  expect(aceita.status, JSON.stringify(aceita.corpo)).toBe(200)
-  saldos.A -= T5
-  saldos.B += T5
-  await expect(cartaoDoLancamento(page, HISTORICO.t5)).toContainText(
-    `#1 — ${HISTORICO.t5}`,
-  )
+  expect(deHoje.status).toBe(400)
+  await expect(
+    transferencia.getByRole('alert').filter({ hasText: semExercicio }),
+  ).toBeVisible()
   await ver(
     page,
     info,
-    'transferencia no exercicio novo: numeracao recomeca em 1',
+    'transferencia de hoje com so o ano seguinte aberto: recusada',
   )
-  await conferirSaldos(page, info, 'no exercicio novo')
+  await transferencia.getByRole('button', { name: 'Cancelar' }).click()
+  await conferirSaldos(page, info, 'com o exercicio de hoje fechado')
   await sair(page)
 
   // Auditoria: um fechamento e uma abertura (as recusas não deixaram rastro)
@@ -3196,7 +3213,9 @@ test('exercício: ano inválido e segundo exercício aberto são recusados; fech
     'exercicios_contabeis',
     [
       { acao: 'FECHAMENTO', registro: idFechado, quem: TESOUREIRO },
-      { acao: 'ABERTURA', registro: idNovo, quem: TESOUREIRO },
+      ...(idNovo
+        ? [{ acao: 'ABERTURA', registro: idNovo, quem: TESOUREIRO }]
+        : []),
     ],
     'auditoria: fechamento e abertura de exercicio',
   )
@@ -3206,7 +3225,7 @@ test('exercício: ano inválido e segundo exercício aberto são recusados; fech
   expect(
     depois - (antes.exercicios_contabeis ?? 0),
     'só o fechamento e a abertura deixam registro (e a recuperação, se foi preciso)',
-  ).toBe(2 + recuperou)
+  ).toBe((idNovo ? 2 : 1) + recuperou)
   expect(vigia.problemas()).toEqual([])
 })
 

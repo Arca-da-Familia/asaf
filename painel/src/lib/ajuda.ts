@@ -190,7 +190,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'Em "Fechamento mensal", informe o mês, a conta financeira e o "Saldo do extrato (R$)" e clique em "Fechar mês".',
     ],
     atencao:
-      'Se o saldo do extrato não bater com o saldo calculado pelo sistema, o fechamento é recusado.',
+      'Se o saldo do extrato não bater com o saldo calculado pelo sistema, o fechamento é recusado. Feche só o mês que já acabou: fechado, a conta não recebe mais lançamento com data até o fim dele.',
   },
   '/financeiro/gerar-cobrancas': {
     paraQue:

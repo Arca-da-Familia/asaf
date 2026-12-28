@@ -2,7 +2,7 @@
 ressalva/reprovação exige explicação, abre pergunta para a tesouraria e suspende até a resposta; título aprovado só é estornado depois
 que um conselheiro reabre; o conselheiro não audita título em que é parte; aprovar em lote vale para um mês de cada vez.
 
-O banco de teste é um só para o arquivo inteiro: cada teste usa nomes únicos e o seu próprio mês de 2088."""
+O banco de teste é um só para a suíte inteira: cada teste usa nomes únicos e o seu próprio mês de 2093, ano que nenhum outro arquivo usa."""
 import uuid
 from datetime import datetime
 
@@ -47,7 +47,7 @@ def _situacao(client, headers, id_titulo, mes):
 
 
 def test_so_o_conselho_fiscal_decide_e_quem_tem_o_financeiro_le(client, auth_headers, db):
-    M = "2088-01"
+    M = "2093-01"
     (_, c1), *_ = _conselho(db)
     _, diretor = _criar_associado(db, _nome("Diretor Que Le"), nome_nivel="Diretoria")
     _, comum = _criar_associado(db, _nome("Associado Comum Sem Financeiro"))
@@ -67,7 +67,7 @@ def test_so_o_conselho_fiscal_decide_e_quem_tem_o_financeiro_le(client, auth_hea
 
 
 def test_a_maioria_dos_tres_aprova_e_o_titulo_fica_travado(client, auth_headers, db):
-    M = "2088-02"
+    M = "2093-02"
     (_, c1), (_, c2), (_, c3) = _conselho(db)
     id_titulo = _titulo(db, "Título da maioria", M)
 
@@ -107,7 +107,7 @@ def test_o_terceiro_que_concorda_tambem_vota_e_fica_tres_de_tres(client, auth_he
 
 
 def test_ressalva_exige_explicacao_abre_pergunta_suspende_e_a_resposta_libera(client, auth_headers, db):
-    M = "2088-03"
+    M = "2093-03"
     (_, c1), (_, c2), (_, c3) = _conselho(db)
     _, tesoureiro = _criar_associado(db, _nome("Tesoureiro Que Responde"), nome_nivel="Diretoria")
     id_titulo = _titulo(db, "Título com ressalva", M)
@@ -139,7 +139,7 @@ def test_ressalva_exige_explicacao_abre_pergunta_suspende_e_a_resposta_libera(cl
 
 
 def test_o_conselheiro_nao_audita_titulo_em_que_e_parte(client, auth_headers, db):
-    M = "2088-04"
+    M = "2093-04"
     (c1_assoc, c1), (_, c2), _ = _conselho(db)
     proprio = _titulo(db, "Reembolso do próprio conselheiro", M, id_associado=c1_assoc.id_associado)
     r = _decidir(client, c1, proprio, "Aprovado")
@@ -149,7 +149,7 @@ def test_o_conselheiro_nao_audita_titulo_em_que_e_parte(client, auth_headers, db
 
 
 def test_a_lista_filtra_por_mes_situacao_e_pagina_com_resumo(client, auth_headers, db):
-    M, OUTRO = "2088-05", "2088-06"
+    M, OUTRO = "2093-05", "2093-06"
     (_, c1), (_, c2), _ = _conselho(db)
     ids = [_titulo(db, f"Maio {n}", M, dia=n) for n in range(1, 6)]
     outro_mes = _titulo(db, "Junho 1", OUTRO)
@@ -164,12 +164,12 @@ def test_a_lista_filtra_por_mes_situacao_e_pagina_com_resumo(client, auth_header
     so_suspensos = client.get(f"{_RAIZ}/?mes={M}&situacao=Suspenso", headers=auth_headers).json()
     assert [i["id_titulo"] for i in so_suspensos["itens"]] == [ids[2]] and so_suspensos["resumo"]["total"] == 5
     assert client.get(f"{_RAIZ}/?mes={M}&situacao=Qualquer", headers=auth_headers).status_code == 422
-    assert client.get(f"{_RAIZ}/?mes=2088-13", headers=auth_headers).status_code == 400
+    assert client.get(f"{_RAIZ}/?mes=2093-13", headers=auth_headers).status_code == 400
     assert [i["id_titulo"] for i in client.get(f"{_RAIZ}/?mes={OUTRO}", headers=auth_headers).json()["itens"]] == [outro_mes]
 
 
 def test_aprovar_em_lote_vale_para_um_mes_e_uma_categoria_e_pula_o_que_nao_deve(client, auth_headers, db):
-    M, OUTRO = "2088-07", "2088-08"
+    M, OUTRO = "2093-07", "2093-08"
     (c1_assoc, c1), (_, c2), _ = _conselho(db)
     conta_a = _criar_conta(client, auth_headers, "Despesa")
     conta_b = _criar_conta(client, auth_headers, "Despesa")
@@ -241,7 +241,7 @@ def test_titulo_aprovado_so_e_estornado_depois_que_um_conselheiro_reabre(client,
 
 
 def test_cada_decisao_e_cada_lote_ficam_na_auditoria_do_sistema(client, auth_headers, db):
-    M = "2088-09"
+    M = "2093-09"
     (_, c1), *_ = _conselho(db)
     id_titulo = _titulo(db, "Título da trilha", M)
     _decidir(client, c1, id_titulo, "Com ressalva", "Falta a assinatura de quem recebeu o valor.")
