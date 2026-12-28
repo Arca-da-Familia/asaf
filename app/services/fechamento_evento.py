@@ -16,6 +16,7 @@ from app.models.eventos import STATUS_EVENTO_ADIADO, STATUS_EVENTO_CANCELADO, Ev
 from app.models.financeiro import LancamentoContabil, PartidaContabil, PlanoDeContas, TituloFinanceiro
 from app.models.financeiro_evento import FechamentoEvento
 from app.models.motores import CANCELADO, Inscricao, RegistroPresenca
+from app.services import cobranca_evento as servico_cobranca_evento
 from app.services import eventos as servico_eventos
 from app.services import pesquisa_satisfacao as servico_pesquisa_satisfacao
 from app.services.contabilidade import DEBITO
@@ -32,13 +33,19 @@ def _ids_contexto_do_evento(db: Session, id_evento: int) -> list[tuple[str, int]
 
 
 def _titulos_de_inscricao(db: Session, contextos: list[tuple[str, int]]) -> set[int]:
-    """As cobranças das inscrições (também das canceladas: o que entrou, entrou) e as devoluções delas."""
-    cobrancas = {
-        id_titulo for contexto_tipo, id_contexto in contextos
-        for (id_titulo,) in db.query(Inscricao.id_titulo_cobranca).filter(
-            Inscricao.contexto_tipo == contexto_tipo, Inscricao.id_contexto == id_contexto, Inscricao.id_titulo_cobranca.isnot(None),
+    """As cobranças das inscrições (também das canceladas: o que entrou, entrou) e as devoluções delas. Quem desistiu com devolução e voltou tem uma cobrança nova: a antiga, que
+    já não está ligada à inscrição, é achada pelo número escrito na descrição."""
+    cobranca_atual = {
+        id_inscricao: id_titulo for contexto_tipo, id_contexto in contextos
+        for id_inscricao, id_titulo in db.query(Inscricao.id_inscricao, Inscricao.id_titulo_cobranca).filter(
+            Inscricao.contexto_tipo == contexto_tipo, Inscricao.id_contexto == id_contexto,
         )
     }
+    devolvidos = db.query(TituloFinanceiro.id_titulo, TituloFinanceiro.descricao).filter(TituloFinanceiro.id_titulo.in_(
+        db.query(TituloFinanceiro.id_titulo_reembolso_de).filter(TituloFinanceiro.id_titulo_reembolso_de.isnot(None))
+    ))
+    cobrancas = {i for i in cobranca_atual.values() if i is not None}
+    cobrancas |= {i for i, descricao in devolvidos if servico_cobranca_evento.numero_da_inscricao(descricao) in cobranca_atual}
     return cobrancas | {i for (i,) in db.query(TituloFinanceiro.id_titulo).filter(TituloFinanceiro.id_titulo_reembolso_de.in_(cobrancas))}
 
 
@@ -50,6 +57,8 @@ def _titulos_de_outro_evento(db: Session, ids_titulos: set[int], do_evento: set[
     devolucao_de = dict(db.query(TituloFinanceiro.id_titulo, TituloFinanceiro.id_titulo_reembolso_de).filter(TituloFinanceiro.id_titulo.in_(outros)).all())
     cobranca_de = {i: devolucao_de.get(i) or i for i in outros}
     de_inscricao = {i for (i,) in db.query(Inscricao.id_titulo_cobranca).filter(Inscricao.id_titulo_cobranca.in_(set(cobranca_de.values())))}
+    descricoes = db.query(TituloFinanceiro.id_titulo, TituloFinanceiro.descricao).filter(TituloFinanceiro.id_titulo.in_(set(cobranca_de.values())))
+    de_inscricao |= {i for i, descricao in descricoes if servico_cobranca_evento.numero_da_inscricao(descricao) is not None}
     return {i for i, cobranca in cobranca_de.items() if cobranca in de_inscricao}
 
 

@@ -4,6 +4,7 @@ fica ligado à inscrição (`Inscricao.id_titulo_cobranca`). Nada aqui grava soz
 vale junto com a inscrição ou não vale (app/services/vagas.py::tudo_ou_nada).
 Evento sem `valor_base` continua gratuito, comportamento preservado - nenhum caminho de
 inscrição cobra nada a mais do que antes desta versão."""
+import re
 from decimal import Decimal
 from typing import Optional
 
@@ -25,6 +26,7 @@ from app.services.categoria_associado import recalcular_categoria_associado
 from app.services.formato import reais
 
 CONTEXTO_EVENTO = "Evento"
+_NUMERO_DA_INSCRICAO = re.compile(r"^Inscrição pelo site nº (\d+) |\(inscrição nº (\d+)\)$")
 
 
 def _associado_da_pessoa(db: Session, id_pessoa: int) -> Optional[Associado]:
@@ -174,13 +176,20 @@ def atualizar_situacao_dos_associados(db: Session, inscricoes: list[Inscricao]) 
         recalcular_categoria_associado(db, id_associado)
 
 
+def numero_da_inscricao(descricao: Optional[str]) -> Optional[int]:
+    """A inscrição escrita na descrição da cobrança por `gerar_titulo_inscricao` (as de antes de 12/2026 não têm o número)."""
+    achado = _NUMERO_DA_INSCRICAO.search(descricao or "")
+    return int(achado[1] or achado[2]) if achado else None
+
+
 def gerar_titulo_inscricao(
     db: Session, *, evento: Evento, inscricao: Inscricao, id_pessoa: int, valor: Decimal, id_usuario: Optional[int] = None,
 ) -> Optional[TituloFinanceiro]:
     """`valor` zerado (evento gratuito, ou isenção/cupom que zerou o preço) nunca gera título -
     cobrar R$ 0,00 é só ruído no financeiro. A inscrição feita no site com o CPF de um associado gera a
     cobrança sem o nome dele no financeiro: ninguém conferiu que foi ele, e dívida em nome de associado
-    muda a situação dele. A secretaria acha a inscrição pelo número que vai na descrição."""
+    muda a situação dele. O número da inscrição vai na descrição: por ele a secretaria acha a inscrição, e o
+    fechamento acha a cobrança antiga de quem desistiu com devolução e voltou (`numero_da_inscricao`)."""
     if valor <= 0:
         return None
     if not evento.id_conta_contabil_receita:
@@ -194,7 +203,7 @@ def gerar_titulo_inscricao(
         descricao = f"Inscrição pelo site nº {inscricao.id_inscricao} (CPF de associado, identidade não conferida) em '{evento.titulo}'"
     else:
         pessoa = db.query(Pessoa).filter(Pessoa.id_pessoa == id_pessoa).first()
-        descricao = f"Inscrição de {pessoa.nome_completo if pessoa else 'participante'} em '{evento.titulo}'"
+        descricao = f"Inscrição de {pessoa.nome_completo if pessoa else 'participante'} em '{evento.titulo}' (inscrição nº {inscricao.id_inscricao})"
     titulo = TituloFinanceiro(
         tipo_titulo="A Receber", id_conta_contabil=evento.id_conta_contabil_receita,
         id_associado=associado.id_associado if associado else None,

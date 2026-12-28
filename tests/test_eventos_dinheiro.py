@@ -764,6 +764,30 @@ def test_e09d_fechamento_desconta_a_devolucao_que_a_tesouraria_paga_sem_escolher
     assert float(f["resultado"]) == 80.0, "entraram R$ 160 e saíram R$ 80: o fechamento do evento continua dizendo R$ 160"
 
 
+@pytest.mark.parametrize("cpf_de_associado, com_centro", [(False, False), (False, True), (True, False), (True, True)])
+def test_e09e_fechamento_conta_o_que_entrou_antes_de_a_pessoa_desistir_e_voltar(client, auth_headers, db, exercicio_financeiro_aberto, cpf_de_associado, com_centro):
+    """A pessoa pagou, desistiu com devolução de metade, voltou e pagou de novo: a cobrança antiga já não está ligada à inscrição, mas o dinheiro dela é deste evento."""
+    receita, caixa = _contas(client, auth_headers)
+    centro = _centro(client, auth_headers, "Congresso anual")
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100, centro=centro)
+    r = client.put(f"/api/eventos/{id_evento}/reembolso-config", json={"prazo_cancelamento_horas": 24 * 60, "percentual_reembolso_cancelamento": 50}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    outros = {"cpf": _associado_com_acesso(client, auth_headers, db)[2]} if cpf_de_associado else {}
+    insc = _inscrever(client, id_evento, **outros).json()
+    primeira = _insc(db, insc["id_inscricao"]).id_titulo
+    _baixar(client, auth_headers, primeira, 100, caixa, centro=centro if com_centro else None)
+    id_reembolso = _cancelar_pelo_link(client, insc["token_cancelamento"]).json()["reembolso"]["id_titulo"]
+    _baixar(client, auth_headers, id_reembolso, 50, caixa, centro=centro if com_centro else None)
+    _mudar_status(client, auth_headers, insc["id_inscricao"], PRE_INSCRITO)
+    segunda = _insc(db, insc["id_inscricao"]).id_titulo
+    assert segunda != primeira
+    _baixar(client, auth_headers, segunda, 100, caixa)
+
+    outra_edicao, _t2 = _evento_pago(client, auth_headers, receita, valor=100, centro=centro)
+    fechamentos = [client.post(f"/api/eventos/{i}/fechamento", headers=auth_headers).json() for i in (id_evento, outra_edicao)]
+    assert [float(f["total_arrecadado"]) for f in fechamentos] == [150.0, 0.0], "entraram 100 + 100 e saíram 50 neste evento; na outra edição, nada"
+
+
 def test_e09_a_rotina_so_refaz_o_fechamento_quando_entra_ou_sai_dinheiro_e_nao_fecha_evento_que_nao_aconteceu(client, auth_headers, db, exercicio_financeiro_aberto):
     from app.services import fechamento_evento
 
