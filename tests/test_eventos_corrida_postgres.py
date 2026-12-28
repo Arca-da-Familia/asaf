@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from app.database import SessaoLocal, engine
 from app.main import app
 from app.models.core import Usuario
+from app.models.pessoas import Pessoa
 from app.routers.financeiro import _dar_baixa
 from app.schemas.financeiro import BaixarTitulo
 from app.services import contabilidade, estorno
@@ -19,6 +20,7 @@ from app.services.reservas import CANCELADA
 from tests.test_espacos import _criar_espaco
 from tests.test_eventos_dinheiro import _ISO, _associado_com_acesso, _baixar, _cancelar_pelo_link, _contas, _evento_pago, _insc, _inscrever, _reembolsos_de
 from tests.test_eventos_estorno import MOTIVO, _situacao
+from tests.test_pessoas import _cpf_unico
 from tests.test_razao_corrida_postgres import _enviar, _juntos
 
 pytestmark = [
@@ -133,3 +135,14 @@ def test_estorno_e_cancelamento_da_reserva_largando_juntos_nao_deixam_divida_nem
         assert [r.status_code for r in respostas] == [200, 200], [r.text for r in respostas]
         assert _situacao(db, cobranca) == ("Cancelado", 100, 0)
         assert [r[2] for r in _reembolsos_de(db, cobranca)] in ([], ["Cancelado"])
+
+
+def test_inscricao_recusada_nao_deixa_cadastro_de_pessoa_no_postgres(client, auth_headers, db):
+    """Não é corrida: fica aqui porque só o Postgres desfaz a pessoa criada num ponto de retorno sem outra escrita antes (o SQLite dos testes, não)."""
+    receita, _caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    cpf = _cpf_unico()
+    r = _inscrever(client, id_evento, cpf=cpf, codigo_cupom="NAOEXISTE")
+    assert r.status_code == 404, r.text
+    db.rollback()
+    assert db.query(Pessoa).filter(Pessoa.cpf == cpf).first() is None

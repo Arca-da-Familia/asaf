@@ -12,9 +12,10 @@ from app.models.eventos import Evento
 from app.models.financeiro import TituloFinanceiro
 from app.models.motores import CANCELADO, CONFIRMADO, LISTA_DE_ESPERA, PRE_INSCRITO, Inscricao
 from app.models.pessoas import Pessoa
-from app.services.categoria_associado import calcular_categoria
+from app.services.categoria_associado import calcular_categoria, calcular_categorias
 from app.textos_de_privacidade import versao_atual
 from tests.test_catalogos_permissao import _criar_usuario_com_permissao, _headers
+from tests.test_espacos import _criar_espaco
 from tests.test_eventos import _criar_associado_com_acesso, _criar_evento
 from tests.test_financeiro import _criar_conta
 from tests.test_pessoas import _cpf_unico
@@ -217,6 +218,19 @@ def test_e02_cota_e_isencao_de_associado_nao_valem_na_inscricao_pelo_site(client
     assert _cancelar_pelo_link(client, pelo_site["token_cancelamento"]).status_code == 404
 
 
+def test_e02_a_isencao_do_associado_nao_vale_na_inscricao_pelo_site_que_ocupa_vaga(client, auth_headers, db, exercicio_financeiro_aberto):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    _cab, _id_associado, cpf = _associado_com_acesso(client, auth_headers, db)
+    pessoa = db.query(Pessoa).filter(Pessoa.cpf == cpf).one().id_pessoa
+    db.rollback()
+    r = client.post(f"/api/eventos/{id_evento}/isencoes", json={"id_pessoa": pessoa, "percentual_isencao": 100, "motivo": "OUTRO"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    pelo_site = _inscrever(client, id_evento, cpf=cpf).json()
+    assert (pelo_site["status"], float(pelo_site["valor_cobrado"])) == (PRE_INSCRITO, 100.0), "no site ninguém conferiu que foi ele: vale o preço cheio"
+    assert _titulo(db, _insc(db, pelo_site["id_inscricao"]).id_titulo).valor == "100.00"
+
+
 def test_e03a_cupom_recusado_nao_deixa_inscricao_gravada_sem_cobranca(client, auth_headers, db, exercicio_financeiro_aberto):
     receita, _ = _contas(client, auth_headers)
     id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100, vagas=5)
@@ -248,6 +262,24 @@ def test_e03b_grupo_com_cupom_de_um_uso_nao_grava_pela_metade(client, auth_heade
         i = _insc_do_cpf(db, cpf, "Evento", id_evento)
         situacao.append(None if i is None else (i.status, None if i.id_titulo is None else _titulo(db, i.id_titulo).valor))
     assert r.status_code == 200 or all(s is None for s in situacao), "a resposta foi erro, mas parte da família ficou inscrita (um deles sem cobrança)"
+
+
+def test_e03b_inscricao_recusada_nao_deixa_cadastro_de_pessoa(client, auth_headers, db, exercicio_financeiro_aberto):
+    """O primeiro do grupo já tem cadastro (o SQLite dos testes só desfaz a pessoa nova depois de outra escrita; a inscrição sozinha é conferida no Postgres:
+    tests/test_eventos_corrida_postgres.py)."""
+    receita, _ = _contas(client, auth_headers)
+    outro_evento, _t = _evento_pago(client, auth_headers, receita)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, vagas=5)
+    codigo = f"UM{uuid.uuid4().hex[:6].upper()}"
+    r = client.post(f"/api/eventos/{id_evento}/cupons", json={"codigo": codigo, "tipo_desconto": "percentual", "valor_desconto": "50", "limite_uso": 1}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    conhecido, novo_1, novo_2 = (_cpf_unico() for _ in range(3))
+    assert _inscrever(client, outro_evento, cpf=conhecido).status_code == 200
+    outros = [{"nome_completo": "Outro da Família", "cpf": cpf} for cpf in (novo_1, novo_2)]
+    r = _inscrever(client, id_evento, cpf=conhecido, codigo_cupom=codigo, participantes_adicionais=outros)  # o cupom acaba no primeiro: o segundo é recusado, e o grupo todo com ele
+    assert r.status_code == 400, r.text
+    db.rollback()
+    assert db.query(Pessoa.cpf).filter(Pessoa.cpf.in_([novo_1, novo_2])).all() == []
 
 
 def test_e03c_associado_logado_com_cupom_errado_nao_fica_inscrito_sem_cobranca(client, auth_headers, db, exercicio_financeiro_aberto):
@@ -404,22 +436,31 @@ def test_e05c_evento_cancelado_pela_asaf_nao_deixa_divida_nem_inadimplencia(clie
     assert depois == EM_DIA
 
 
-def test_e05d_reembolso_que_a_asaf_demora_a_pagar_nao_torna_o_associado_inadimplente(client, auth_headers, db, exercicio_financeiro_aberto):
+def test_e05d_devolucao_que_a_asaf_demora_a_pagar_nao_torna_o_associado_inadimplente(client, auth_headers, db, exercicio_financeiro_aberto):
+    """A devolução de uma reserva de espaço fica no nome do associado (a da inscrição pelo site, não)."""
     receita, caixa = _contas(client, auth_headers)
-    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=80)
-    _cab, id_associado, cpf = _associado_com_acesso(client, auth_headers, db)
-    insc = _inscrever(client, id_evento, cpf=cpf).json()  # o próprio associado se inscreve pelo site
-    id_titulo = _insc(db, insc["id_inscricao"]).id_titulo
-    _baixar(client, auth_headers, id_titulo, 80, caixa)
-    cancelamento = _cancelar_pelo_link(client, insc["token_cancelamento"])
-    assert cancelamento.status_code == 200 and cancelamento.json()["reembolso"] is not None, cancelamento.text
-    id_reembolso = cancelamento.json()["reembolso"]["id_titulo"]
-    reembolso = _titulo(db, id_reembolso)
-    antes = _categoria(db, id_associado)
-    _passaram_31_dias_do_vencimento(db, id_reembolso)  # a tesouraria levou 31 dias e ainda não pagou a devolução
-    depois = _categoria(db, id_associado)
-    assert antes == EM_DIA
-    assert depois == EM_DIA, "quem deve é a ASAF (título A Pagar): o associado não pode virar inadimplente"
+    id_espaco = _criar_espaco(client, auth_headers, valor_reserva=60, isento_para_associado_adimplente=False, id_conta_contabil_receita=receita)
+    _cab, id_associado, _cpf = _associado_com_acesso(client, auth_headers, db)
+    inicio = datetime.utcnow() + timedelta(days=10)
+    reserva = client.post("/api/reservas-espaco/", json={
+        "id_espaco": id_espaco, "id_associado_solicitante": id_associado, "data_hora_inicio": inicio.strftime(_ISO),
+        "data_hora_fim": (inicio + timedelta(hours=2)).strftime(_ISO), "finalidade": "Reserva do teste da devolução",
+    }, headers=auth_headers).json()
+    _baixar(client, auth_headers, reserva["id_titulo_cobranca"], 60, caixa)
+    r = client.post(f"/api/reservas-espaco/{reserva['id_reserva']}/cancelar", json={"motivo": "Desistência"}, headers=auth_headers)
+    id_devolucao = r.json()["reembolso"]["id_titulo"]
+    devolucao = _titulo(db, id_devolucao)
+    assert (devolucao.tipo, devolucao.status, devolucao.id_associado) == ("A Pagar", "Pendente", id_associado)
+    _passaram_31_dias_do_vencimento(db, id_devolucao)  # a tesouraria levou 31 dias e ainda não pagou a devolução
+
+    def situacoes():
+        db.rollback()
+        return calcular_categoria(db, id_associado), calcular_categorias(db, [db.get(Associado, id_associado)])[id_associado]  # uma a uma e em lote (os avisos do mural)
+
+    assert situacoes() == (EM_DIA, EM_DIA), "quem deve é a ASAF (título A Pagar): o associado não pode virar inadimplente"
+    db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == id_devolucao).update({TituloFinanceiro.tipo_titulo: "A Receber"})
+    db.commit()
+    assert situacoes() == ("Ativo - Inadimplente",) * 2, "o mesmo título, se fosse uma dívida dele, contaria"
 
 
 def test_e06a_evento_cancelado_nao_manda_usar_um_link_que_a_pessoa_nao_tem(client, auth_headers, db, monkeypatch, exercicio_financeiro_aberto):
@@ -504,6 +545,23 @@ def test_e07a_um_pagamento_gera_no_maximo_um_reembolso(client, auth_headers, db,
     segundo = _cancelar_pelo_link(client, insc["token_cancelamento"])  # e a pessoa desiste de novo, pelo mesmo link
     reembolsos = _reembolsos_de(db, id_titulo)
     assert len(reembolsos) <= 1, "um pagamento de R$ 80 gerou mais de um título de reembolso"
+
+
+def test_e07a_evento_cancelado_inscricao_reativada_e_link_de_novo_nao_dobram_a_devolucao(client, auth_headers, db, exercicio_financeiro_aberto):
+    """Aqui a inscrição volta sem cobrança nova (o evento está cancelado): só a conferência da devolução que já existe impede a segunda."""
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    insc = _inscrever(client, id_evento).json()
+    id_titulo = _insc(db, insc["id_inscricao"]).id_titulo
+    _baixar(client, auth_headers, id_titulo, 100, caixa)
+    assert _cancelar_pelo_link(client, insc["token_cancelamento"]).status_code == 200
+    r = client.post(f"/api/eventos/{id_evento}/status", json={"status": "Cancelado", "motivo": "Chuva forte"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    _mudar_status(client, auth_headers, insc["id_inscricao"], PRE_INSCRITO)
+    assert _insc(db, insc["id_inscricao"]).id_titulo == id_titulo
+    de_novo = _cancelar_pelo_link(client, insc["token_cancelamento"])
+    assert de_novo.status_code == 200 and de_novo.json()["reembolso"] is None, de_novo.text
+    assert [d[2:] for d in _reembolsos_de(db, id_titulo)] == [("Pendente", "100.00")], "um pagamento de R$ 100 gerou mais de uma devolução"
 
 
 def test_e07b_vincular_cobranca_nao_aceita_titulo_que_nao_e_da_inscricao(client, auth_headers, db, exercicio_financeiro_aberto):
