@@ -1132,9 +1132,11 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     }
     await verNaTela(page, info, 'reajuste vazio: recusado', cartao)
 
-    // reajuste: a nova vigência tem que começar DEPOIS da atual (o servidor recusa data de ontem)
+    // reajuste: a nova vigência tem que começar DEPOIS da atual, que é o dia 1 do mês em que o plano foi cadastrado
     await reajuste.getByPlaceholder('Novo valor').fill(paraCampo(REAJUSTADO))
-    await reajuste.locator('input[type="date"]').fill(diaEmBelem(-1).iso)
+    await reajuste
+      .locator('input[type="date"]')
+      .fill(`${diaEmBelem(0).iso.slice(0, 7)}-01`)
     await reajuste.getByPlaceholder('Motivo do reajuste').fill('ab')
     await confirmar.click()
     await expect(
