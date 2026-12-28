@@ -2856,6 +2856,19 @@ async function lerExercicios(page: Page): Promise<ExercicioLido[]> {
 
 const cartaoDoExercicio = (page: Page, ano: number) =>
   cartoes(page).filter({ hasText: new RegExp(`Exercício ${ano} \\(`) })
+/** Clica em Fechar no cartão do ano e confirma na pergunta, que diz o ano e que não há volta. */
+async function fecharExercicio(page: Page, ano: number): Promise<void> {
+  await cartaoDoExercicio(page, ano)
+    .getByRole('button', { name: 'Fechar', exact: true })
+    .click()
+  const janela = page.getByRole('alertdialog')
+  await expect(janela).toContainText(
+    `Nenhum lançamento com data de ${ano} será mais aceito`,
+  )
+  await janela
+    .getByRole('button', { name: `Fechar o exercício de ${ano}` })
+    .click()
+}
 const formularioDeExercicio = (page: Page) =>
   page.locator('form').filter({
     has: page.getByRole('button', { name: 'Abrir', exact: true }),
@@ -2943,10 +2956,16 @@ test('exercício: ano inválido, ano distante do aberto e ano repetido são recu
     )
     exercicios = await lerExercicios(page)
   }
-  const aberto = exercicios.find((e) => e.status === 'Aberto')
-  if (!aberto) throw new Error('não há exercício aberto')
-  const anoAberto = aberto.ano
-  const anoSeguinte = Math.max(...exercicios.map((e) => e.ano)) + 1
+  const abertos = exercicios
+    .filter((e) => e.status === 'Aberto')
+    .map((e) => e.ano)
+  if (abertos.length === 0) throw new Error('não há exercício aberto')
+  const anoAberto = Math.min(...abertos)
+  // na virada do ano o seguinte já pode estar aberto (o roteiro v5.4e-02 o abre de outubro a dezembro): então a recusa é a dos dois abertos
+  const seguinteJaAberto = abertos.length > 1
+  const anoSeguinte = seguinteJaAberto
+    ? Math.max(...abertos)
+    : Math.max(...exercicios.map((e) => e.ano)) + 1
 
   // recusas da tela: ano vazio, antes de 2000 e depois de 2200
   const formulario = formularioDeExercicio(page)
@@ -2965,8 +2984,12 @@ test('exercício: ano inválido, ano distante do aberto e ano repetido são recu
   await ver(page, info, 'exercicio com ano invalido: recusado')
 
   // recusas do servidor: junto com o aberto só pode ficar o ano vizinho dele; e cada ano tem um exercício só
-  const distante = `Já existe um exercício aberto (${anoAberto}). Junto com ele só pode ficar aberto o ano vizinho, na virada do ano.`
-  const repetido = 'Já existe um exercício cadastrado para este ano.'
+  const distante = seguinteJaAberto
+    ? `Já existem dois exercícios abertos (${anoAberto} e ${anoSeguinte}). Feche o mais antigo antes de abrir outro.`
+    : `Já existe um exercício aberto (${anoAberto}). Junto com ele só pode ficar aberto o ano vizinho, na virada do ano.`
+  const repetido = seguinteJaAberto
+    ? distante
+    : 'Já existe um exercício cadastrado para este ano.'
   for (const [tentativa, mensagem] of [
     [String(anoAberto), repetido],
     [String(anoSeguinte + 1), distante],
@@ -3015,10 +3038,7 @@ test('exercício: ano inválido, ano distante do aberto e ano repetido são recu
     page,
     'POST',
     /^\/api\/exercicios\/\d+\/fechar$/,
-    () =>
-      cartaoDoExercicio(page, anoAberto)
-        .getByRole('button', { name: 'Fechar', exact: true })
-        .click(),
+    () => fecharExercicio(page, anoAberto),
   )
   expect(fechou.status).toBe(200)
   const idFechado = Number(
@@ -3040,10 +3060,7 @@ test('exercício: ano inválido, ano distante do aberto e ano repetido são recu
   await ver(page, info, 'exercicio fechado: sem botao de fechar')
 
   // recusa: fechar de novo (a aba parada)
-  await outra
-    .getByRole('button', { name: 'Fechar', exact: true })
-    .first()
-    .click()
+  await fecharExercicio(outra, anoAberto)
   await expect(outra.getByText('Este exercício já está fechado.')).toBeVisible()
   await ver(outra, info, 'fechar um exercicio ja fechado: recusado')
   expect(vigiaOutra.problemas()).toEqual([])
@@ -3132,14 +3149,17 @@ test('exercício: ano inválido, ano distante do aberto e ano repetido são recu
       .filter({ hasText: 'Já existe um exercício cadastrado para este ano.' }),
   ).toBeVisible()
   await ver(page, info, 'reabrir o mesmo ano: recusado')
-  const novo = await abrirExercicio(page, String(anoSeguinte))
-  expect(novo.status, JSON.stringify(novo.corpo)).toBe(200)
-  const idNovo = novo.corpo.id_exercicio
-  await expect(formularioDeExercicio(page)).toHaveCount(0)
+  let idNovo = 0
+  if (!seguinteJaAberto) {
+    const novo = await abrirExercicio(page, String(anoSeguinte))
+    expect(novo.status, JSON.stringify(novo.corpo)).toBe(200)
+    idNovo = novo.corpo.id_exercicio
+    await expect(formularioDeExercicio(page)).toHaveCount(0)
+    await expect(cartaoDoExercicio(page, anoSeguinte)).toContainText(
+      `Aberto em ${hoje.br}`,
+    )
+  }
   await expect(cartaoDoExercicio(page, anoSeguinte)).toContainText('(Aberto)')
-  await expect(cartaoDoExercicio(page, anoSeguinte)).toContainText(
-    `Aberto em ${hoje.br}`,
-  )
   await expect(cartaoDoExercicio(page, anoAberto)).toContainText('(Fechado)')
   await ver(page, info, 'exercicio do ano seguinte aberto, o anterior fechado')
 
@@ -3193,7 +3213,9 @@ test('exercício: ano inválido, ano distante do aberto e ano repetido são recu
     'exercicios_contabeis',
     [
       { acao: 'FECHAMENTO', registro: idFechado, quem: TESOUREIRO },
-      { acao: 'ABERTURA', registro: idNovo, quem: TESOUREIRO },
+      ...(idNovo
+        ? [{ acao: 'ABERTURA', registro: idNovo, quem: TESOUREIRO }]
+        : []),
     ],
     'auditoria: fechamento e abertura de exercicio',
   )
@@ -3203,7 +3225,7 @@ test('exercício: ano inválido, ano distante do aberto e ano repetido são recu
   expect(
     depois - (antes.exercicios_contabeis ?? 0),
     'só o fechamento e a abertura deixam registro (e a recuperação, se foi preciso)',
-  ).toBe(2 + recuperou)
+  ).toBe((idNovo ? 2 : 1) + recuperou)
   expect(vigia.problemas()).toEqual([])
 })
 

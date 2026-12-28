@@ -254,7 +254,11 @@ const PAGO: Record<ChaveTitulo, number> = {
   D: 40_000,
   E: 250_025,
 }
-const COMPETENCIA_ANTIGA = '2025-03-10'
+// 10 de março do ano em curso (do anterior, até abril): cada lançamento entra no exercício do ano da data dele, que tem de estar aberto
+const ANO_DA_COMPETENCIA =
+  Number(diaEmBelem(0).slice(0, 4)) -
+  (Number(diaEmBelem(0).slice(5, 7)) > 4 ? 0 : 1)
+const COMPETENCIA_ANTIGA = `${ANO_DA_COMPETENCIA}-03-10`
 
 // A alçada do robô: valores altos e fora do comum, para nenhuma solicitação de outro roteiro cair na faixa dela. O teto termina em múltiplo de
 // 10 centavos para o limite inferior (teto x 0,9, `PERCENTUAL_ALERTA_FRACIONAMENTO` = 10) ser um número inteiro de centavos.
@@ -469,10 +473,26 @@ const saldoAtv = (): number =>
     0,
   )
 const PERIODOS = [
-  { nome: 'tudo (2025 até amanhã)', de: '2025-01-01', ate: amanha() },
-  { nome: 'março de 2025', de: '2025-03-01', ate: '2025-03-31' },
-  { nome: 'antes do lançamento antigo', de: '2025-01-01', ate: '2025-03-09' },
-  { nome: 'depois do lançamento antigo', de: '2025-03-11', ate: amanha() },
+  {
+    nome: `tudo (${ANO_DA_COMPETENCIA} até amanhã)`,
+    de: `${ANO_DA_COMPETENCIA}-01-01`,
+    ate: amanha(),
+  },
+  {
+    nome: `março de ${ANO_DA_COMPETENCIA}`,
+    de: `${ANO_DA_COMPETENCIA}-03-01`,
+    ate: `${ANO_DA_COMPETENCIA}-03-31`,
+  },
+  {
+    nome: 'antes do lançamento antigo',
+    de: `${ANO_DA_COMPETENCIA}-01-01`,
+    ate: `${ANO_DA_COMPETENCIA}-03-09`,
+  },
+  {
+    nome: 'depois do lançamento antigo',
+    de: `${ANO_DA_COMPETENCIA}-03-11`,
+    ate: amanha(),
+  },
 ]
 
 // ------------------------------------------------------------------------------------------------------------------------------ ajudas de tela
@@ -1527,7 +1547,7 @@ test('3. as baixas A, B e C: campos vazios, valor a mais e falta de comprovante 
   )
   await ver(page, info, 'titulo A pago')
 
-  // ---- B (a receber, R$ 1.234,56) com competência de 10/03/2025: cai no período de março de 2025
+  // ---- B (a receber, R$ 1.234,56) com a competência antiga (10 de março): cai no período de março
   await baixarComSucesso(page, 'B', COMPETENCIA_ANTIGA, false)
   const cartaoB = cartao(page, TITULOS.B.descricao)
   await expect(cartaoB).toContainText('Pago')
@@ -2288,9 +2308,9 @@ test('10. os alertas seguem os dados: o mês é o da gravação (não o da compe
   const vigia = vigiar(page)
   await entrar(page, 'presidente')
 
-  // ---- o mês de março de 2025 (competência da baixa B) e o mês seguinte ao de hoje não têm nenhum alerta do robô: vale o dia em que foi gravado
+  // ---- o mês de março (competência da baixa B) e o mês seguinte ao de hoje não têm nenhum alerta do robô: vale o dia em que foi gravado
   for (const mes of [
-    '2025-03',
+    COMPETENCIA_ANTIGA.slice(0, 7),
     somarDias(`${estado.mes}-15`, 40).slice(0, 7),
   ]) {
     const { lista, sec } = await lerPadroes(page, mes)
@@ -2883,7 +2903,7 @@ test('13. Balancete, Receitas x despesas (por conta e por centro de custo), Por 
   expect(extrato.saldoAtual, 'extrato: saldo atual = o que o livro diz').toBe(
     saldoAtv(),
   )
-  // a data de competência 10/03/2025 tem de aparecer como 10/03/2025 (a tela de Razão a mostra assim)
+  // a data de competência (10 de março) tem de aparecer como 10/03 (a tela de Razão a mostra assim)
   const antigo = extrato.movimentos.find(
     (m) => m.tipo === 'Debito' && m.valor === TITULOS.B.valor,
   )
