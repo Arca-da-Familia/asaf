@@ -218,6 +218,7 @@ test('o Secretário não dá nível maior pela API: a mesma recusa para o que ex
   })
 
   await page.goto('/associados')
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
   await ver(page, info, 'a pessoa cadastrada pelo secretario, ainda sem acesso')
   expect(vigia.problemas()).toEqual([])
 })

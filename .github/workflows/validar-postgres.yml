@@ -24,6 +24,9 @@ jobs:
       fail-fast: false
       matrix:
         postgres: ["18"]
+        # 4 grupos ao mesmo tempo, cada um com o seu Postgres (28/12/2026: num bloco só levava de 15 a 24 minutos). Juntos rodam todos os arquivos.
+        # A suíte inteira num banco só, na ordem, continua no `deploy-api.yml`, antes de publicar.
+        grupo: [0, 1, 2, 3]
     services:
       postgres:
         image: postgres:${{ matrix.postgres }}
@@ -72,5 +75,11 @@ jobs:
           alembic downgrade -1
           alembic upgrade head
           alembic check
-      - name: Suíte completa contra Postgres
-        run: python -m pytest tests/ -q -p no:warnings
+      - name: Suíte completa contra Postgres (este grupo)
+        env:
+          GRUPO: ${{ matrix.grupo }}
+        run: |
+          find tests -name "test_*.py" | LC_ALL=C sort | awk -v g="$GRUPO" 'NR % 4 == g' > grupo.txt
+          test -s grupo.txt
+          echo "$(wc -l < grupo.txt) de $(find tests -name 'test_*.py' | wc -l) arquivos neste grupo"
+          xargs python -m pytest -q -p no:warnings < grupo.txt

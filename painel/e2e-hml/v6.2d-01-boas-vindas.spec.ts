@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 
 import {
+  abrirProposta,
   API_HML,
   cpfValido,
   entrar,
@@ -60,9 +61,7 @@ test('aprovar a filiação registra as boas-vindas na Auditoria', async ({
 
   await entrar(page, 'presidente')
   await page.goto('/associados/propostas')
-  const item = page.getByRole('listitem', {
-    name: `Proposta de ${CANDIDATO.nome_completo}`,
-  })
+  const item = await abrirProposta(page, CANDIDATO.nome_completo)
   await item
     .getByRole('button', { name: 'Marcar documentação conferida' })
     .click()
@@ -79,9 +78,7 @@ test('aprovar a filiação registra as boas-vindas na Auditoria', async ({
   const token = await comToken(page)
   await entrar(page, 'presidente')
   await page.goto('/associados/propostas')
-  const liberado = page.getByRole('listitem', {
-    name: `Proposta de ${CANDIDATO.nome_completo}`,
-  })
+  const liberado = await abrirProposta(page, CANDIDATO.nome_completo)
   await liberado.getByRole('button', { name: 'Aprovar e efetivar' }).click()
   await liberado.getByRole('button', { name: 'Efetivar associado' }).click()
   await expect(liberado.getByText('Aprovada', { exact: true })).toBeVisible()
