@@ -223,3 +223,29 @@ associados raramente estão todos clicando no mesmo instante; o que custa é a A
 é o maior degrau: o B2s só entra se a revisão trimestral mostrar que o B1ms não dá conta (seção 11.1), e ela avisa antes. Até 500 associados com o banco
 B1ms, a conta fica dentro do teto de US$ 100/mês da FASE 8; com o B2s, passa dele, e é decisão da Diretoria. Os pedidos à API (cota grátis de 2 milhões por
 mês, depois US$ 0,40 por milhão) e os arquivos custam centavos nessa escala.
+
+## 12. Registrar os cargos pela primeira vez (Diretoria e Conselho Fiscal)
+
+Quando: uma vez só, na produção, antes de a Diretoria começar a usar o sistema. Enquanto nenhum Presidente ou Secretário tiver entrado em exercício, quem
+registra os mandatos é quem cuida dos acessos (o administrador). **No instante em que o primeiro deles entra em exercício, o administrador deixa de
+registrar**, e daí em diante só registram o Presidente e o 1º Secretário (o 2º, quando não há 1º). Ninguém registra o próprio mandato. Por isso a ordem importa:
+
+1. **Antes de tudo:** tenha a ata de posse à mão e confira, em **Governança > Mandatos** (desmarque "Só vigentes"), que ainda não há mandato registrado.
+2. **Dê acesso** ao 1º Secretário, ao Presidente e aos demais (**Associados > Conceder acesso**). Peça ao **1º Secretário** que entre, troque a senha
+   provisória e cadastre o segundo passo do login. Só siga quando ele confirmar que conseguiu.
+3. **O administrador registra**, em **Governança > Mandatos > Registrar mandato**: o 1º e o 2º Vice-Presidente, o 1º e o 2º Tesoureiro e os três do Conselho
+   Fiscal. Confira nome, cargo e data de cada um.
+4. **Por último, o administrador registra o 1º Secretário.** A tela avisa que ele vai deixar de registrar; confira o nome antes de confirmar.
+5. **O 1º Secretário entra e registra, no mesmo dia,** o Presidente e o 2º Secretário. O Presidente cadastra o segundo passo quando entrar.
+
+Se o administrador for o próprio 1º Secretário, troque os papéis: o último que ele registra é o Presidente (com o acesso e o segundo passo já prontos), e o
+Presidente registra os dois Secretários. O 2º Secretário nunca é o primeiro dos três.
+
+Posse marcada para uma data que ainda vai chegar: o administrador segue registrando até essa data; o que ele não pode registrar (o próprio mandato) fica para
+o dia da posse, com o 1º Secretário ou o Presidente.
+
+**Como conferir:** a tela Mandatos mostra os dez cargos como "Vigente", com um só Presidente; o 1º Secretário e o Presidente veem o botão "Registrar mandato", e
+o administrador sem cargo não vê. A página **/diretoria/** do site mostra os nomes em 15 a 30 minutos.
+
+**Se algo saiu errado:** pessoa ou data errada, o Presidente ou o 1º Secretário em exercício encerra o mandato e registra de novo (o do Presidente só se encerra
+com quem assume no mesmo ato). Se ninguém com cargo conseguir entrar, não tente outro caminho: peça ajuda técnica.
