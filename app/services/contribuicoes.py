@@ -178,6 +178,7 @@ def _gravar_titulo_de_contribuicao(db: Session, cancelado: Optional[TituloFinanc
 
 def gerar_cobranca_bloco(
     db: Session, *, id_associado: int, id_plano_contribuicao: int, competencia_inicio: str, id_usuario: Optional[int] = None,
+    ip_origem: Optional[str] = None,
 ) -> TituloFinanceiro:
     """v3.2.3 - gera UM título cobrindo o bloco inteiro (semestre/ano) com o desconto da campanha
     vigente no mês-gatilho pedido - um PIX, um pagamento, um recibo (decisão do usuário: nunca um
@@ -249,7 +250,15 @@ def gerar_cobranca_bloco(
         competencia=competencia_inicio, competencia_fim=competencia_fim,
         id_campanha_desconto_antecipado=campanha.id_campanha,
     )
-    db.commit()
+    db.flush()
+    registrar_auditoria(  # na mesma transação do título, como em `gerar_cobrancas`: nunca um sem o outro
+        db, db.get(Usuario, id_usuario) if id_usuario else None, "titulos_financeiros", "GERACAO_COBRANCA_BLOCO", id_registro_afetado=titulo.id_titulo,
+        dados_depois={
+            "id_associado": titulo.id_associado, "competencia": titulo.competencia,
+            "competencia_fim": titulo.competencia_fim, "valor_original": str(titulo.valor_original),
+        },
+        ip_origem=ip_origem,
+    )
     db.refresh(titulo)
     return titulo
 

@@ -13,6 +13,7 @@ import {
 import {
   arrumarPlanosAtivos,
   autorizacaoDaSessao,
+  garantirExercicio,
   cadastrarPelaTela,
   campo,
   cpfValido,
@@ -1014,13 +1015,16 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     const vigia = vigiar(page)
     const a = exigirApoio()
     await entrarNoFinanceiro(page, 'tesoureiro')
-    // v9.6a: um plano ativo por categoria e forma de pagamento - os "Efetivo mensal" das rodadas anteriores são desativados antes do desta
-    await arrumarPlanosAtivos(
+    const autorizacao = await autorizacaoDaSessao(
       page,
-      await autorizacaoDaSessao(page, '/financeiro/planos-contribuicao'),
-      'Efetivo',
-      'Mensal',
+      '/financeiro/planos-contribuicao',
     )
+    // v9.6a: um plano ativo por categoria e forma de pagamento - os "Efetivo mensal" das rodadas anteriores são desativados antes do desta
+    await arrumarPlanosAtivos(page, autorizacao, 'Efetivo', 'Mensal')
+    // a receita das competências C1 e CB é reconhecida no exercício do ano de cada uma
+    for (const ano of new Set([C1, CB].map((c) => Number(c.slice(0, 4))))) {
+      await garantirExercicio(page, autorizacao, ano)
+    }
     await page.goto('/financeiro/planos-contribuicao')
     await expect(
       page.getByRole('heading', { name: 'Planos de Contribuição', level: 1 }),
@@ -3383,6 +3387,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
   const BANCO = `Banco da conciliação de teste do robô ${ETIQUETA}`
   const vencimento = diaEmBelem(2)
   const competenciaAtual = competenciaDaqui(0)
+  const competenciaEncerrada = competenciaDaqui(-1)
   let conta: Conta | undefined
   let idContaFinanceira = 0
   let idTitulo = 0
@@ -3711,7 +3716,13 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const saldoDoExtrato = form.getByPlaceholder('Saldo do extrato (R$)')
     const alerta = (texto: string) =>
       form.getByRole('alert').filter({ hasText: texto })
-    await expect(competencia).toHaveValue(competenciaAtual)
+    // a tela propõe o último mês encerrado; no mês corrente (o dos lançamentos desta rodada) ela pergunta antes, dizendo o que trava
+    await expect(competencia).toHaveValue(competenciaEncerrada)
+    const janela = page.getByRole('alertdialog')
+    const fecharMesCorrente = async () => {
+      await fechar.click()
+      await janela.getByRole('button', { name: 'Fechar mesmo assim' }).click()
+    }
 
     // recusa 1: sem conta financeira; recusa 2: competência fora do formato
     await fechar.click()
@@ -3730,12 +3741,19 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
       contaDoBanco.descricao,
     )
 
+    await fechar.click()
+    await expect(janela).toContainText(contaDoBanco.descricao)
+    await expect(janela).toContainText('não dá para reabrir o mês')
+    await ver(page, info, 'fechar o mes corrente: a tela pergunta antes')
+    await janela.getByRole('button', { name: 'Cancelar' }).click()
+    await expect(janela).toHaveCount(0)
+
     // recusa 3: o extrato diz R$ 300,00 e o sistema tem R$ 321,09 (diferença de R$ 21,09)
     await saldoDoExtrato.fill('300.00')
     const abaixo = await disparar(
       page,
       chamada('POST', '/api/fechamentos-mensais/'),
-      () => fechar.click(),
+      fecharMesCorrente,
     )
     expect(abaixo.status, resumo(abaixo)).toBe(400)
     await expect(
@@ -3755,7 +3773,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const acima = await disparar(
       page,
       chamada('POST', '/api/fechamentos-mensais/'),
-      () => fechar.click(),
+      fecharMesCorrente,
     )
     expect(acima.status, resumo(acima)).toBe(400)
     await expect(
@@ -3774,7 +3792,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const certo = await disparar(
       page,
       chamada('POST', '/api/fechamentos-mensais/'),
-      () => fechar.click(),
+      fecharMesCorrente,
     )
     exigirOk(certo, 'fechar o mês com o saldo exato')
     const fechamento = dadosDe<{
@@ -3796,7 +3814,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const denovo = await disparar(
       page,
       chamada('POST', '/api/fechamentos-mensais/'),
-      () => fechar.click(),
+      fecharMesCorrente,
     )
     expect(denovo.status, resumo(denovo)).toBe(400)
     await expect(
