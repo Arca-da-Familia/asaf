@@ -140,7 +140,7 @@ Para atualizar a tabela: `az keyvault secret list --vault-name kv-asaf-arca --qu
 | Monitorar o site (está no ar?) | a cada 15 min | confere site, painel, API e `/health`; abre e fecha o aviso |
 | Tarefa Diária (lembretes de mensalidade por e-mail) | todo dia, 12:00 | lembretes de mensalidade |
 | Tarefa Periódica (expira promoções de lista de espera vencidas) | a cada 15 min | vagas, prazos de atendimento, retenção de dados, avisos agendados e por e-mail |
-| Tarefa Periódica (fecha financeiramente eventos encerrados) | todo dia, 06:00 | fecha os eventos encerrados |
+| Tarefa Periódica (fecha financeiramente eventos encerrados) | todo dia, 06:00 | fecha os eventos encerrados e refaz o fechamento quando a tesouraria registra algo depois |
 | Tarefa Mensal (cobrança do mês + contas a pagar recorrentes) | dia 1, 09:00 | rotina financeira do mês |
 | Réplicas da API em dia de evento | a cada 3 horas | sobe o mínimo de cópias da API em dia de evento |
 | Sincronizar site com o sistema | a cada 15 min | republica o site quando o conteúdo muda |
