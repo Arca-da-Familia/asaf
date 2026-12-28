@@ -60,32 +60,36 @@ let solicitantesEscolhidos = false
 test.beforeEach(async ({ page }) => {
   if (solicitantesEscolhidos) return
   await entrar(page, 'presidente')
+  // a situação gravada na ficha só muda com movimento financeiro: quem passou da tolerância sem pagar ainda aparece "Em Dia" na lista. Quem
+  // decide é a situação calculada na hora.
+  type Candidato = { id_associado: number; nome_completo: string }
   const emDia: string[] = []
-  for (const nome of CANDIDATOS_A_SOLICITANTE) {
+  const juntarSeEmDia = async (a: Candidato) => {
+    if (emDia.length === 2 || emDia.includes(a.nome_completo)) return
     const r = await chamarApi(
       page,
       'GET',
-      `/api/associados/?busca=${encodeURIComponent(nome)}&situacao=${encodeURIComponent('Ativo - Em Dia')}`,
+      `/api/associados/${a.id_associado}/categoria-calculada`,
     )
-    const lista = r.json as
-      { nome_completo: string }[] | { itens: { nome_completo: string }[] }
-    const itens = Array.isArray(lista) ? lista : lista.itens
-    if (itens.some((a) => a.nome_completo === nome)) emDia.push(nome)
-    if (emDia.length === 2) break
+    const situacao = r.json as { categoria_calculada_agora: string }
+    if (situacao.categoria_calculada_agora === 'Ativo - Em Dia')
+      emDia.push(a.nome_completo)
   }
+  const listar = async (filtro: string) =>
+    (
+      await chamarApi(
+        page,
+        'GET',
+        `/api/associados/?situacao=${encodeURIComponent('Ativo - Em Dia')}&${filtro}`,
+      )
+    ).json as Candidato[]
+  for (const nome of CANDIDATOS_A_SOLICITANTE)
+    for (const a of await listar(`busca=${encodeURIComponent(nome)}`))
+      if (a.nome_completo === nome) await juntarSeEmDia(a)
   // nenhum (ou só um) dos do povoamento em dia: qualquer associado em dia da homologação serve (é tudo inventado)
-  if (emDia.length < 2) {
-    const r = await chamarApi(
-      page,
-      'GET',
-      `/api/associados/?situacao=${encodeURIComponent('Ativo - Em Dia')}&pagina=1&por_pagina=25`,
-    )
-    // a lista vem como lista simples, também com `pagina` (o total sai de /api/associados/resumo)
-    const itens = r.json as { nome_completo: string }[]
-    for (const a of itens)
-      if (emDia.length < 2 && !emDia.includes(a.nome_completo))
-        emDia.push(a.nome_completo)
-  }
+  for (let pagina = 1; emDia.length < 2 && pagina <= 8; pagina += 1)
+    for (const a of await listar(`pagina=${pagina}&por_pagina=25`))
+      await juntarSeEmDia(a)
   expect(
     emDia.length,
     `dois associados de teste em dia para reservar (achados: ${emDia.join(', ') || 'nenhum'})`,
