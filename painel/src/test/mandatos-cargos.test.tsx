@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -19,6 +19,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   listarMandatos: vi.fn(),
   listarMandatosVencendo: vi.fn(),
   listarConflitosInteresse: vi.fn(),
+  criarMandato: vi.fn(),
   encerrarMandato: vi.fn(),
   obterFotoDaDiretoria: vi.fn(),
 }))
@@ -36,6 +37,7 @@ const mandato = (id: number, idAssociado: number, cargo: string) => ({
   vigente: true,
 })
 const NOMES = ['Ana de Teste', 'Bruno de Teste', 'Carla de Teste']
+const SEM_ACESSO = 'Carla de Teste'
 
 function comPermissoes(permissoes: string[]) {
   vi.mocked(api.me).mockResolvedValue({
@@ -77,6 +79,7 @@ beforeEach(() => {
     NOMES.map((nome_completo, i) => ({
       id_associado: i + 1,
       nome_completo,
+      tem_acesso: nome_completo !== SEM_ACESSO,
     })) as Awaited<ReturnType<typeof api.listarAssociados>>,
   )
   vi.mocked(api.listarOpcoesCatalogo).mockResolvedValue([])
@@ -226,5 +229,160 @@ describe('encerrar o mandato do Presidente', () => {
     expect(
       vi.mocked(api.encerrarMandato).mock.calls[0]![1].quem_assume,
     ).toBeUndefined()
+  })
+})
+
+describe('antes de registrar, a tela avisa quem vai deixar de poder registrar', () => {
+  const opcao = (codigo: string, rotulo: string) => ({ codigo, rotulo })
+
+  /** Preenche "Registrar mandato" e envia; `quemUsa` é o cargo de quem está na tela (a ficha 9), se tiver. */
+  async function registrar(d: {
+    quemUsa?: string
+    outros?: ReturnType<typeof mandato>[]
+    associado?: string
+    orgao?: string
+    cargo: string
+    inicio?: string
+    fim?: string
+  }) {
+    vi.mocked(api.listarMandatos).mockResolvedValue([
+      ...(d.quemUsa ? [mandato(8, 9, d.quemUsa)] : []),
+      ...(d.outros ?? []),
+    ])
+    vi.mocked(api.listarOpcoesCatalogo).mockImplementation(
+      async (chave) =>
+        (chave === 'orgao_direcao'
+          ? [
+              opcao('DIRETORIA_EXECUTIVA', 'Diretoria Executiva'),
+              opcao('CONSELHO_FISCAL', 'Conselho Fiscal'),
+            ]
+          : [
+              opcao('PRESIDENTE', 'Presidente'),
+              opcao('SECRETARIO', '1º Secretário'),
+              opcao('VICE_SECRETARIO', '2º Secretário'),
+              opcao('TESOUREIRO', '1º Tesoureiro'),
+            ]) as Awaited<ReturnType<typeof api.listarOpcoesCatalogo>>,
+    )
+    vi.mocked(api.criarMandato).mockResolvedValue(mandato(20, 2, d.cargo))
+    const u = userEvent.setup()
+    abrir()
+    await u.click(
+      await screen.findByRole('button', { name: 'Registrar mandato' }),
+    )
+    await screen.findByRole('option', { name: 'Bruno de Teste' })
+    await screen.findByRole('option', { name: 'Diretoria Executiva' })
+    await screen.findByRole('option', { name: '1º Tesoureiro' })
+    await u.selectOptions(
+      screen.getByLabelText('Associado'),
+      d.associado ?? 'Bruno de Teste',
+    )
+    await u.selectOptions(
+      screen.getByLabelText('Órgão'),
+      d.orgao ?? 'DIRETORIA_EXECUTIVA',
+    )
+    await u.selectOptions(screen.getByLabelText('Cargo'), d.cargo)
+    const datas = document.querySelectorAll('input[type="date"]')
+    await u.type(datas[0]!, d.inicio ?? '2026-01-15')
+    if (d.fim) await u.type(datas[1]!, d.fim)
+    await u.click(screen.getByRole('button', { name: 'Registrar mandato' }))
+    return u
+  }
+
+  it.each([
+    ['PRESIDENTE', 'Presidente'],
+    ['SECRETARIO', '1º Secretário'],
+    ['VICE_SECRETARIO', '2º Secretário'],
+  ])(
+    'na primeira carga, %s: diz quem passa a registrar e a ordem certa; só registra depois do sim',
+    async (cargo) => {
+      const u = await registrar({ cargo })
+      const aviso = await screen.findByRole('alertdialog')
+      expect(aviso).toHaveTextContent('Você vai deixar de registrar mandatos')
+      expect(aviso).toHaveTextContent(
+        'A partir deste registro, quem registra e encerra mandatos é Bruno de Teste, e você deixa de poder.',
+      )
+      expect(aviso).toHaveTextContent(
+        'primeiro os Vice-Presidentes, os Tesoureiros e o Conselho Fiscal; por último, o 1º Secretário',
+      )
+      expect(aviso).toHaveTextContent('cadastrou o segundo passo')
+      expect(api.criarMandato).not.toHaveBeenCalled()
+
+      await u.click(within(aviso).getByRole('button', { name: 'Cancelar' }))
+      expect(screen.queryByRole('alertdialog')).toBeNull()
+      expect(api.criarMandato).not.toHaveBeenCalled()
+      // cancelar não perde o que foi preenchido
+      expect(screen.getByLabelText('Cargo')).toHaveValue(cargo)
+
+      await u.click(screen.getByRole('button', { name: 'Registrar mandato' }))
+      await u.click(
+        await screen.findByRole('button', { name: 'Registrar mesmo assim' }),
+      )
+      await waitFor(() => expect(api.criarMandato).toHaveBeenCalledTimes(1))
+      expect(vi.mocked(api.criarMandato).mock.calls[0]![0]).toMatchObject({
+        id_associado: 2,
+        cargo_codigo: cargo,
+      })
+    },
+  )
+
+  it('se a pessoa escolhida não tem acesso, diz que ninguém mais poderia registrar e o que fazer antes', async () => {
+    await registrar({ cargo: 'SECRETARIO', associado: SEM_ACESSO })
+    const aviso = await screen.findByRole('alertdialog')
+    expect(aviso).toHaveTextContent('Ninguém mais poderia registrar mandatos')
+    expect(aviso).toHaveTextContent(
+      'Carla de Teste ainda não tem acesso ao sistema',
+    )
+    expect(aviso).toHaveTextContent('Conceder acesso')
+    expect(api.criarMandato).not.toHaveBeenCalled()
+  })
+
+  it('posse marcada para depois: avisa desde que dia', async () => {
+    await registrar({ cargo: 'SECRETARIO', inicio: '2099-01-01' })
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent(
+      'A partir de 01/01/2099, quem registra e encerra mandatos é Bruno de Teste',
+    )
+  })
+
+  it('o 2º Secretário, ao registrar o 1º, deixa de poder; sem acesso, resta o Presidente em exercício', async () => {
+    await registrar({
+      quemUsa: 'VICE_SECRETARIO',
+      outros: [mandato(1, 1, 'PRESIDENTE')],
+      cargo: 'SECRETARIO',
+      associado: SEM_ACESSO,
+    })
+    const aviso = await screen.findByRole('alertdialog')
+    expect(aviso).toHaveTextContent('Você vai deixar de registrar mandatos')
+    expect(aviso).toHaveTextContent(
+      'Carla de Teste ainda não tem acesso ao sistema',
+    )
+    expect(aviso).not.toHaveTextContent('por último')
+  })
+
+  it.each([
+    ['o Presidente registra o 1º Secretário', 'PRESIDENTE', 'SECRETARIO', {}],
+    ['o 1º Secretário registra o Presidente', 'SECRETARIO', 'PRESIDENTE', {}],
+    [
+      'o 2º Secretário registra o Presidente',
+      'VICE_SECRETARIO',
+      'PRESIDENTE',
+      {},
+    ],
+    ['outro cargo na primeira carga', undefined, 'TESOUREIRO', {}],
+    [
+      'cargo de mesmo nome em outro órgão',
+      undefined,
+      'SECRETARIO',
+      { orgao: 'CONSELHO_FISCAL' },
+    ],
+    [
+      'mandato antigo, já terminado',
+      undefined,
+      'PRESIDENTE',
+      { inicio: '2018-02-01', fim: '2022-02-01' },
+    ],
+  ])('sem aviso: %s', async (_caso, quemUsa, cargo, mais) => {
+    await registrar({ quemUsa, cargo, ...mais })
+    await waitFor(() => expect(api.criarMandato).toHaveBeenCalledTimes(1))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 })

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { z } from 'zod'
 
+import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { ErroCampo, FormShell } from '@/components/forms/FormShell'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { FotoDaDiretoria } from '@/components/mandatos/FotoDaDiretoria'
@@ -19,6 +20,7 @@ import {
   type AssociadoListagem,
   type Mandato,
 } from '@/lib/api'
+import { hojeParaCampoDeData } from '@/lib/atendimentos'
 import { formatarData, formatarDia } from '@/lib/datas'
 import {
   declaracaoConflitoCriarSchema,
@@ -40,6 +42,97 @@ const VICE_PRESIDENTES = ['VICE_PRESIDENTE', 'VICE_PRESIDENTE_2']
 function daPresidencia(m: Mandato) {
   return (
     m.orgao_codigo === 'DIRETORIA_EXECUTIVA' && m.cargo_codigo === 'PRESIDENTE'
+  )
+}
+
+type DadosDoMandato = z.infer<typeof mandatoCriarSchema>
+
+const REGISTRADORES = ['PRESIDENTE', 'SECRETARIO', 'VICE_SECRETARIO']
+
+/** Os cargos da Diretoria em exercício que registram mandatos (a mesma regra do servidor, `pode_registrar_mandatos`). */
+const registradoresEmExercicio = (mandatos: Mandato[]) =>
+  mandatos.filter(
+    (m) =>
+      m.vigente &&
+      m.orgao_codigo === 'DIRETORIA_EXECUTIVA' &&
+      REGISTRADORES.includes(m.cargo_codigo),
+  )
+
+/** Com esta posse, quem está registrando deixa de poder registrar? Acontece na primeira carga (quem registra não tem cargo) e com o 2º Secretário que
+ * registra o 1º. O mandato que já terminou é só histórico; sem a data do fim, a tela avisa por garantia. */
+function deixaDeRegistrar(
+  dados: DadosDoMandato,
+  mandatos: Mandato[],
+  idDeQuemRegistra: number | null | undefined,
+): boolean {
+  if (
+    dados.orgao_codigo !== 'DIRETORIA_EXECUTIVA' ||
+    !REGISTRADORES.includes(dados.cargo_codigo) ||
+    (dados.data_fim_previsto &&
+      dados.data_fim_previsto <= hojeParaCampoDeData())
+  )
+    return false
+  const meus = registradoresEmExercicio(mandatos)
+    .filter((m) => m.id_associado === idDeQuemRegistra)
+    .map((m) => m.cargo_codigo)
+  if (meus.length === 0) return true
+  return (
+    meus.every((c) => c === 'VICE_SECRETARIO') &&
+    dados.cargo_codigo === 'SECRETARIO'
+  )
+}
+
+function ConfirmarQuePassaAdiante({
+  dados,
+  mandatos,
+  associados,
+  onResposta,
+}: {
+  dados: DadosDoMandato
+  mandatos: Mandato[]
+  associados: AssociadoListagem[]
+  onResposta: (registrar: boolean) => void
+}) {
+  const pessoa = associados.find((a) => a.id_associado === dados.id_associado)
+  const nome = pessoa?.nome_completo ?? 'a pessoa escolhida'
+  const semAcesso = pessoa?.tem_acesso === false
+  const comCargo = registradoresEmExercicio(mandatos)
+  const temPresidente = comCargo.some((m) => m.cargo_codigo === 'PRESIDENTE')
+  const desde =
+    dados.data_inicio > hojeParaCampoDeData()
+      ? `A partir de ${formatarDia(dados.data_inicio)}`
+      : 'A partir deste registro'
+  return (
+    <ConfirmDialog
+      aberto
+      onAbertoChange={(aberto) => !aberto && onResposta(false)}
+      titulo={
+        semAcesso && !temPresidente
+          ? 'Ninguém mais poderia registrar mandatos'
+          : 'Você vai deixar de registrar mandatos'
+      }
+      descricao={
+        <>
+          {desde}, quem registra e encerra mandatos é {nome}, e você deixa de
+          poder.
+          <span className="mt-2 block">
+            {semAcesso
+              ? `${nome} ainda não tem acesso ao sistema. Cancele e, em Associados, use "Conceder acesso" antes.`
+              : `Confira se ${nome} já entrou no sistema, trocou a senha provisória e cadastrou o segundo passo do login.`}
+          </span>
+          {comCargo.length === 0 && (
+            <span className="mt-2 block">
+              A ordem certa: primeiro os Vice-Presidentes, os Tesoureiros e o
+              Conselho Fiscal; por último, o 1º Secretário (ou o Presidente, se
+              o 1º Secretário for você). Quem ficou por último entra no sistema
+              e registra os que faltam.
+            </span>
+          )}
+        </>
+      }
+      rotuloConfirmar="Registrar mesmo assim"
+      onConfirmar={() => onResposta(true)}
+    />
   )
 }
 
@@ -198,6 +291,10 @@ function BlocoMandatos({ daGovernanca }: { daGovernanca: boolean }) {
   const [avisoDaVacancia, setAvisoDaVacancia] = useState<string | null>(null)
   const [avisoDaFoto, setAvisoDaFoto] = useState(false)
   const [quemAssumiu, setQuemAssumiu] = useState<Mandato | null>(null)
+  const [aConfirmar, setAConfirmar] = useState<{
+    dados: DadosDoMandato
+    responder: (registrar: boolean) => void
+  } | null>(null)
   const { data: eu } = useMe()
   const registra = !!eu?.permissoes.includes('registrar_mandatos')
   const queryClient = useQueryClient()
@@ -237,7 +334,7 @@ function BlocoMandatos({ daGovernanca }: { daGovernanca: boolean }) {
     // Campos opcionais em branco chegam do formulário como '' (react-hook-form nunca deixa
     // undefined um input registrado) - backend espera ausência do campo (ou null), não uma
     // string vazia tentando virar data (mesmo padrão já usado em BlocoPauta::criarItemPauta).
-    mutationFn: (v: z.infer<typeof mandatoCriarSchema>) =>
+    mutationFn: (v: DadosDoMandato) =>
       criarMandato({
         ...v,
         data_fim_previsto: v.data_fim_previsto || undefined,
@@ -249,6 +346,17 @@ function BlocoMandatos({ daGovernanca }: { daGovernanca: boolean }) {
       setMostrarNovo(false)
     },
   })
+
+  async function registrarMandato(dados: DadosDoMandato) {
+    if (deixaDeRegistrar(dados, mandatos ?? [], eu?.id_associado)) {
+      const registrar = await new Promise<boolean>((responder) =>
+        setAConfirmar({ dados, responder }),
+      )
+      setAConfirmar(null)
+      if (!registrar) return
+    }
+    await criar.mutateAsync(dados)
+  }
 
   return (
     <section className="rounded-xl border border-border bg-card p-6">
@@ -293,7 +401,7 @@ function BlocoMandatos({ daGovernanca }: { daGovernanca: boolean }) {
             data_fim_previsto: '',
             ato_origem: '',
           }}
-          onSubmit={(v) => criar.mutateAsync(v)}
+          onSubmit={registrarMandato}
           className="mb-4 grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2"
         >
           {(form) => (
@@ -392,6 +500,15 @@ function BlocoMandatos({ daGovernanca }: { daGovernanca: boolean }) {
             </>
           )}
         </FormShell>
+      )}
+
+      {aConfirmar && (
+        <ConfirmarQuePassaAdiante
+          dados={aConfirmar.dados}
+          mandatos={mandatos ?? []}
+          associados={associados ?? []}
+          onResposta={aConfirmar.responder}
+        />
       )}
 
       {quemAssumiu && (
