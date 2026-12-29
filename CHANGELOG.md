@@ -21,6 +21,9 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - Na inscrição pelo site, o preço e a isenção de associado não valem: para usá-los, o associado se inscreve pelo painel ou com a secretaria.
 - A nova edição de um evento pago já nasce com a cobrança da anterior, e a tela lembra de conferir o preço.
 - O percentual padrão de devolução fica em Regras do sistema e só aceita de 0 a 100, com vírgula ou ponto.
+- O percentual de devolução de cada espaço também só aceita de 0 a 100.
+- Quem sai da lista de espera e ocupa a vaga de um evento pago recebe a cobrança da inscrição nessa hora.
+- Devolução que a ASAF ainda não pagou não conta mais como dívida do associado: não tira o voto nem muda a credencial.
 - O fechamento do evento conta tudo o que entrou e saiu das inscrições dele, com ou sem centro de custo, e é refeito se a tesouraria registrar algo depois.
 - A cobrança da inscrição mostra o número dela, para achar mais rápido.
 
