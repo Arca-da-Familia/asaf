@@ -274,7 +274,6 @@ async function pagarOQueEstaVencido(page: Page, info: TestInfo): Promise<void> {
     type: 'preparo',
     description: `contas vencidas pagas para poder votar: ${vencidos.map((t) => `#${t.id_titulo} ${t.descricao} (venceu em ${t.data_vencimento})`).join('; ')}`,
   })
-  console.log(info.annotations.at(-1)?.description)
   expect(await situacao()).toBe('Ativo - Em Dia')
 }
 
