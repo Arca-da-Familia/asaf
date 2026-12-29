@@ -5727,7 +5727,7 @@ export function inscreverAssociadoNoEvento(
 export function atualizarStatusInscricao(
   idInscricao: number,
   status: string,
-): Promise<{ mensagem: string; status: string }> {
+): Promise<{ mensagem: string; status: string; aviso?: string | null }> {
   return apiFetch(`/api/inscricoes/${idInscricao}/status`, {
     method: 'PUT',
     body: JSON.stringify({ status }),

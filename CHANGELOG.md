@@ -20,6 +20,18 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - Gerar cobranças diz quem ficou sem cobrança e por quê, e o problema de um plano não impede a cobrança dos outros.
 - Quem é readmitido volta a ser cobrado pelo resto do período, sem perder o que já tinha pago; a parcela de uma negociação paga também vira receita.
 
+## Ainda não publicado: dinheiro dos eventos
+
+- Cancelar uma inscrição que não foi paga encerra a cobrança; se a pessoa já pagou, a secretaria vê um aviso com o valor para tratar com a tesouraria.
+- Quando o evento é cancelado, as cobranças em aberto são encerradas; se ele voltar, elas voltam.
+- A isenção concedida depois da inscrição muda a cobrança que ainda não foi paga, e a tela diz o valor novo.
+- Cada pagamento gera no máximo uma devolução; se o pagamento for estornado, a devolução é ajustada ou cancelada junto.
+- Na inscrição pelo site, o preço e a isenção de associado não valem: para usá-los, o associado se inscreve pelo painel ou com a secretaria.
+- A nova edição de um evento pago já nasce com a cobrança da anterior, e a tela lembra de conferir o preço.
+- O percentual padrão de devolução fica em Regras do sistema e só aceita de 0 a 100, com vírgula ou ponto.
+- O fechamento do evento conta tudo o que entrou e saiu das inscrições dele, com ou sem centro de custo, e é refeito se a tesouraria registrar algo depois.
+- A cobrança da inscrição mostra o número dela, para achar mais rápido.
+
 ## Ainda não publicado: rotinas, lembretes e Pix
 
 - O lembrete de vencimento que não saiu no dia é enviado na rodada seguinte, uma vez só, e o texto só diz o que vale para aquela pessoa.

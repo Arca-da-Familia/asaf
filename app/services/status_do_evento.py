@@ -21,10 +21,11 @@ from app.models.eventos import (
     Evento,
     SessaoEvento,
 )
-from app.models.motores import CONFIRMADO, LISTA_DE_ESPERA, PRE_INSCRITO, Inscricao
+from app.models.financeiro import TituloFinanceiro
+from app.models.motores import AUSENTE, CONFIRMADO, LISTA_DE_ESPERA, PRE_INSCRITO, PRESENTE, Inscricao
 from app.models.pessoas import Pessoa
 from app.models.preferencias_de_comunicacao import EVENTOS
-from app.services import notificacoes, preferencias_de_comunicacao
+from app.services import notificacoes, preferencias_de_comunicacao, reembolso_cancelamento
 from app.services.fuso import ROTULO_DO_FUSO, dia_e_hora_em_belem
 from app.services.documentos_verificacao import exigir_texto_sem_dado_pessoal
 from app.services.site_publico import url_base_do_site
@@ -71,6 +72,29 @@ def evento_do_contexto(db: Session, contexto_tipo: str, id_contexto: int) -> Opt
     return None
 
 
+def evento_ja_aconteceu(evento: Evento, agora: Optional[datetime] = None) -> bool:
+    """Passou do fim do evento (ou do início, se não tem fim): não se inscreve mais por fora."""
+    fim = evento.data_hora_fim or evento.data_hora_inicio
+    return fim is not None and fim < (agora or datetime.utcnow())
+
+
+def encerrado_para_o_inscrito(evento: Evento) -> bool:
+    """Depois que o evento aconteceu, o link do e-mail não cancela nem confirma mais nada: a página e o servidor usam esta mesma conta. O evento que a ASAF cancelou não aconteceu:
+    quem pagou pode usar o link para receber de volta mesmo depois da data."""
+    if evento.status == STATUS_EVENTO_CANCELADO:
+        return False
+    return evento.status == STATUS_EVENTO_REALIZADO or evento_ja_aconteceu(evento)
+
+
+def travar_evento(db: Session, contexto_tipo: str, id_contexto: int) -> Optional[Evento]:
+    """Uma mudança de inscrição por vez em cada evento: segura a linha do evento até o fim da operação e devolve o evento relido (vaga, cupom, cobrança e devolução são
+    decididos com o que está gravado agora). O SQLite dos testes ignora a trava; no Postgres ela vale. `None` se o contexto não é de evento."""
+    evento = evento_do_contexto(db, contexto_tipo, id_contexto)
+    if evento is None:
+        return None
+    return db.query(Evento).filter(Evento.id_evento == evento.id_evento).populate_existing().with_for_update().one()
+
+
 def evento_em_andamento_normal(db: Session, contexto_tipo: str, id_contexto: int) -> bool:
     """Falso só quando o contexto é de um evento que NÃO está Programado (cancelado, adiado, realizado): aí a fila de espera não anda e o prazo de confirmação não vence."""
     evento = evento_do_contexto(db, contexto_tipo, id_contexto)
@@ -84,9 +108,10 @@ def sem_fuso(momento: Optional[datetime]) -> Optional[datetime]:
     return momento.astimezone(timezone.utc).replace(tzinfo=None) if momento.tzinfo else momento
 
 
-def _inscricoes_do_evento(db: Session, evento: Evento, status: tuple) -> list:
+def inscricoes_do_evento(db: Session, evento: Evento, status: tuple) -> list:
+    """Na ordem do número da cobrança: quem trava as cobranças do evento trava na mesma ordem da negociação de dívida, e nenhuma fica esperando a outra."""
     ids_sessoes = [i for (i,) in db.query(SessaoEvento.id_sessao).filter(SessaoEvento.id_evento == evento.id_evento).all()]
-    consulta = db.query(Inscricao).filter(Inscricao.status.in_(status))
+    consulta = db.query(Inscricao).filter(Inscricao.status.in_(status)).order_by(Inscricao.id_titulo_cobranca, Inscricao.id_inscricao)
     de_evento = (Inscricao.contexto_tipo == "Evento") & (Inscricao.id_contexto == evento.id_evento)
     if ids_sessoes:
         de_sessao = (Inscricao.contexto_tipo == "SessaoEvento") & (Inscricao.id_contexto.in_(ids_sessoes))
@@ -96,7 +121,7 @@ def _inscricoes_do_evento(db: Session, evento: Evento, status: tuple) -> list:
 
 def tem_inscritos_ativos(db: Session, evento: Evento) -> bool:
     """Alguém inscrito (ou na lista de espera) que precisaria saber de uma mudança no evento."""
-    return bool(_inscricoes_do_evento(db, evento, (PRE_INSCRITO, CONFIRMADO, LISTA_DE_ESPERA)))
+    return bool(inscricoes_do_evento(db, evento, (PRE_INSCRITO, CONFIRMADO, LISTA_DE_ESPERA)))
 
 
 def _formatar(momento: datetime) -> str:
@@ -104,17 +129,27 @@ def _formatar(momento: datetime) -> str:
     return f"{dia_e_hora_em_belem(momento)} ({ROTULO_DO_FUSO})"
 
 
-def _texto_do_aviso(db: Session, evento: Evento, *, situacao_nova: str, motivo: Optional[str], inicio_anterior: Optional[datetime]) -> tuple:
+def _pelo_link_ou_pela_secretaria(*, tem_com_link: bool, tem_sem_link: bool, com_link: str, sem_link: str) -> str:
+    """Só quem se inscreveu pelo site recebeu o link: quem se inscreveu pelo sistema ou pela secretaria é mandado à secretaria. O endereço que recebe por duas pessoas (uma de cada
+    jeito) lê as duas frases."""
+    if tem_com_link and tem_sem_link:
+        return f"Inscrição feita pelo site: {com_link}\nInscrição feita pelo sistema ou pela secretaria: {sem_link}"
+    return com_link if tem_com_link else sem_link
+
+
+def _texto_do_aviso(
+    db: Session, evento: Evento, *, situacao_nova: str, motivo: Optional[str], inicio_anterior: Optional[datetime], tem_com_link: bool = True, tem_sem_link: bool = False,
+) -> tuple:
     """(assunto, corpo) do e-mail de quem estava inscrito. Só afirma o que o sistema faz: a inscrição NÃO é cancelada pelo sistema."""
     pagina = f"\n\nA página do evento: {url_base_do_site(db)}/eventos/{evento.id_evento}/" if evento.visibilidade == "Pública" else ""
     linha_do_motivo = f"\nMotivo: {motivo}" if motivo else ""
     if situacao_nova == STATUS_EVENTO_CANCELADO:
         # evento com cobrança: quem pagou e cancela a inscrição pelo link do e-mail de confirmação recebe o valor INTEIRO (o sistema registra a devolução; a secretaria faz o pagamento)
-        devolucao = (
-            "\n\nSe você pagou a inscrição, cancele-a pelo link do e-mail de confirmação: o sistema registra a devolução do valor inteiro e a secretaria faz o pagamento."
-            if evento.valor_base is not None
-            else ""
-        )
+        devolucao = "\n\n" + _pelo_link_ou_pela_secretaria(
+            tem_com_link=tem_com_link, tem_sem_link=tem_sem_link,
+            com_link="Se você pagou a inscrição, cancele-a pelo link do e-mail de confirmação: o sistema registra a devolução do valor inteiro e a secretaria faz o pagamento.",
+            sem_link="Se você pagou a inscrição, fale com a secretaria da ASAF para receber de volta o valor inteiro.",
+        ) if evento.valor_base is not None else ""
         return (
             f"Evento cancelado - {evento.titulo}",
             f"Aviso importante sobre o evento \"{evento.titulo}\":\n\nO evento foi CANCELADO.{linha_do_motivo}{devolucao}{pagina}",
@@ -126,10 +161,15 @@ def _texto_do_aviso(db: Session, evento: Evento, *, situacao_nova: str, motivo: 
             f"Sua inscrição (ou o seu lugar na lista de espera) continua registrada. Quando a nova data for definida, a ASAF enviará um novo aviso por e-mail (a menos que você desligue esses avisos).{pagina}",
         )
     if inicio_anterior is not None and inicio_anterior != evento.data_hora_inicio:
+        desistencia = _pelo_link_ou_pela_secretaria(
+            tem_com_link=tem_com_link, tem_sem_link=tem_sem_link,
+            com_link="Se você não puder ir na nova data, cancele pelo link do e-mail de confirmação da inscrição.",
+            sem_link="Se você não puder ir na nova data, avise a secretaria da ASAF.",
+        )
         return (
             f"Evento remarcado - {evento.titulo}",
             f"Aviso importante sobre o evento \"{evento.titulo}\":\n\nO evento foi REMARCADO para {_formatar(evento.data_hora_inicio)} (a data anterior era {_formatar(inicio_anterior)}).{linha_do_motivo}\n\n"
-            f"Sua inscrição (ou o seu lugar na lista de espera) continua registrada. Se você não puder ir na nova data, cancele pelo link do e-mail de confirmação da inscrição.{pagina}",
+            f"Sua inscrição (ou o seu lugar na lista de espera) continua registrada.\n\n{desistencia}{pagina}",
         )
     return (
         f"Evento mantido - {evento.titulo}",
@@ -141,7 +181,7 @@ def _texto_do_aviso(db: Session, evento: Evento, *, situacao_nova: str, motivo: 
 def _avisar_inscritos(db: Session, evento: Evento, *, situacao_nova: str, motivo: Optional[str], inicio_anterior: Optional[datetime]) -> dict:
     """Um e-mail por endereço (uma família inscrita junta recebe um só), em melhor esforço: e-mail que falha nunca desfaz a mudança de status. O resultado conta o que aconteceu de
     verdade (a secretaria vê no painel quantos avisos saíram e quantos inscritos ficaram sem e-mail)."""
-    inscricoes = _inscricoes_do_evento(db, evento, (PRE_INSCRITO, CONFIRMADO, LISTA_DE_ESPERA))
+    inscricoes = inscricoes_do_evento(db, evento, (PRE_INSCRITO, CONFIRMADO, LISTA_DE_ESPERA))
     ids_pessoas = {i.id_pessoa for i in inscricoes}
     emails_por_pessoa = {
         id_pessoa: (email or "").strip().lower()
@@ -159,9 +199,14 @@ def _avisar_inscritos(db: Session, evento: Evento, *, situacao_nova: str, motivo
         if email not in enderecos_desligados:
             pessoa_do_endereco.setdefault(email, id_pessoa)
     destinatarios = sorted(pessoa_do_endereco)
-    assunto, corpo = _texto_do_aviso(db, evento, situacao_nova=situacao_nova, motivo=motivo, inicio_anterior=inicio_anterior)
+    com_link = {emails_por_pessoa.get(i.id_pessoa) for i in inscricoes if i.token_cancelamento}
+    sem_link = {emails_por_pessoa.get(i.id_pessoa) for i in inscricoes if not i.token_cancelamento}
     enviados = 0
     for destinatario in destinatarios:
+        assunto, corpo = _texto_do_aviso(
+            db, evento, situacao_nova=situacao_nova, motivo=motivo, inicio_anterior=inicio_anterior,
+            tem_com_link=destinatario in com_link, tem_sem_link=destinatario in sem_link,
+        )
         rodape, cabecalhos = preferencias_de_comunicacao.rodape(db, pessoa_do_endereco[destinatario], EVENTOS)
         try:
             notificacoes.enviar_email(destinatario, assunto=assunto, corpo_texto=corpo + rodape, cabecalhos=cabecalhos)
@@ -174,9 +219,15 @@ def _avisar_inscritos(db: Session, evento: Evento, *, situacao_nova: str, motivo
     }
 
 
-def _inscricoes_com_cobranca(db: Session, evento: Evento) -> int:
-    ativas = _inscricoes_do_evento(db, evento, (PRE_INSCRITO, CONFIRMADO, LISTA_DE_ESPERA, "Presente", "Ausente"))
-    return sum(1 for i in ativas if i.id_titulo_cobranca)
+def _todas_menos_as_canceladas(db: Session, evento: Evento) -> list:
+    return inscricoes_do_evento(db, evento, (PRE_INSCRITO, CONFIRMADO, LISTA_DE_ESPERA, PRESENTE, AUSENTE))
+
+
+def _inscricoes_pagas(db: Session, evento: Evento) -> int:
+    """Quantas inscrições têm dinheiro a devolver: quem pagou tudo ou uma parte (quem não pagou nada só deixa de dever)."""
+    ids = [i.id_titulo_cobranca for i in _todas_menos_as_canceladas(db, evento) if i.id_titulo_cobranca]
+    titulos = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo.in_(ids)).all() if ids else []
+    return sum(1 for t in titulos if reembolso_cancelamento.valor_pago(db, t) > 0)
 
 
 def alterar_status(
@@ -185,8 +236,11 @@ def alterar_status(
 ) -> dict:
     """Muda a situação do evento e devolve `{"antes", "depois", "avisos", "inscricoes_com_cobranca", "sessoes_deslocadas"}` (a rota grava na Auditoria). Cancelar e adiar exigem
     motivo; realizado só depois de o evento começar; voltar a Programado (reativar, retomar ou remarcar) só pede data nova quando a data do evento já passou, e a programação (sessões)
-    acompanha a data nova."""
+    acompanha a data nova. Evento cancelado não deixa dívida: a cobrança de quem não pagou (ou pagou uma parte) é encerrada na mesma operação, e volta a valer se o evento voltar."""
+    from app.services import cobranca_evento  # import local: aquele módulo depende deste
+
     agora = agora or datetime.utcnow()
+    travar_evento(db, "Evento", evento.id_evento)  # nenhuma inscrição entra ou sai no meio da mudança
     if novo_status not in STATUS_DO_EVENTO:
         raise HTTPException(status_code=422, detail=f"Situação inválida: use uma de {', '.join(STATUS_DO_EVENTO)}.")
     atual = evento.status or STATUS_EVENTO_PROGRAMADO
@@ -249,7 +303,7 @@ def alterar_status(
             evento.data_hora_fim = nova_fim if nova_fim is not None else (nova_inicio + duracao if duracao is not None else None)
             # quem tinha sido promovido da fila e ainda não confirmou ganha prazo novo: o prazo antigo venceu enquanto o evento estava parado
             prazo_horas = int(obter_configuracao(db, "PRAZO_CONFIRMACAO_LISTA_ESPERA_HORAS", "24") or "24")
-            for inscricao in _inscricoes_do_evento(db, evento, (PRE_INSCRITO,)):
+            for inscricao in inscricoes_do_evento(db, evento, (PRE_INSCRITO,)):
                 if inscricao.prazo_confirmacao is not None:
                     inscricao.prazo_confirmacao = agora + timedelta(hours=prazo_horas)
 
@@ -258,8 +312,15 @@ def alterar_status(
     evento.status_alterado_em = agora
     if novo_status == STATUS_EVENTO_PROGRAMADO and nova_inicio is None:
         evento.data_hora_inicio_anterior = None  # reativado na mesma data: não é remarcação
+    com_cobranca_alterada = _todas_menos_as_canceladas(db, evento) if STATUS_EVENTO_CANCELADO in (atual, novo_status) else []
+    for inscricao in com_cobranca_alterada:
+        if novo_status == STATUS_EVENTO_CANCELADO:
+            cobranca_evento.encerrar_cobranca_da_inscricao(db, inscricao)
+        elif inscricao.status != LISTA_DE_ESPERA:
+            cobranca_evento.reabrir_cobranca_da_inscricao(db, evento=evento, inscricao=inscricao)
     db.commit()
     db.refresh(evento)
+    cobranca_evento.atualizar_situacao_dos_associados(db, com_cobranca_alterada)
 
     avisos = None
     if novo_status != STATUS_EVENTO_REALIZADO:
@@ -267,5 +328,5 @@ def alterar_status(
     depois = {"status": evento.status, "motivo_status": evento.motivo_status, "data_hora_inicio": evento.data_hora_inicio}
     return {
         "antes": antes, "depois": depois, "avisos": avisos, "sessoes_deslocadas": sessoes_deslocadas,
-        "inscricoes_com_cobranca": _inscricoes_com_cobranca(db, evento) if novo_status == STATUS_EVENTO_CANCELADO else 0,
+        "inscricoes_com_cobranca": _inscricoes_pagas(db, evento) if novo_status == STATUS_EVENTO_CANCELADO else 0,
     }

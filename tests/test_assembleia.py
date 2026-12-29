@@ -33,7 +33,7 @@ def _criar_associado(db, nome, status_extra=None) -> Associado:
     db.refresh(associado)
     if status_extra == "inadimplente":
         db.add(TituloFinanceiro(
-            id_associado=associado.id_associado, tipo_titulo="Mensalidade", descricao="Mensalidade de teste",
+            id_associado=associado.id_associado, tipo_titulo="A Receber", descricao="Mensalidade de teste",
             valor_original=50, saldo_devedor=50, status="Pendente",
             data_vencimento=datetime.utcnow() - timedelta(days=60),
         ))

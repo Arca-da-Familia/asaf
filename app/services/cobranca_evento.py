@@ -1,8 +1,10 @@
 """v4.9 (FASE 4) - cobrança de inscrição de evento: compõe faixa de preço vigente (por categoria/
 data) → cupom → isenção justificada, nessa ordem, e gera o título "A Receber" que
-`vincular_cobranca` (v4.0, nunca chamado automaticamente até esta versão) liga à inscrição.
+fica ligado à inscrição (`Inscricao.id_titulo_cobranca`). Nada aqui grava sozinho: a cobrança
+vale junto com a inscrição ou não vale (app/services/vagas.py::tudo_ou_nada).
 Evento sem `valor_base` continua gratuito, comportamento preservado - nenhum caminho de
 inscrição cobra nada a mais do que antes desta versão."""
+import re
 from decimal import Decimal
 from typing import Optional
 
@@ -10,26 +12,35 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.models.associados import Associado
-from app.models.eventos import Evento
+from app.models.eventos import STATUS_EVENTO_CANCELADO, Evento
 from app.models.financeiro import TituloFinanceiro
-from app.models.motores import Inscricao
+from app.models.financeiro_evento import IsencaoTaxaContexto
+from app.models.motores import AUSENTE, CONFIRMADO, PRE_INSCRITO, PRESENTE, Inscricao
 from app.services import cupons as servico_cupons
-from app.services import inscricao as servico_inscricao
 from app.services import isencoes_taxa
 from app.services import precos_evento
+from app.services import reembolso_cancelamento
+from app.services import status_do_evento as servico_status_do_evento
 from app.services import vagas as servico_vagas
+from app.services.categoria_associado import recalcular_categoria_associado
+from app.services.formato import reais
 
 CONTEXTO_EVENTO = "Evento"
+_NUMERO_DA_INSCRICAO = re.compile(r"^Inscrição pelo site nº (\d+) |\(inscrição nº (\d+)\)$")
+
+
+def _associado_da_pessoa(db: Session, id_pessoa: int) -> Optional[Associado]:
+    return db.query(Associado).filter(Associado.id_pessoa == id_pessoa).first()
 
 
 def calcular_valor_inscricao(
     db: Session, *, evento: Evento, id_pessoa: int, categoria_preco: Optional[str] = None,
-    codigo_cupom: Optional[str] = None,
+    codigo_cupom: Optional[str] = None, pelo_site: bool = False,
 ) -> dict:
     if evento.valor_base is None:
         return {"valor_final": Decimal("0"), "categoria": None, "cupom": None, "percentual_isencao": Decimal("0")}
 
-    categoria = categoria_preco or servico_vagas.categoria_da_pessoa(db, id_pessoa=id_pessoa)
+    categoria = categoria_preco or servico_vagas.categoria_da_inscricao(db, id_pessoa=id_pessoa, pelo_site=pelo_site)
     valor = precos_evento.valor_vigente_evento(db, id_evento=evento.id_evento, categoria=categoria)
     if valor is None:
         valor = evento.valor_base
@@ -40,34 +51,167 @@ def calcular_valor_inscricao(
             db, contexto_tipo=CONTEXTO_EVENTO, id_contexto=evento.id_evento, codigo=codigo_cupom, valor_base=valor,
         )
 
-    percentual = isencoes_taxa.percentual_isento(db, contexto_tipo=CONTEXTO_EVENTO, id_contexto=evento.id_evento, id_pessoa=id_pessoa)
+    percentual = Decimal("0")
+    if not (pelo_site and _associado_da_pessoa(db, id_pessoa)):  # a isenção de um associado vale na inscrição feita com o login dele ou pela secretaria
+        percentual = isencoes_taxa.percentual_isento(db, contexto_tipo=CONTEXTO_EVENTO, id_contexto=evento.id_evento, id_pessoa=id_pessoa)
     valor_final = (valor * (Decimal("100") - percentual) / Decimal("100")).quantize(Decimal("0.01"))
     return {"valor_final": max(Decimal("0"), valor_final), "categoria": categoria, "cupom": cupom, "percentual_isencao": percentual}
+
+
+def cobrar_inscricao(db: Session, *, evento: Evento, inscricao: Inscricao, codigo_cupom: Optional[str] = None) -> Optional[TituloFinanceiro]:
+    """A cobrança de quem passa a ocupar uma vaga, por qualquer caminho: a inscrição, a chamada da lista de espera, a espera confirmada pela secretaria e a inscrição cancelada que
+    volta. Quem está na lista de espera não é cobrado (a vaga ainda não é dele); o preço é o do momento em que a vaga passa a ser dele. Quem já pagou por esta inscrição, e não
+    recebeu a devolução, não é cobrado outra vez. Devolve a cobrança nova, ou `None`. O cupom é conferido também para quem vai para a fila (código errado é avisado na hora), mas
+    só gasta uso de quem é cobrado."""
+    if evento.status == STATUS_EVENTO_CANCELADO:
+        return None
+    if inscricao.status not in (PRE_INSCRITO, CONFIRMADO):
+        if evento.valor_base is not None and codigo_cupom:
+            servico_cupons.obter_cupom_valido(db, contexto_tipo=CONTEXTO_EVENTO, id_contexto=evento.id_evento, codigo=codigo_cupom)
+        return None
+
+    anterior = reembolso_cancelamento.travar_titulo(db, inscricao.id_titulo_cobranca)
+    if anterior is not None and reembolso_cancelamento.devolucao_de(db, anterior) is None:
+        pago = reembolso_cancelamento.valor_pago(db, anterior)
+        if pago > 0:
+            if anterior.status == "Cancelado":  # pagou uma parte antes de cancelar: volta a dever só o que falta
+                anterior.saldo_devedor = max(Decimal("0"), anterior.valor_original - pago)
+                anterior.status = "Pendente" if anterior.saldo_devedor > 0 else "Pago"
+            return None
+        if anterior.status == "Renegociado":
+            return None  # a dívida continua nas parcelas da negociação
+        encerrar_cobranca(anterior)
+        inscricao.id_titulo_cobranca = None
+
+    calculo = calcular_valor_inscricao(
+        db, evento=evento, id_pessoa=inscricao.id_pessoa, codigo_cupom=codigo_cupom, pelo_site=inscricao.token_cancelamento is not None,
+    )
+    return gerar_titulo_inscricao(db, evento=evento, inscricao=inscricao, id_pessoa=inscricao.id_pessoa, valor=calculo["valor_final"])
+
+
+def conceder_isencao(
+    db: Session, *, evento: Evento, id_pessoa: int, motivo: str, percentual_isencao: Decimal, id_usuario_aprovador: Optional[int] = None,
+) -> tuple[IsencaoTaxaContexto, str]:
+    """A isenção vale também para quem já está inscrito: a cobrança que ainda não foi paga é trocada por outra com o valor novo (ou some, na isenção de 100%), mantendo o preço e o
+    cupom do dia da inscrição. Devolve a isenção e o que a secretaria precisa saber sobre a cobrança (texto vazio se não havia nenhuma)."""
+    contexto = {"contexto_tipo": CONTEXTO_EVENTO, "id_contexto": evento.id_evento, "id_pessoa": id_pessoa}
+    recados = []
+    with servico_vagas.tudo_ou_nada(db):
+        evento = servico_status_do_evento.travar_evento(db, CONTEXTO_EVENTO, evento.id_evento)
+        antes = isencoes_taxa.percentual_isento(db, **contexto)
+        isencao = isencoes_taxa.conceder_isencao(db, **contexto, motivo=motivo, percentual_isencao=percentual_isencao, id_usuario_aprovador=id_usuario_aprovador, gravar=False)
+        depois = isencoes_taxa.percentual_isento(db, **contexto)
+        inscricoes = [i for i in servico_status_do_evento.inscricoes_do_evento(db, evento, (PRE_INSCRITO, CONFIRMADO, PRESENTE, AUSENTE)) if i.id_pessoa == id_pessoa]
+        for inscricao in inscricoes if depois > antes else []:
+            titulo = reembolso_cancelamento.travar_titulo(db, inscricao.id_titulo_cobranca)
+            if titulo is None or titulo.status in ("Cancelado", "Renegociado"):
+                continue
+            if inscricao.token_cancelamento and _associado_da_pessoa(db, id_pessoa):
+                recados.append("A inscrição foi feita pelo site, sem conferir a identidade, e a cobrança dela não mudou: se foi a própria pessoa, cancele e refaça a inscrição pelo painel.")
+                continue
+            if reembolso_cancelamento.valor_pago(db, titulo) > 0:
+                recados.append("Esta pessoa já pagou a inscrição (ou uma parte), e a cobrança não mudou: trate a devolução com a tesouraria.")
+                continue
+            novo_valor = (titulo.valor_original * (Decimal("100") - depois) / (Decimal("100") - antes)).quantize(Decimal("0.01"))
+            encerrar_cobranca(titulo)
+            inscricao.id_titulo_cobranca = None
+            nova = gerar_titulo_inscricao(db, evento=evento, inscricao=inscricao, id_pessoa=id_pessoa, valor=novo_valor)
+            recados.append(f"A cobrança desta pessoa passou para {reais(nova.valor_original)}." if nova else "A cobrança desta pessoa foi cancelada.")
+    atualizar_situacao_dos_associados(db, inscricoes)
+    return isencao, " ".join(recados)
+
+
+def encerrar_cobranca(titulo: TituloFinanceiro) -> None:
+    """O que falta pagar deixa de ser cobrado (o que já entrou continua no razão)."""
+    if titulo.status == "Pendente":
+        titulo.status = "Cancelado"
+        titulo.saldo_devedor = Decimal("0")
+
+
+def encerrar_cobranca_da_inscricao(db: Session, inscricao: Inscricao, *, se_nada_foi_pago: bool = False) -> None:
+    """A inscrição foi cancelada (ou voltou à lista de espera, com `se_nada_foi_pago`): ninguém fica devendo por ela. A devolução do que já foi pago é registrada ANTES (ela olha
+    quanto entrou)."""
+    titulo = reembolso_cancelamento.travar_titulo(db, inscricao.id_titulo_cobranca)
+    if titulo is None or (se_nada_foi_pago and reembolso_cancelamento.valor_pago(db, titulo) > 0):
+        return
+    encerrar_cobranca(titulo)
+
+
+def reabrir_cobranca_da_inscricao(db: Session, *, evento: Evento, inscricao: Inscricao) -> None:
+    """O evento que a ASAF tinha cancelado voltou: a cobrança encerrada com ele volta a valer, com o que falta pagar e o vencimento na data do evento. Não volta a de quem já teve a
+    devolução registrada, nem a de associado desligado."""
+    titulo = reembolso_cancelamento.travar_titulo(db, inscricao.id_titulo_cobranca)
+    if titulo is None or titulo.status != "Cancelado" or reembolso_cancelamento.devolucao_de(db, titulo) is not None:
+        return
+    if titulo.id_associado and db.query(Associado.status_arrolamento).filter(Associado.id_associado == titulo.id_associado).scalar() == "Desligado":
+        return
+    titulo.saldo_devedor = max(Decimal("0"), titulo.valor_original - reembolso_cancelamento.valor_pago(db, titulo))
+    titulo.status = "Pendente" if titulo.saldo_devedor > 0 else "Pago"
+    titulo.data_vencimento = evento.data_hora_inicio
+
+
+def valor_pago_sem_devolucao(db: Session, inscricao: Inscricao) -> Decimal:
+    """O que já entrou por esta inscrição e ainda não tem devolução registrada."""
+    titulo = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == inscricao.id_titulo_cobranca).first() if inscricao.id_titulo_cobranca else None
+    if titulo is None or reembolso_cancelamento.devolucao_de(db, titulo) is not None:
+        return Decimal("0")
+    return reembolso_cancelamento.valor_pago(db, titulo)
+
+
+def cobranca_para_auditoria(db: Session, inscricao: Inscricao) -> dict:
+    """A cobrança da inscrição como a Auditoria guarda: o título, o valor e a situação (por ela se acha quanto foi cobrado e o que foi encerrado)."""
+    titulo = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == inscricao.id_titulo_cobranca).first() if inscricao.id_titulo_cobranca else None
+    if titulo is None:
+        return {"id_titulo_cobranca": None}
+    return {"id_titulo_cobranca": titulo.id_titulo, "valor_cobrado": str(titulo.valor_original), "situacao_da_cobranca": titulo.status}
+
+
+def atualizar_situacao_dos_associados(db: Session, inscricoes: list[Inscricao]) -> None:
+    """Depois de gravar: a cobrança que foi encerrada (ou voltou) pode mudar a situação do associado (em dia ou inadimplente)."""
+    ids_titulos = [i.id_titulo_cobranca for i in inscricoes if i.id_titulo_cobranca is not None]
+    ids_associados = {
+        id_associado for (id_associado,) in db.query(TituloFinanceiro.id_associado).filter(TituloFinanceiro.id_titulo.in_(ids_titulos), TituloFinanceiro.id_associado.isnot(None))
+    } if ids_titulos else set()
+    for id_associado in sorted(ids_associados):
+        recalcular_categoria_associado(db, id_associado)
+
+
+def numero_da_inscricao(descricao: Optional[str]) -> Optional[int]:
+    """A inscrição escrita na descrição da cobrança por `gerar_titulo_inscricao` (as de antes de 12/2026 não têm o número)."""
+    achado = _NUMERO_DA_INSCRICAO.search(descricao or "")
+    return int(achado[1] or achado[2]) if achado else None
 
 
 def gerar_titulo_inscricao(
     db: Session, *, evento: Evento, inscricao: Inscricao, id_pessoa: int, valor: Decimal, id_usuario: Optional[int] = None,
 ) -> Optional[TituloFinanceiro]:
     """`valor` zerado (evento gratuito, ou isenção/cupom que zerou o preço) nunca gera título -
-    cobrar R$ 0,00 é só ruído no financeiro."""
+    cobrar R$ 0,00 é só ruído no financeiro. A inscrição feita no site com o CPF de um associado gera a
+    cobrança sem o nome dele no financeiro: ninguém conferiu que foi ele, e dívida em nome de associado
+    muda a situação dele. O número da inscrição vai na descrição: por ele a secretaria acha a inscrição, e o
+    fechamento acha a cobrança antiga de quem desistiu com devolução e voltou (`numero_da_inscricao`)."""
     if valor <= 0:
         return None
     if not evento.id_conta_contabil_receita:
         raise HTTPException(status_code=400, detail="Este evento cobra inscrição mas não tem conta contábil de receita configurada.")
 
-    associado = db.query(Associado).filter(Associado.id_pessoa == id_pessoa).first()
     from app.models.pessoas import Pessoa
 
-    pessoa = db.query(Pessoa).filter(Pessoa.id_pessoa == id_pessoa).first()
+    associado = _associado_da_pessoa(db, id_pessoa)
+    if associado and inscricao.token_cancelamento:
+        associado = None
+        descricao = f"Inscrição pelo site nº {inscricao.id_inscricao} (CPF de associado, identidade não conferida) em '{evento.titulo}'"
+    else:
+        pessoa = db.query(Pessoa).filter(Pessoa.id_pessoa == id_pessoa).first()
+        descricao = f"Inscrição de {pessoa.nome_completo if pessoa else 'participante'} em '{evento.titulo}' (inscrição nº {inscricao.id_inscricao})"
     titulo = TituloFinanceiro(
         tipo_titulo="A Receber", id_conta_contabil=evento.id_conta_contabil_receita,
         id_associado=associado.id_associado if associado else None,
-        descricao=f"Inscrição de {pessoa.nome_completo if pessoa else 'participante'} em '{evento.titulo}'",
+        descricao=descricao,
         valor_original=valor, saldo_devedor=valor, data_vencimento=evento.data_hora_inicio, status="Pendente",
     )
     db.add(titulo)
     db.flush()
-    servico_inscricao.vincular_cobranca(db, id_inscricao=inscricao.id_inscricao, id_titulo=titulo.id_titulo)
-    db.commit()
-    db.refresh(titulo)
+    inscricao.id_titulo_cobranca = titulo.id_titulo
+    db.flush()
     return titulo
