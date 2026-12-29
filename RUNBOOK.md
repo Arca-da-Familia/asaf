@@ -260,6 +260,7 @@ registra os mandatos é quem cuida dos acessos (o administrador). **No instante 
 registrar**, e daí em diante só registram o Presidente e o 1º Secretário (o 2º, quando não há 1º). Ninguém registra o próprio mandato. Por isso a ordem importa:
 
 1. **Antes de tudo:** tenha a ata de posse à mão e confira, em **Governança > Mandatos** (desmarque "Só vigentes"), que ainda não há mandato registrado.
+   **Se já houver algum, mesmo encerrado, pare e peça ajuda técnica:** o administrador pode não conseguir registrar os outros.
 2. **Dê acesso** ao 1º Secretário, ao Presidente e aos demais (**Associados > Conceder acesso**). Peça ao **1º Secretário** que entre, troque a senha
    provisória e cadastre o segundo passo do login. Só siga quando ele confirmar que conseguiu.
 3. **O administrador registra**, em **Governança > Mandatos > Registrar mandato**: o 1º e o 2º Vice-Presidente, o 1º e o 2º Tesoureiro e os três do Conselho
@@ -270,11 +271,14 @@ registrar**, e daí em diante só registram o Presidente e o 1º Secretário (o 
 Se o administrador for o próprio 1º Secretário, troque os papéis: o último que ele registra é o Presidente (com o acesso e o segundo passo já prontos), e o
 Presidente registra os dois Secretários. O 2º Secretário nunca é o primeiro dos três.
 
-Posse marcada para uma data que ainda vai chegar: o administrador segue registrando até essa data; o que ele não pode registrar (o próprio mandato) fica para
-o dia da posse, com o 1º Secretário ou o Presidente.
+**Nesta primeira vez, não use data de posse futura para o Presidente nem para os Secretários:** faça a carga no dia da posse ou depois. Uma posse marcada com
+a data errada não se desfaz pela tela.
 
 **Como conferir:** a tela Mandatos mostra os dez cargos como "Vigente", com um só Presidente; o 1º Secretário e o Presidente veem o botão "Registrar mandato", e
 o administrador sem cargo não vê. A página **/diretoria/** do site mostra os nomes em 15 a 30 minutos.
 
-**Se algo saiu errado:** pessoa ou data errada, o Presidente ou o 1º Secretário em exercício encerra o mandato e registra de novo (o do Presidente só se encerra
-com quem assume no mesmo ato). Se ninguém com cargo conseguir entrar, não tente outro caminho: peça ajuda técnica.
+**Se algo saiu errado:**
+- Nos passos 3 a 5, com o 1º Secretário certo já em exercício: ele (ou o Presidente) encerra o mandato errado e registra de novo. O do Presidente só se
+  encerra com quem assume no mesmo ato.
+- **Pessoa errada registrada como 1º Secretário no passo 4:** o administrador já não consegue corrigir. Não tente outro caminho: peça ajuda técnica.
+- Ninguém com cargo consegue entrar: peça ajuda técnica.
