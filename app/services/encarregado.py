@@ -63,21 +63,11 @@ def _data_curta(momento: datetime) -> str:
 # ------------------------------------------------------------------------------------------------ quem é, pelos mandatos
 def _mandato_vigente(db: Session, cargo: str, agora: datetime) -> Optional[Mandato]:
     """O mandato vigente do cargo na Diretoria Executiva (se houver mais de um, o que começou por último)."""
-    hoje_em_belem = para_belem(agora).date()
     candidatos = (
         db.query(Mandato).filter(Mandato.orgao_codigo == ORGAO, Mandato.cargo_codigo == cargo)
         .order_by(Mandato.data_inicio.desc(), Mandato.id_mandato.desc()).all()
     )
-
-    # Contado pelo DIA de Belém (a data do ato é a de Belém), com a mesma regra de dias de `Mandato.vigente`: vale do dia do início até a véspera do fim
-    # previsto. Pelo relógio UTC, das 21h às 24h o mandato que começa amanhã já contaria e o que termina amanhã já teria acabado. O encerramento
-    # antecipado (renúncia, destituição) é um instante e vale na hora.
-    def vale(m: Mandato) -> bool:
-        if m.data_fim_efetivo is not None and agora >= m.data_fim_efetivo:
-            return False
-        return m.data_inicio.date() <= hoje_em_belem < m.data_fim_previsto.date()
-
-    return next((m for m in candidatos if vale(m)), None)
+    return next((m for m in candidatos if m.vigente(agora)), None)
 
 
 def _pessoa_do_mandato(db: Session, mandato: Optional[Mandato], cargo_rotulo: str) -> Optional[dict]:

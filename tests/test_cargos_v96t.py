@@ -14,12 +14,13 @@ import pytest
 from app.models.associados import Associado
 from app.models.core import AuditLog, Usuario
 from app.models.mandatos import Mandato
+from app.services.fuso import comeco_do_dia_em_belem, hoje_em_belem
 from tests.apoio_auth import usuario_com_permissoes
 from tests.apoio_mandatos import CONSELHO, DIRETORIA, dar_posse_direto, ninguem_em_exercicio, nova_pessoa, primeira_carga_de_novo
 
 CARGOS = ("PRESIDENTE", "VICE_PRESIDENTE", "VICE_PRESIDENTE_2", "SECRETARIO", "VICE_SECRETARIO", "TESOUREIRO", "VICE_TESOUREIRO", "CONSELHO_FISCAL")
 RECUSA = "Só o Presidente ou o 1º Secretário em exercício"
-HOJE = date.today()
+HOJE = hoje_em_belem()
 
 
 @pytest.fixture()
@@ -186,7 +187,7 @@ def test_mandatos_todos_vencidos_ninguem_registra_ate_o_presidente_decidir(clien
     for _, _, id_mandato in cargos.values():
         mandato = db.get(Mandato, id_mandato)
         mandato.data_inicio, mandato.criado_em = datetime.utcnow() - timedelta(days=1462), datetime.utcnow() - timedelta(days=1461)
-        mandato.data_fim_previsto = datetime.utcnow() - timedelta(days=1)
+        mandato.data_fim_previsto = datetime.utcnow() - timedelta(days=2)
     db.commit()
     for cabecalho in (auth_headers, cargos["PRESIDENTE"][1], cargos["SECRETARIO"][1]):
         assert _registrar(client, cabecalho, nova_pessoa(db)[0], "PRESIDENTE").status_code == 403
@@ -275,24 +276,21 @@ def test_o_novo_eleito_assume_no_mesmo_ato(client, db, cargos):
 def test_o_interino_para_quando_comeca_o_presidente_ja_eleito(client, db, cargos):
     atual = db.get(Mandato, cargos["PRESIDENTE"][2])
     proximo, inicio = nova_pessoa(db)[0], HOJE + timedelta(days=60)
-    atual.data_fim_previsto = datetime.combine(inicio, datetime.min.time())
+    atual.data_fim_previsto = datetime.combine(inicio - timedelta(days=1), datetime.min.time())
     db.commit()
     id_proximo = dar_posse_direto(db, proximo.id_associado, "PRESIDENTE", inicio=inicio)
     atual.data_fim_previsto += timedelta(days=30)  # sobreposição antiga: o interino não pode passar por cima do que já foi eleito
     db.commit()
     r = _encerrar(client, cargos["SECRETARIO"][1], atual.id_mandato, quem_assume={"id_associado": cargos["VICE_PRESIDENTE"][0].id_associado, "forma": "INTERINO"})
     assert r.status_code == 200, r.text
-    assert _vigentes(db, "PRESIDENTE")[0].data_fim_previsto.date() == inicio
+    assert _vigentes(db, "PRESIDENTE")[0].data_fim_previsto.date() == inicio - timedelta(days=1), "até a véspera"
     db.delete(db.get(Mandato, id_proximo))
     db.commit()
 
 
-def test_no_ultimo_dia_do_mandato_a_recusa_do_interino_diz_o_que_fazer(client, db, cargos, monkeypatch):
-    import app.routers.mandatos as mandatos
-
-    monkeypatch.setattr(mandatos, "para_belem", lambda momento: momento)  # de madrugada (UTC), em Belém ainda é a véspera: o teste não depende da hora
-    id_mandato, vice, hoje = cargos["PRESIDENTE"][2], cargos["VICE_PRESIDENTE"][0], datetime.utcnow().date()
-    db.get(Mandato, id_mandato).data_fim_previsto = datetime.combine(hoje, datetime.max.time())
+def test_no_ultimo_dia_do_mandato_a_recusa_do_interino_diz_o_que_fazer(client, db, cargos):
+    id_mandato, vice, hoje = cargos["PRESIDENTE"][2], cargos["VICE_PRESIDENTE"][0], HOJE
+    db.get(Mandato, id_mandato).data_fim_previsto = datetime.combine(hoje, datetime.min.time())  # como a tela grava
     db.commit()
     quem = {"id_associado": vice.id_associado, "forma": "INTERINO"}
     r = _encerrar(client, cargos["SECRETARIO"][1], id_mandato, quem_assume=quem)
@@ -363,12 +361,12 @@ def test_a_eleicao_na_ata_segue_a_mesma_regra(client, auth_headers, db, cargos):
 
 
 def _termina_em(db, cargos, dias) -> date:
-    """O mandato da Diretoria inteira termina daqui a `dias`; devolve o dia (o da posse da nova)."""
+    """O mandato da Diretoria inteira termina daqui a `dias`; devolve o dia da posse da nova, que é o seguinte."""
     fim = HOJE + timedelta(days=dias)
     for _, _, id_mandato in cargos.values():
         db.get(Mandato, id_mandato).data_fim_previsto = datetime.combine(fim, datetime.min.time())
     db.commit()
-    return fim
+    return fim + timedelta(days=1)
 
 
 def _presidentes_em(db, momento) -> int:
@@ -388,7 +386,7 @@ def test_reeleicao_da_chapa_inteira_na_mesma_ata(client, auth_headers, db, cargo
     assert _concluir(client, cab_secretario, id_deliberacao, (secretario, "SECRETARIO"), inicio=posse).status_code == 403
     r = _concluir(client, cargos["PRESIDENTE"][1], id_deliberacao, (secretario, "SECRETARIO"), inicio=posse)
     assert r.status_code == 200 and r.json()["status_execucao"] == "Concluída", r.text
-    depois = datetime.combine(posse, datetime.min.time()) + timedelta(hours=1)
+    depois = comeco_do_dia_em_belem(posse) + timedelta(hours=1)
     for cargo in CARGOS[:-1]:
         db.expire_all()
         [novo] = [m for m in db.query(Mandato).filter(Mandato.cargo_codigo == cargo, Mandato.orgao_codigo == DIRETORIA).all() if m.vigente(depois)]
@@ -420,9 +418,9 @@ def test_troca_da_diretoria_inteira_na_mesma_ata(client, auth_headers, db, cargo
 
     r = _concluir(client, cargos[quem_sai][1], id_deliberacao, *chapa, inicio=posse)
     assert r.status_code == 200 and r.json()["status_execucao"] == "Concluída" and len(r.json()["mandatos_criados"]) == 7, r.text
-    virada = datetime.combine(posse, datetime.min.time())
+    virada = comeco_do_dia_em_belem(posse)
     for passo in (-timedelta(days=1), -timedelta(microseconds=1), timedelta(0), timedelta(microseconds=1), timedelta(days=1)):
-        assert _presidentes_em(db, virada + passo) >= 1, passo
+        assert _presidentes_em(db, virada + passo) == 1, passo
     for id_mandato in r.json()["mandatos_criados"]:
         db.delete(db.get(Mandato, id_mandato))
     db.commit()

@@ -1,17 +1,16 @@
 """v2.1 - leitura de mandatos vigentes e das permissões que eles concedem. Nada aqui é
 persistido/recalculado por job: cada função consulta o estado atual e responde na hora (mesmo
 princípio de app/services/categoria_associado.py para o período de experiência/licença)."""
-from datetime import datetime, timedelta
+from datetime import date, datetime
 from typing import Optional
 
 from sqlalchemy.orm import Session
-
-from sqlalchemy import func
 
 from app.models.associados import Associado
 from app.models.core import Catalogo, OpcaoCatalogo, Usuario
 from app.models.mandatos import Mandato
 from app.services.estatuto import obter_regra_vigente
+from app.services.fuso import hoje_em_belem
 
 ORGAO_CONSELHO_FISCAL = "CONSELHO_FISCAL"
 ORGAO_DIRETORIA = "DIRETORIA_EXECUTIVA"
@@ -30,10 +29,11 @@ def em_exercicio_na_diretoria(db: Session, *cargos: str) -> list[Mandato]:
 def primeira_carga(db: Session) -> bool:
     """Ainda não houve Presidente nem Secretário em exercício desde que o sistema existe? O mandato antigo, já vencido quando foi cadastrado
     (histórico), e o que ainda vai começar não contam."""
-    return db.query(Mandato.id_mandato).filter(
-        Mandato.orgao_codigo == ORGAO_DIRETORIA, Mandato.cargo_codigo.in_(REGISTRADORES), Mandato.data_inicio <= datetime.utcnow(),
-        Mandato.data_fim_previsto > func.coalesce(Mandato.criado_em, Mandato.data_inicio),
-    ).first() is None
+    hoje = hoje_em_belem()
+    return not any(
+        m.data_inicio.date() <= hoje and (m.criado_em is None or m.data_fim_previsto.date() >= hoje_em_belem(m.criado_em))
+        for m in db.query(Mandato).filter(Mandato.orgao_codigo == ORGAO_DIRETORIA, Mandato.cargo_codigo.in_(REGISTRADORES)).all()
+    )
 
 
 def pode_registrar_mandatos(db: Session, usuario: Usuario) -> bool:
@@ -81,36 +81,29 @@ def vagas_do_cargo(db: Session, orgao_codigo: str, cargo_codigo: str) -> int:
 
 
 def mandatos_que_ocupam_a_vaga(
-    db: Session, orgao_codigo: str, cargo_codigo: str, inicio: datetime, fim: datetime, agora: Optional[datetime] = None,
+    db: Session, orgao_codigo: str, cargo_codigo: str, inicio: date, fim: date, agora: Optional[datetime] = None,
 ) -> list[Mandato]:
-    """Mandatos do mesmo órgão e cargo cujo período se sobrepõe ao pedido [inicio, fim). Um mandato encerrado antes do prazo deixa de ocupar
-    a vaga no instante do encerramento; por isso um mandato que já começou (início hoje ou antes) conta a partir de AGORA, e a posse de
-    quem substitui no mesmo dia de uma vacância passa."""
+    """Mandatos do mesmo órgão e cargo que têm algum dia em comum com o pedido (de `inicio` a `fim`, os dois inteiros). Um mandato encerrado
+    antes do prazo deixa de ocupar a vaga no instante do encerramento; por isso um mandato que já começou (início hoje ou antes) conta a partir
+    de AGORA, e a posse de quem substitui no mesmo dia de uma vacância passa."""
     momento = agora or datetime.utcnow()
-    comeca_em = inicio if fim <= momento else max(inicio, momento)
-    fim_da_ocupacao = func.coalesce(Mandato.data_fim_efetivo, Mandato.data_fim_previsto)
-    return (
-        db.query(Mandato)
-        .filter(
-            Mandato.orgao_codigo == orgao_codigo, Mandato.cargo_codigo == cargo_codigo,
-            Mandato.data_inicio < fim, fim_da_ocupacao > comeca_em,
-        )
-        .all()
-    )
+    hoje = hoje_em_belem(momento)
+    em_curso = inicio <= hoje <= fim
+    comeca = hoje if em_curso else inicio
+
+    def ainda_ocupa(m: Mandato) -> bool:
+        if m.data_fim_efetivo is None:
+            return True
+        return m.data_fim_efetivo > momento if em_curso else hoje_em_belem(m.data_fim_efetivo) >= inicio
+
+    return [
+        m for m in db.query(Mandato).filter(Mandato.orgao_codigo == orgao_codigo, Mandato.cargo_codigo == cargo_codigo).all()
+        if m.data_inicio.date() <= fim and m.data_fim_previsto.date() >= comeca and ainda_ocupa(m)
+    ]
 
 
 def mandatos_vigentes_do_associado(db: Session, id_associado: int, em: Optional[datetime] = None) -> list[Mandato]:
-    momento = em or datetime.utcnow()
-    candidatos = (
-        db.query(Mandato)
-        .filter(
-            Mandato.id_associado == id_associado,
-            Mandato.data_inicio <= momento,
-            Mandato.data_fim_previsto >= momento,
-        )
-        .all()
-    )
-    return [m for m in candidatos if m.vigente(momento)]
+    return [m for m in db.query(Mandato).filter(Mandato.id_associado == id_associado).all() if m.vigente(em)]
 
 
 def permissoes_por_mandatos_vigentes(db: Session, id_associado: int, em: Optional[datetime] = None) -> set[str]:
@@ -138,24 +131,12 @@ def permissoes_por_mandatos_vigentes(db: Session, id_associado: int, em: Optiona
     return permissoes
 
 
-def mandatos_vencendo(db: Session, dias: int = 90) -> list[dict]:
+def mandatos_vencendo(db: Session, dias: int = 90, agora: Optional[datetime] = None) -> list[dict]:
     """Alerta de mandato vencendo (90/30/7 dias) - calculado sob demanda na leitura, nunca por
     job/cron que pode falhar em silêncio. Só considera mandato hoje vigente (encerramento
-    antecipado já resolvido não "vence" de novo)."""
-    agora = datetime.utcnow()
-    limite = agora + timedelta(days=dias)
-    candidatos = (
-        db.query(Mandato)
-        .filter(
-            Mandato.data_fim_efetivo.is_(None),
-            Mandato.data_inicio <= agora,
-            Mandato.data_fim_previsto >= agora,
-            Mandato.data_fim_previsto <= limite,
-        )
-        .order_by(Mandato.data_fim_previsto)
-        .all()
-    )
-    return [
-        {"mandato": m, "dias_restantes": (m.data_fim_previsto - agora).days}
-        for m in candidatos
-    ]
+    antecipado já resolvido não "vence" de novo). No último dia faltam 0 dias."""
+    agora = agora or datetime.utcnow()
+    hoje = hoje_em_belem(agora)
+    candidatos = db.query(Mandato).filter(Mandato.data_fim_efetivo.is_(None)).order_by(Mandato.data_fim_previsto).all()
+    vencendo = [{"mandato": m, "dias_restantes": (m.data_fim_previsto.date() - hoje).days} for m in candidatos if m.vigente(agora)]
+    return [v for v in vencendo if v["dias_restantes"] <= dias]

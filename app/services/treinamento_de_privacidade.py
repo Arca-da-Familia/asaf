@@ -103,11 +103,11 @@ def situacao(db: Session, usuario: Usuario, agora: Optional[datetime] = None) ->
     mandato = _mandato_longo(db, usuario, agora)
     intervalo = DIAS_COM_MANDATO if mandato else DIAS_SEM_MANDATO
     # desde quando precisa: o que vier por último entre o começo do treinamento no sistema, a criação da conta e a posse no cargo
-    inicio_da_obrigacao = max(d for d in (INICIO_DO_TREINAMENTO, usuario.data_criacao, mandato.data_inicio if mandato else None) if d is not None)
+    inicio_da_obrigacao = max(d for d in (INICIO_DO_TREINAMENTO, usuario.data_criacao, mandato.comeca_em if mandato else None) if d is not None)
     if ultimo is None:
         pendente_desde = inicio_da_obrigacao
-    elif mandato is not None and mandato.data_inicio > ultimo:  # entrou no cargo depois do último treinamento: faz de novo
-        pendente_desde = mandato.data_inicio
+    elif mandato is not None and mandato.comeca_em > ultimo:  # entrou no cargo depois do último treinamento: faz de novo
+        pendente_desde = mandato.comeca_em
     else:
         pendente_desde = ultimo + timedelta(days=intervalo)
     pendente = pendente_desde <= agora

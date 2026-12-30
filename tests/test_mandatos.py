@@ -1,12 +1,13 @@
 """v2.1 (FASE 2) - Mandato, cargo concedendo/revogando permissão automaticamente por vigência
 (sem cron), vacância (Art. 26) e declaração de conflito de interesse."""
-from datetime import date, timedelta
+from datetime import timedelta
 
 from app.models.associados import Associado
 from app.models.core import NivelAcesso, Usuario
 from app.models.pessoas import Pessoa
 from tests.apoio_mandatos import cabecalho_de_quem_registra, liberar_cargo
 from app.security import hash_senha, usuario_tem_permissao
+from app.services.fuso import hoje_em_belem
 
 
 def _criar_associado_nivel_associado(db, nome="Dirigente Teste", email=None) -> Associado:
@@ -29,7 +30,7 @@ def test_criar_mandato_com_orgao_ou_cargo_invalido_falha(client, auth_headers, d
     associado = _criar_associado_nivel_associado(db, nome="Fulano Cargo Invalido")
     r = client.post(
         "/api/mandatos/", headers=registra,
-        json={"id_associado": associado.id_associado, "orgao_codigo": "ORGAO_QUE_NAO_EXISTE", "cargo_codigo": "PRESIDENTE", "data_inicio": str(date.today())},
+        json={"id_associado": associado.id_associado, "orgao_codigo": "ORGAO_QUE_NAO_EXISTE", "cargo_codigo": "PRESIDENTE", "data_inicio": str(hoje_em_belem())},
     )
     assert r.status_code == 400
 
@@ -59,7 +60,7 @@ def test_cargo_concede_permissao_automaticamente_e_revoga_ao_encerrar(client, au
         "/api/mandatos/", headers=registra,
         json={
             "id_associado": associado.id_associado, "orgao_codigo": "DIRETORIA_EXECUTIVA", "cargo_codigo": "TESOUREIRO",
-            "data_inicio": str(date.today() - timedelta(days=1)), "data_fim_previsto": str(date.today() + timedelta(days=365)),
+            "data_inicio": str(hoje_em_belem() - timedelta(days=1)), "data_fim_previsto": str(hoje_em_belem() + timedelta(days=365)),
         },
     )
     assert r.status_code == 200, r.text
@@ -83,7 +84,7 @@ def test_encerrar_mandato_ja_encerrado_falha(client, auth_headers, db):
     liberar_cargo(client, auth_headers, "CONSELHO_FISCAL", "CONSELHO_FISCAL")
     r = client.post(
         "/api/mandatos/", headers=registra,
-        json={"id_associado": associado.id_associado, "orgao_codigo": "CONSELHO_FISCAL", "cargo_codigo": "CONSELHO_FISCAL", "data_inicio": str(date.today())},
+        json={"id_associado": associado.id_associado, "orgao_codigo": "CONSELHO_FISCAL", "cargo_codigo": "CONSELHO_FISCAL", "data_inicio": str(hoje_em_belem())},
     )
     id_mandato = r.json()["id_mandato"]
     client.post(f"/api/mandatos/{id_mandato}/encerrar", headers=registra, json={"motivo": "Renúncia"})
@@ -99,7 +100,7 @@ def test_mandatos_vencendo_traz_so_quem_vence_na_janela(client, auth_headers, db
         "/api/mandatos/", headers=registra,
         json={
             "id_associado": associado.id_associado, "orgao_codigo": "DIRETORIA_EXECUTIVA", "cargo_codigo": "SECRETARIO",
-            "data_inicio": str(date.today() - timedelta(days=10)), "data_fim_previsto": str(date.today() + timedelta(days=5)),
+            "data_inicio": str(hoje_em_belem() - timedelta(days=10)), "data_fim_previsto": str(hoje_em_belem() + timedelta(days=5)),
         },
     )
     r = client.get("/api/mandatos/vencendo?dias=7", headers=auth_headers)
@@ -149,7 +150,7 @@ def test_menu_do_painel_mostra_as_permissoes_do_cargo_nao_so_as_do_nivel(client,
         "/api/mandatos/", headers=registra,
         json={
             "id_associado": associado.id_associado, "orgao_codigo": "DIRETORIA_EXECUTIVA", "cargo_codigo": "TESOUREIRO",
-            "data_inicio": str(date.today() - timedelta(days=1)), "data_fim_previsto": str(date.today() + timedelta(days=365)),
+            "data_inicio": str(hoje_em_belem() - timedelta(days=1)), "data_fim_previsto": str(hoje_em_belem() + timedelta(days=365)),
         },
     )
     assert r.status_code == 200, r.text
@@ -177,7 +178,7 @@ def test_ver_como_nao_vaza_as_permissoes_do_cargo_do_usuario_real(client, auth_h
         "/api/mandatos/", headers=registra,
         json={
             "id_associado": associado.id_associado, "orgao_codigo": "DIRETORIA_EXECUTIVA", "cargo_codigo": "TESOUREIRO",
-            "data_inicio": str(date.today() - timedelta(days=1)), "data_fim_previsto": str(date.today() + timedelta(days=365)),
+            "data_inicio": str(hoje_em_belem() - timedelta(days=1)), "data_fim_previsto": str(hoje_em_belem() + timedelta(days=365)),
         },
     )
     db.expire_all()
@@ -201,18 +202,18 @@ def test_cargo_tem_um_titular_so_e_a_posse_de_outra_pessoa_e_recusada(client, au
     segundo = _criar_associado_nivel_associado(db, nome="Segundo Presidente Vaga")
     liberar_cargo(client, auth_headers, "DIRETORIA_EXECUTIVA", "PRESIDENTE")
 
-    r1 = _posse(client, registra, primeiro, "DIRETORIA_EXECUTIVA", "PRESIDENTE", date.today())
+    r1 = _posse(client, registra, primeiro, "DIRETORIA_EXECUTIVA", "PRESIDENTE", hoje_em_belem())
     assert r1.status_code == 200, r1.text
-    r2 = _posse(client, registra, segundo, "DIRETORIA_EXECUTIVA", "PRESIDENTE", date.today())
+    r2 = _posse(client, registra, segundo, "DIRETORIA_EXECUTIVA", "PRESIDENTE", hoje_em_belem())
     assert r2.status_code == 409
     assert "ocupado" in r2.json()["detail"]
     # a mesma pessoa duas vezes no mesmo cargo também não
-    r3 = _posse(client, registra, primeiro, "DIRETORIA_EXECUTIVA", "PRESIDENTE", date.today() + timedelta(days=30))
+    r3 = _posse(client, registra, primeiro, "DIRETORIA_EXECUTIVA", "PRESIDENTE", hoje_em_belem() + timedelta(days=30))
     assert r3.status_code == 409
     assert "já tem mandato" in r3.json()["detail"]
     # outro cargo da mesma diretoria é outra vaga
     liberar_cargo(client, auth_headers, "DIRETORIA_EXECUTIVA", "VICE_SECRETARIO")
-    assert _posse(client, registra, segundo, "DIRETORIA_EXECUTIVA", "VICE_SECRETARIO", date.today()).status_code == 200
+    assert _posse(client, registra, segundo, "DIRETORIA_EXECUTIVA", "VICE_SECRETARIO", hoje_em_belem()).status_code == 200
 
 
 def test_vacancia_libera_a_vaga_no_mesmo_dia_e_o_sucessor_toma_posse_quando_o_mandato_acaba(client, auth_headers, db):
@@ -222,16 +223,16 @@ def test_vacancia_libera_a_vaga_no_mesmo_dia_e_o_sucessor_toma_posse_quando_o_ma
     futuro = _criar_associado_nivel_associado(db, nome="Tesoureiro Do Proximo Mandato")
     liberar_cargo(client, auth_headers, "DIRETORIA_EXECUTIVA", "TESOUREIRO")
 
-    fim = date.today() + timedelta(days=100)
-    r_atual = _posse(client, registra, atual, "DIRETORIA_EXECUTIVA", "TESOUREIRO", date.today() - timedelta(days=5), fim)
+    fim = hoje_em_belem() + timedelta(days=100)
+    r_atual = _posse(client, registra, atual, "DIRETORIA_EXECUTIVA", "TESOUREIRO", hoje_em_belem() - timedelta(days=5), fim)
     assert r_atual.status_code == 200, r_atual.text
-    # eleito para o mandato SEGUINTE: começa quando o atual acaba, então não sobrepõe
-    assert _posse(client, registra, futuro, "DIRETORIA_EXECUTIVA", "TESOUREIRO", fim).status_code == 200
+    # eleito para o mandato SEGUINTE: começa no dia depois do último dia do atual, então não sobrepõe
+    assert _posse(client, registra, futuro, "DIRETORIA_EXECUTIVA", "TESOUREIRO", fim + timedelta(days=1)).status_code == 200
     # começar antes do atual acabar, não
     assert _posse(client, registra, substituto, "DIRETORIA_EXECUTIVA", "TESOUREIRO", fim - timedelta(days=10)).status_code == 409
     # vacância (renúncia) do atual: a vaga abre no mesmo instante, a posse de hoje passa
     client.post(f"/api/mandatos/{r_atual.json()['id_mandato']}/encerrar", headers=registra, json={"motivo": "Renúncia"})
-    r_sub = _posse(client, registra, substituto, "DIRETORIA_EXECUTIVA", "TESOUREIRO", date.today(), fim - timedelta(days=1))
+    r_sub = _posse(client, registra, substituto, "DIRETORIA_EXECUTIVA", "TESOUREIRO", hoje_em_belem(), fim - timedelta(days=1))
     assert r_sub.status_code == 200, r_sub.text
 
 
@@ -240,9 +241,9 @@ def test_conselho_fiscal_tem_tres_vagas_conforme_o_art_24(client, auth_headers, 
     membros = [_criar_associado_nivel_associado(db, nome=f"Conselheiro Vaga {i}") for i in range(4)]
     liberar_cargo(client, auth_headers, "CONSELHO_FISCAL", "CONSELHO_FISCAL")
     for membro in membros[:3]:
-        r = _posse(client, registra, membro, "CONSELHO_FISCAL", "CONSELHO_FISCAL", date.today())
+        r = _posse(client, registra, membro, "CONSELHO_FISCAL", "CONSELHO_FISCAL", hoje_em_belem())
         assert r.status_code == 200, r.text
-    r4 = _posse(client, registra, membros[3], "CONSELHO_FISCAL", "CONSELHO_FISCAL", date.today())
+    r4 = _posse(client, registra, membros[3], "CONSELHO_FISCAL", "CONSELHO_FISCAL", hoje_em_belem())
     assert r4.status_code == 409
     assert "3 de 3" in r4.json()["detail"]
 

@@ -84,7 +84,7 @@ def test_a_rotina_apanha_o_vencimento_natural_do_mandato(client, auth_headers, d
     assert _foto(db, dirigente) is not None
 
     mandato = db.query(Mandato).filter(Mandato.id_mandato == id_mandato).one()
-    mandato.data_fim_previsto = datetime.utcnow() - timedelta(days=1)  # o mandato venceu sozinho, sem clique de ninguém
+    mandato.data_fim_previsto = datetime.utcnow() - timedelta(days=2)  # o mandato venceu sozinho, sem clique de ninguém
     db.commit()
     assert servico.apagar_fotos_sem_mandato(db)[0] >= 1
     assert _foto(db, dirigente) is None
@@ -124,7 +124,7 @@ def test_quem_vai_tomar_posse_mantem_a_foto_e_quem_nunca_teve_mandato_tem_24_hor
 def test_se_o_armazenamento_falha_a_foto_continua_cadastrada_e_a_proxima_rodada_apaga(client, auth_headers, db, monkeypatch):
     dirigente, id_mandato, id_foto, arquivo = _com_foto(client, auth_headers, db)
     mandato = db.query(Mandato).filter(Mandato.id_mandato == id_mandato).one()
-    mandato.data_fim_previsto = datetime.utcnow() - timedelta(days=1)
+    mandato.data_fim_previsto = datetime.utcnow() - timedelta(days=2)
     db.commit()
 
     original = servico.remover_arquivo

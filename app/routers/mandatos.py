@@ -3,7 +3,7 @@ declaração de conflito de interesse. Registrar e encerrar mandato é do CARGO 
 Secretário em exercício, ver `app/services/mandatos.py::pode_registrar_mandatos`); a foto e o conflito de
 interesse, da permissão `governanca`; leitura liberada a qualquer usuário autenticado."""
 import calendar
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, Request, UploadFile
@@ -22,7 +22,7 @@ from app.schemas.mandatos import DeclaracaoConflitoInteresseCriar, MandatoCriar,
 from app.security import exigir_permissao, get_current_user
 from app.services import fotos_da_diretoria as servico_fotos
 from app.services.estatuto import obter_regra_vigente
-from app.services.fuso import para_belem
+from app.services.fuso import hoje_em_belem
 from app.services.mandatos import (
     ORGAO_DIRETORIA,
     PRESIDENTE,
@@ -172,9 +172,12 @@ def dar_posse(db: Session, usuario, dados: MandatoCriar) -> Mandato:
         raise HTTPException(status_code=400, detail="Data de fim previsto deve ser depois do início.")
 
     # Um titular por cargo (Art. 19) e três conselheiros fiscais (Art. 24): sem isso, dois Presidentes somavam as permissões do cargo.
-    ocupantes = mandatos_que_ocupam_a_vaga(db, dados.orgao_codigo, dados.cargo_codigo, data_inicio, data_fim_previsto)
+    ocupantes = mandatos_que_ocupam_a_vaga(db, dados.orgao_codigo, dados.cargo_codigo, data_inicio.date(), data_fim_previsto.date())
+    no_ultimo_dia = (
+        " O mandato vale até o fim do último dia: o seguinte começa no dia depois." if any(m.data_fim_previsto.date() == data_inicio.date() for m in ocupantes) else ""
+    )
     if any(m.id_associado == dados.id_associado for m in ocupantes):
-        raise HTTPException(status_code=409, detail="Este associado já tem mandato neste cargo no período.")
+        raise HTTPException(status_code=409, detail="Este associado já tem mandato neste cargo no período." + no_ultimo_dia)
     vagas = vagas_do_cargo(db, dados.orgao_codigo, dados.cargo_codigo)
     if len(ocupantes) >= vagas:
         raise HTTPException(
@@ -183,6 +186,7 @@ def dar_posse(db: Session, usuario, dados: MandatoCriar) -> Mandato:
                 f"O cargo já está ocupado no período ({len(ocupantes)} de {vagas} vaga(s)): encerre o mandato atual "
                 "(renúncia, destituição ou impedimento) antes de dar posse a outra pessoa."
                 + (" Na Presidência, quem assume é informado no próprio encerramento." if dados.cargo_codigo == PRESIDENTE else "")
+                + no_ultimo_dia
             ),
         )
 
@@ -245,21 +249,25 @@ def _dar_posse_a_quem_assume(db: Session, usuario, sai: Mandato, quem: QuemAssum
     (Estatuto, art. 21, parágrafo único), e a posse entra na MESMA transação do encerramento."""
     if quem.id_associado == sai.id_associado:
         raise HTTPException(status_code=400, detail="Quem deixa a Presidência não pode ser quem assume no mesmo ato.")
-    ato, inicio, fim = referencia_ato, para_belem(sai.data_fim_efetivo).date(), quem.data_fim_previsto
+    ato, inicio, fim = referencia_ato, hoje_em_belem(sai.data_fim_efetivo), quem.data_fim_previsto
     if quem.forma == "INTERINO":
         if not any(m.id_associado == quem.id_associado for m in em_exercicio_na_diretoria(db, *VICE_PRESIDENTES)):
             raise HTTPException(status_code=400, detail="Só o 1º ou o 2º Vice-Presidente em exercício assume a Presidência interinamente (Estatuto, art. 21).")
         ato = "Interino (Estatuto, art. 21, parágrafo único)" + (f" - {referencia_ato}" if referencia_ato else "")
-        if fim is None:  # até o fim do mandato de quem saiu, ou até começar o Presidente já registrado para o período seguinte
+        if fim is None:  # até o fim do mandato de quem saiu, ou até a véspera do Presidente já registrado para o período seguinte
             proximo = db.query(func.min(Mandato.data_inicio)).filter(
-                Mandato.orgao_codigo == ORGAO_DIRETORIA, Mandato.cargo_codigo == PRESIDENTE, Mandato.data_inicio > sai.data_fim_efetivo,
+                Mandato.orgao_codigo == ORGAO_DIRETORIA, Mandato.cargo_codigo == PRESIDENTE, Mandato.data_inicio > datetime.combine(inicio, datetime.min.time()),
                 Mandato.data_fim_efetivo.is_(None),
             ).scalar()
-            fim = min(filter(None, (sai.data_fim_previsto, proximo))).date()
+            fim = sai.data_fim_previsto.date()
+            if proximo:
+                fim = min(fim, proximo.date() - timedelta(days=1))
             if fim <= inicio:
                 raise HTTPException(
                     status_code=400,
                     detail=(
+                        "O Presidente já registrado para o período seguinte assume amanhã: o mandato atual não precisa ser encerrado."
+                        if proximo and proximo.date() == inicio + timedelta(days=1) else
                         "O mandato do Presidente termina hoje, então o interino não teria prazo: informe o fim do mandato de quem assume, "
                         "ou registre o novo Presidente eleito."
                     ),

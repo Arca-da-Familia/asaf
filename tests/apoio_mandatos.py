@@ -6,7 +6,7 @@ registra o próprio e a Presidência nunca fica vaga. Por isso a ARRUMAÇÃO dos
 direto ao banco, e só os testes DA regra passam pelas rotas, com `cabecalho_de_quem_registra`. Quem tem cargo já nasce aqui com o segundo passo
 cadastrado: o servidor o cobra de toda pessoa com cargo ativo."""
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 
 import pyotp
 
@@ -15,6 +15,7 @@ from app.models.core import NivelAcesso, Usuario
 from app.models.mandatos import Mandato
 from app.models.pessoas import Pessoa
 from app.security import criar_access_token, hash_senha
+from app.services.fuso import hoje_em_belem
 
 DIRETORIA = "DIRETORIA_EXECUTIVA"
 CONSELHO = "CONSELHO_FISCAL"
@@ -51,7 +52,7 @@ def primeira_carga_de_novo(db) -> None:
     ninguem_em_exercicio(db)
     for mandato in db.query(Mandato).filter(Mandato.orgao_codigo == DIRETORIA, Mandato.cargo_codigo.in_(("PRESIDENTE", "SECRETARIO", "VICE_SECRETARIO"))):
         if mandato.data_inicio <= datetime.utcnow():
-            mandato.criado_em = max(mandato.data_fim_previsto, mandato.criado_em)
+            mandato.criado_em = max(mandato.data_fim_previsto + timedelta(days=2), mandato.criado_em)  # registrado depois do último dia
     db.commit()
 
 
@@ -88,7 +89,7 @@ def com_segundo_passo(db, id_associado) -> None:
 
 def dar_posse_direto(db, id_associado, cargo, orgao=None, inicio=None, fim=None) -> int:
     """A posse direto no banco (a arrumação de um teste que não é sobre a posse), de 4 anos se não se disser o fim, com `com_segundo_passo`."""
-    comeco = datetime.combine(inicio or date.today() - timedelta(days=1), datetime.min.time())
+    comeco = datetime.combine(inicio or hoje_em_belem() - timedelta(days=1), datetime.min.time())
     mandato = Mandato(
         id_associado=id_associado, orgao_codigo=orgao or (CONSELHO if cargo == CONSELHO else DIRETORIA), cargo_codigo=cargo, data_inicio=comeco,
         data_fim_previsto=datetime.combine(fim, datetime.min.time()) if fim else comeco.replace(year=comeco.year + 4),
