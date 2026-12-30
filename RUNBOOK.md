@@ -276,8 +276,24 @@ Presidente registra os dois Secretários. O 2º Secretário nunca é o primeiro 
 **Nesta primeira vez, não use data de posse futura para o Presidente nem para os Secretários:** faça a carga no dia da posse ou depois. Uma posse marcada com
 a data errada não se desfaz pela tela.
 
-**As datas:** o mandato vale do começo do primeiro dia até o fim do último, no horário de Belém. Quem vem depois, no mesmo cargo, começa no dia seguinte ao
-último dia de quem sai. O mandato registrado antes desta regra não precisa de acerto: as datas dele são lidas do mesmo jeito.
+**As datas:** o mandato vale do começo do primeiro dia até o fim do último, no horário de Belém. **O mandato antigo termina no dia da posse do novo** (decisão do
+Presidente, 30/12/2026): registre as datas como estão na ata, o fim de um e o começo do outro no mesmo dia. Nesse dia só o novo vale:
+- posse registrada antes do dia: a troca acontece sozinha, à meia-noite em que o dia começa;
+- posse registrada no próprio dia: a troca acontece na hora do registro, e o que quem saiu fez até ali continua valendo;
+- sem ninguém registrado para depois, o antigo vale o último dia inteiro. Ele nunca vale além dele: registre a nova posse antes.
+
+O mandato registrado antes desta regra não precisa de acerto, com uma exceção: dois mandatos do mesmo cargo, um terminando no dia em que o outro começa. Nesse
+dia os dois constariam como "Vigente". Se for o caso, peça ajuda técnica antes; no próprio dia, **Encerrar mandato** no antigo deixa só o novo.
+
+**O que a recusa do passo 2 não cobre.** Ela vale na posse e no encerramento. Quem registra mandatos também pode deixar de conseguir entrar por outros
+caminhos, e cada um tem a sua saída:
+- **a pessoa foi desligada da associação** (a conta é desativada junto): se foi engano, **Associados > a ficha > Readmitir associado** devolve o acesso. Se
+  não foi, registre antes quem fica no lugar dela, e só depois faça o desligamento;
+- **dois cadastros da mesma pessoa foram juntados e o que ficou está desligado:** o mesmo caminho, **Readmitir associado**;
+- **o mandato de quem tinha acesso terminou e só restou em exercício quem não tem conta:** **Associados > Conceder acesso** para essa pessoa; ela entra,
+  cadastra o segundo passo e registra os outros;
+- **todos os mandatos de quem registra terminaram sem a nova Diretoria registrada:** não há saída pela tela; peça ajuda técnica. Para não chegar a isso, confira
+  **Mandatos vencendo** e registre a nova Diretoria assim que a ata estiver pronta: a posse pode ser marcada com antecedência.
 
 **Como conferir:** a tela Mandatos mostra os dez cargos como "Vigente", com um só Presidente; o 1º Secretário e o Presidente veem o botão "Registrar mandato", e
 o administrador sem cargo não vê. A página **/diretoria/** do site mostra os nomes em 15 a 30 minutos.

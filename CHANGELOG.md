@@ -8,7 +8,7 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - A Presidência nunca fica vaga: o mandato do Presidente só se encerra dizendo, no mesmo ato, quem assume.
 - Quem tem cargo na Diretoria ou no Conselho Fiscal só usa o sistema com o segundo passo do login cadastrado.
 - Antes de registrar um mandato que passa a outra pessoa o poder de registrar, a tela avisa, diz se ela já tem acesso e mostra a ordem certa.
-- O mandato vale do começo do primeiro dia até o fim do último, no horário de Belém. Quem vem depois, no mesmo cargo, começa no dia seguinte.
+- O mandato vale do começo do primeiro dia até o fim do último, no horário de Belém. O mandato antigo termina no dia da posse do novo: nesse dia, só o novo vale.
 - O sistema recusa a posse ou o encerramento que deixaria para registrar mandatos só quem não tem acesso, e diz o que fazer antes.
 - A tela da Ata ganhou a ajuda "Como usar esta tela", que diz quem pode concluir uma eleição.
 - Cinco tentativas erradas de entrar bloqueiam a conta por 15 minutos.
