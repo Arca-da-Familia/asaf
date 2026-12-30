@@ -5,11 +5,14 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 ## v9.6c, ainda não publicada: Relatórios do Financeiro
 
 - Relatórios abre num painel de gráficos: quanto entrou, quanto saiu, o que sobrou, as mensalidades em atraso, para onde foi o dinheiro e o saldo dos projetos.
-- O período, a conta e a destinação escolhidos no alto valem para os números, os gráficos e a tabela que abre de cada um.
+- O período, a conta e a destinação escolhidos no alto valem para os números, os gráficos e as tabelas "Receitas x despesas" e "Por projeto". O atraso é sempre o de hoje, em todas as contas, e os outros relatórios mostram tudo.
+- Com uma conta escolhida, o semestre pago nela também entra no "Entrou", um pouco em cada mês. A tela diz por qual mês cada valor conta.
+- No celular, os relatórios vêm em partes que abrem e fecham: Receitas x despesas, Balancete, Inadimplência, Padrões suspeitos e Prestação de contas. O botão "Gráficos" mostra os números e os gráficos.
+- Duas contas ou dois projetos com o mesmo nome aparecem com o código ao lado.
 - "Personalizar" escolhe o que aparece e em que ordem, e guarda assim para você naquele navegador.
 - "Apresentar" mostra um assunto por vez, como slides, para a reunião, sem o nome de nenhum associado.
 - A Inadimplência mostra no alto o atraso por tempo, com os mesmos números do gráfico, e a lista de quem está inadimplente embaixo.
-- Ao imprimir, sai só a tela, sem o menu e sem a barra do alto.
+- Ao imprimir, sai só a tela, sem o menu e sem a barra do alto, com as datas, a conta e a destinação escolhidas.
 - Nos Gráficos dos associados, no celular, a barra "Por categoria" volta a mostrar todas as categorias.
 
 ## v9.6t, ainda não publicada: cargos e mandatos
