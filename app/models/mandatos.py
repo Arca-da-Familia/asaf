@@ -11,7 +11,10 @@ tempo real, às permissões do nível de acesso por `app.security.usuario_tem_pe
 valor gravado que alguém precisa lembrar de atualizar.
 
 O mandato vale do começo do primeiro dia até o fim do último, no horário de Belém. `data_inicio` e `data_fim_previsto` guardam o DIA (a
-meia-noite é só o jeito de gravar): quem compara com a hora usa `vigente` e `comeca_em`, nunca as duas colunas direto."""
+meia-noite é só o jeito de gravar): quem compara com a hora usa `vigente` e `comeca_em`, nunca as duas colunas direto.
+
+A sucessão (decisão do Presidente, 30/12/2026): o mandato antigo termina no dia da posse do novo, e nesse dia só o novo vale. A posse do novo
+grava em `data_fim_efetivo` do antigo o instante em que o novo começa, sem motivo. Sem sucessor, o antigo vale o último dia inteiro."""
 from datetime import datetime
 from typing import Optional
 
@@ -34,8 +37,8 @@ class Mandato(Base):
     cargo_codigo = Column(String(50), nullable=False, index=True)
     data_inicio = Column(DateTime, nullable=False)  # o primeiro dia (só o dia vale)
     data_fim_previsto = Column(DateTime, nullable=False)  # o último dia, inteiro (só o dia vale)
-    # Só preenchido em encerramento antecipado (vacância) - vencimento natural no
-    # `data_fim_previsto` nunca grava nada, é calculado na leitura (ver `vigente`).
+    # O instante em que deixa de valer antes do fim do último dia: o encerramento antecipado (com `motivo_encerramento`) ou a posse de quem sucede no
+    # último dia (sem motivo; pode estar no futuro). O vencimento sem sucessor não grava nada, é calculado na leitura (ver `vigente`).
     data_fim_efetivo = Column(DateTime, nullable=True)
     motivo_encerramento = Column(String(50), nullable=True)
     # Assembleia/eleição de referência - texto livre até a `Assembleia` de verdade existir (v2.2).

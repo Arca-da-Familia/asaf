@@ -10,7 +10,7 @@ from app.models.associados import Associado
 from app.models.core import Catalogo, OpcaoCatalogo, Usuario
 from app.models.mandatos import Mandato
 from app.services.estatuto import obter_regra_vigente
-from app.services.fuso import hoje_em_belem
+from app.services.fuso import comeco_do_dia_em_belem, hoje_em_belem
 
 ORGAO_CONSELHO_FISCAL = "CONSELHO_FISCAL"
 ORGAO_DIRETORIA = "DIRETORIA_EXECUTIVA"
@@ -104,17 +104,28 @@ def mandatos_que_ocupam_a_vaga(
     momento = agora or datetime.utcnow()
     hoje = hoje_em_belem(momento)
     em_curso = inicio <= hoje <= fim
-    comeca = hoje if em_curso else inicio
-
-    def ainda_ocupa(m: Mandato) -> bool:
-        if m.data_fim_efetivo is None:
-            return True
-        return m.data_fim_efetivo > momento if em_curso else hoje_em_belem(m.data_fim_efetivo) >= inicio
+    comeca, a_partir_de = (hoje, momento) if em_curso else (inicio, comeco_do_dia_em_belem(inicio))
 
     return [
         m for m in db.query(Mandato).filter(Mandato.orgao_codigo == orgao_codigo, Mandato.cargo_codigo == cargo_codigo).all()
-        if m.data_inicio.date() <= fim and m.data_fim_previsto.date() >= comeca and ainda_ocupa(m)
+        if m.data_inicio.date() <= fim and m.data_fim_previsto.date() >= comeca
+        and (m.data_fim_efetivo is None or m.data_fim_efetivo > a_partir_de)
     ]
+
+
+def sucessao_no_mesmo_dia(ocupantes: list[Mandato], id_associado: int, inicio: date, fim: date, vagas: int) -> tuple[list[Mandato], list[Mandato]]:
+    """O mandato antigo termina no dia da posse do novo (decisão do Presidente, 30/12/2026). Dos `ocupantes` da vaga, devolve (quem deixa o cargo para
+    o mandato pedido entrar, quem entra no último dia do mandato pedido). Num cargo de várias vagas, cada posse toma um lugar só: o da própria pessoa,
+    se ela já estava, ou o do mandato mais antigo que termina no dia."""
+    faltam = len(ocupantes) - vagas + 1
+
+    def precisos(candidatos: list[Mandato]) -> list[Mandato]:
+        candidatos = sorted(candidatos, key=lambda m: (m.id_associado != id_associado, m.id_mandato))
+        return [m for i, m in enumerate(candidatos) if i < faltam or m.id_associado == id_associado]
+
+    entram = precisos([m for m in ocupantes if m.data_inicio.date() == fim])
+    faltam -= len(entram)
+    return precisos([m for m in ocupantes if m.data_fim_previsto.date() == inicio]), entram
 
 
 def mandatos_vigentes_do_associado(db: Session, id_associado: int, em: Optional[datetime] = None) -> list[Mandato]:
@@ -149,9 +160,9 @@ def permissoes_por_mandatos_vigentes(db: Session, id_associado: int, em: Optiona
 def mandatos_vencendo(db: Session, dias: int = 90, agora: Optional[datetime] = None) -> list[dict]:
     """Alerta de mandato vencendo (90/30/7 dias) - calculado sob demanda na leitura, nunca por
     job/cron que pode falhar em silêncio. Só considera mandato hoje vigente (encerramento
-    antecipado já resolvido não "vence" de novo). No último dia faltam 0 dias."""
+    antecipado já resolvido não "vence" de novo; o que já tem sucessor marcado segue no aviso). No último dia faltam 0 dias."""
     agora = agora or datetime.utcnow()
     hoje = hoje_em_belem(agora)
-    candidatos = db.query(Mandato).filter(Mandato.data_fim_efetivo.is_(None)).order_by(Mandato.data_fim_previsto).all()
+    candidatos = db.query(Mandato).order_by(Mandato.data_fim_previsto).all()
     vencendo = [{"mandato": m, "dias_restantes": (m.data_fim_previsto.date() - hoje).days} for m in candidatos if m.vigente(agora)]
     return [v for v in vencendo if v["dias_restantes"] <= dias]

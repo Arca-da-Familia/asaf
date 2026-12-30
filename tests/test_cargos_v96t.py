@@ -283,7 +283,7 @@ def test_o_interino_para_quando_comeca_o_presidente_ja_eleito(client, db, cargos
     db.commit()
     r = _encerrar(client, cargos["SECRETARIO"][1], atual.id_mandato, quem_assume={"id_associado": cargos["VICE_PRESIDENTE"][0].id_associado, "forma": "INTERINO"})
     assert r.status_code == 200, r.text
-    assert _vigentes(db, "PRESIDENTE")[0].data_fim_previsto.date() == inicio - timedelta(days=1), "até a véspera"
+    assert _vigentes(db, "PRESIDENTE")[0].data_fim_previsto.date() == inicio, "até o dia da posse dele"
     db.delete(db.get(Mandato, id_proximo))
     db.commit()
 
@@ -361,12 +361,12 @@ def test_a_eleicao_na_ata_segue_a_mesma_regra(client, auth_headers, db, cargos):
 
 
 def _termina_em(db, cargos, dias) -> date:
-    """O mandato da Diretoria inteira termina daqui a `dias`; devolve o dia da posse da nova, que é o seguinte."""
+    """O mandato da Diretoria inteira termina daqui a `dias`; devolve o dia da posse da nova, que é o mesmo."""
     fim = HOJE + timedelta(days=dias)
     for _, _, id_mandato in cargos.values():
         db.get(Mandato, id_mandato).data_fim_previsto = datetime.combine(fim, datetime.min.time())
     db.commit()
-    return fim + timedelta(days=1)
+    return fim
 
 
 def _presidentes_em(db, momento) -> int:

@@ -147,7 +147,7 @@ def foto_publica(db: Session, id_foto: int) -> Optional[FotoDaDiretoria]:
 
 
 def _mandato_futuro(m: Mandato, agora: datetime) -> bool:
-    return m.comeca_em > agora and m.data_fim_efetivo is None
+    return m.comeca_em > agora and (m.data_fim_efetivo is None or m.data_fim_efetivo > agora)
 
 
 def _sem_direito_a_foto(db: Session, foto: FotoDaDiretoria, agora: datetime) -> bool:

@@ -226,8 +226,8 @@ def test_vacancia_libera_a_vaga_no_mesmo_dia_e_o_sucessor_toma_posse_quando_o_ma
     fim = hoje_em_belem() + timedelta(days=100)
     r_atual = _posse(client, registra, atual, "DIRETORIA_EXECUTIVA", "TESOUREIRO", hoje_em_belem() - timedelta(days=5), fim)
     assert r_atual.status_code == 200, r_atual.text
-    # eleito para o mandato SEGUINTE: começa no dia depois do último dia do atual, então não sobrepõe
-    assert _posse(client, registra, futuro, "DIRETORIA_EXECUTIVA", "TESOUREIRO", fim + timedelta(days=1)).status_code == 200
+    # eleito para o mandato SEGUINTE: toma posse no último dia do atual, que termina ali
+    assert _posse(client, registra, futuro, "DIRETORIA_EXECUTIVA", "TESOUREIRO", fim).status_code == 200
     # começar antes do atual acabar, não
     assert _posse(client, registra, substituto, "DIRETORIA_EXECUTIVA", "TESOUREIRO", fim - timedelta(days=10)).status_code == 409
     # vacância (renúncia) do atual: a vaga abre no mesmo instante, a posse de hoje passa
