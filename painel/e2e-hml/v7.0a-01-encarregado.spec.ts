@@ -249,7 +249,7 @@ test('a Presidente do cargo gera o ato, abre o PDF, anexa a cópia assinada e o 
   expect(deNovo.status()).toBe(409)
   await page.reload()
   await expect(
-    page.getByRole('region', { name: 'Histórico dos atos' }),
+    page.getByRole('region', { name: 'Histórico dos atos', exact: true }),
   ).toContainText(nomeDoEncarregado)
   await ver(page, info, 'historico-dos-atos')
   expect(vigia.problemas()).toEqual([])

@@ -30,6 +30,9 @@ import {
 // `afterAll`, que roda até depois de falha: o estado ao fim do arquivo é o do início (as mesmas pessoas nos mesmos cargos e as mesmas
 // permissões; o histórico só ganha uma linha "Encerrado" do Tesoureiro).
 //
+// v9.6t: quem registra e encerra mandato é quem está no CARGO (o Presidente ou o 1º Secretário em exercício), não o nível de acesso: o roteiro entra
+// como a Ana Lúcia (`cargo_presidente`). As recusas dessa regra e a troca do Presidente estão no v9.6t-01.
+//
 // As asserções `expect.soft` marcam o que é DEFEITO PROVÁVEL do sistema (não do roteiro) sem impedir o resto do roteiro de rodar.
 test.beforeAll(() => exigirHomologacao())
 
@@ -351,7 +354,7 @@ test.afterAll(async ({ browser }) => {
   const contexto = await browser.newContext(NAVEGADOR)
   try {
     const page = await contexto.newPage()
-    await entrar(page, 'presidente')
+    await entrar(page, 'cargo_presidente')
     const feito = await restaurarEstadoInicial(page)
     test.info().annotations.push({
       type: 'restauro',
@@ -410,7 +413,7 @@ test('a tela lista a Diretoria Executiva (7 cargos, Art. 19) e o Conselho Fiscal
   page,
 }, info) => {
   const vigia = vigiar(page)
-  await entrar(page, 'presidente')
+  await entrar(page, 'cargo_presidente')
   await abrirMandatos(page)
   await expect(
     page.getByRole('heading', { name: 'Mandatos por órgão e cargo' }),
@@ -441,17 +444,18 @@ test('data só-data: o início do mandato semeado (15/01/2026) aparece como 15/0
   page,
 }, info) => {
   const vigia = vigiar(page)
-  await entrar(page, 'presidente')
+  await entrar(page, 'cargo_presidente')
   await abrirMandatos(page)
-  const presidente = linhaDeMandato(page, {
-    nome: DIRETORIA_SEMEADA[0]!.nome,
+  // (o 1º Vice-Presidente: o mandato do Presidente é trocado pelo v9.6t-01, e o do Tesoureiro, por este arquivo)
+  const vice = linhaDeMandato(page, {
+    nome: DIRETORIA_SEMEADA[1]!.nome,
     orgao: DIRETORIA,
-    cargo: 'Presidente',
+    cargo: DIRETORIA_SEMEADA[1]!.cargo,
     situacao: 'Vigente',
   })
   await ver(page, info, 'datas do mandato semeado (15/01/2026 a 15/01/2030)')
   // o servidor guarda 2026-01-15T00:00:00 (sem fuso) e o painel lê isso como UTC: em Belém (UTC-3) sai 14/01/2026
-  await expect(presidente).toContainText('15/01/2026 até 15/01/2030')
+  await expect(vice).toContainText('15/01/2026 até 15/01/2030')
   expect(vigia.problemas()).toEqual([])
 })
 
@@ -492,7 +496,7 @@ test('os formulários da tela abrem, todos os campos têm rótulo e "Cancelar" f
   page,
 }, info) => {
   const vigia = vigiar(page)
-  await entrar(page, 'presidente')
+  await entrar(page, 'cargo_presidente')
   await abrirMandatos(page)
   const semRotulo: string[] = []
   const inventario = async (nome: string) => {
@@ -530,6 +534,8 @@ test('os formulários da tela abrem, todos os campos têm rótulo e "Cancelar" f
   await expect(
     presidente.getByLabel('Motivo do encerramento').locator('option'),
   ).toHaveText(['Renúncia', 'Destituição', 'Impedimento temporário'])
+  // v9.6t: a Presidência nunca fica vaga; o bloco do Presidente pede quem assume no mesmo ato
+  await expect(presidente.getByLabel('Quem assume a Presidência')).toBeVisible()
   await inventario('mandatos-encerrar')
   await ver(page, info, 'bloco de encerrar mandato aberto')
   await presidente.getByRole('button', { name: 'Cancelar' }).click()
@@ -574,7 +580,7 @@ test('registrar mandato: campo vazio, associado não escolhido, cargo já ocupad
       enviadas += 1
     }
   })
-  await entrar(page, 'presidente')
+  await entrar(page, 'cargo_presidente')
   const antes = await totalNaAuditoria(page, 'mandatos')
   await abrirMandatos(page)
   try {
@@ -734,7 +740,7 @@ test('cargo -> permissão ao vivo: encerrar o mandato do Tesoureiro tira o finan
   })
 
   await test.step('2. o Presidente encerra o mandato (a outra aba, parada com o mesmo pedido aberto, leva a recusa)', async () => {
-    await entrar(page, 'presidente')
+    await entrar(page, 'cargo_presidente')
     await abrirMandatos(page)
     await expect(tesoureiro(page)).toHaveCount(1)
     await ver(page, info, 'Presidente: o Tesoureiro tem mandato vigente')
@@ -841,7 +847,7 @@ test('cargo -> permissão ao vivo: encerrar o mandato do Tesoureiro tira o finan
   })
 
   await test.step('4. o Presidente registra o mandato de novo (renovação, início hoje): a lista, as datas, o histórico e a Auditoria', async () => {
-    await entrar(page, 'presidente')
+    await entrar(page, 'cargo_presidente')
     await abrirMandatos(page)
     await expect(tesoureiro(page)).toHaveCount(0)
     const hoje = diaEmBelem()
@@ -918,7 +924,7 @@ test('conflito de interesse: declarar (com as recusas), aparece com a data de ho
   const hoje = diaEmBelem()
   const descricao = `Conflito de teste ${RODADA}: parente é sócio de fornecedor de teste`
   let pendente = false
-  await entrar(page, 'presidente')
+  await entrar(page, 'cargo_presidente')
   await abrirMandatos(page)
   try {
     await page.getByRole('button', { name: 'Declarar conflito' }).click()

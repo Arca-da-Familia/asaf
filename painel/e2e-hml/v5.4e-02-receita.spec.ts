@@ -14,6 +14,7 @@ import {
   abrirBaixaPeloTitulo,
   arrumarPlanosAtivos,
   autorizacaoDaSessao,
+  garantirExercicio,
   cadastrarPelaTela,
   campo,
   cpfValido,
@@ -345,37 +346,23 @@ async function conferirTitulo(
   await expect(dadoDoTitulo(titulo, 'Saldo')).toHaveText(reais(d.saldo))
 }
 
-/** Abre pela tela o exercício do ano, se ainda não estiver aberto (outra rodada pode já ter aberto). */
-async function garantirExercicioAberto(page: Page, ano: number): Promise<void> {
-  await page.goto('/financeiro/exercicios')
+/** Abre a Razão Contábil procurando pelo histórico, como a tesouraria faz: a lista tem 25 por página e mostra primeiro o exercício mais novo,
+ * então o lançamento de hoje pode não estar na primeira página. */
+async function procurarNoRazao(page: Page, historico: string): Promise<void> {
+  await page.goto('/financeiro/razao-contabil')
   await expect(
-    page.getByRole('heading', { name: 'Exercícios contábeis', level: 1 }),
+    page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
   ).toBeVisible()
-  const exercicio = (situacao: string) =>
-    page.locator('p.font-medium').filter({
-      hasText: new RegExp(`Exercício ${ano}\\s*\\(${situacao}\\)`),
-    })
-  // a lista chegou quando mostra um exercício (de qualquer ano) ou diz que não há nenhum
-  await expect(
-    page
-      .locator('p.font-medium')
-      .filter({ hasText: /Exercício \d{4}/ })
-      .or(page.getByText('Nenhum exercício cadastrado.'))
-      .first(),
-  ).toBeVisible()
-  if ((await exercicio('Aberto').count()) > 0) return
-  await page
-    .getByRole('button', { name: 'Abrir exercício', exact: true })
-    .click()
-  const form = page.locator('form').filter({
-    has: page.getByRole('button', { name: 'Abrir', exact: true }),
+  const filtrada = page.waitForResponse((r) => {
+    const url = new URL(r.url())
+    return (
+      url.pathname === '/api/livro-caixa/' &&
+      url.searchParams.get('busca') === historico &&
+      r.ok()
+    )
   })
-  await form.locator('input[type="number"]').fill(String(ano))
-  const r = await disparar(page, chamada('POST', '/api/exercicios/'), () =>
-    form.getByRole('button', { name: 'Abrir', exact: true }).click(),
-  )
-  exigirOk(r, `abrir o exercício de ${ano}`)
-  await expect(exercicio('Aberto')).toBeVisible()
+  await page.getByLabel('Buscar lançamento').fill(historico)
+  await filtrada
 }
 
 /** Cartão de um lançamento na tela do Razão (o cabeçalho é "#número — histórico"). */
@@ -1043,13 +1030,16 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     const vigia = vigiar(page)
     const a = exigirApoio()
     await entrarNoFinanceiro(page, 'tesoureiro')
-    // v9.6a: um plano ativo por categoria e forma de pagamento - os "Efetivo mensal" das rodadas anteriores são desativados antes do desta
-    await arrumarPlanosAtivos(
+    const autorizacao = await autorizacaoDaSessao(
       page,
-      await autorizacaoDaSessao(page, '/financeiro/planos-contribuicao'),
-      'Efetivo',
-      'Mensal',
+      '/financeiro/planos-contribuicao',
     )
+    // v9.6a: um plano ativo por categoria e forma de pagamento - os "Efetivo mensal" das rodadas anteriores são desativados antes do desta
+    await arrumarPlanosAtivos(page, autorizacao, 'Efetivo', 'Mensal')
+    // a receita das competências C1 e CB é reconhecida no exercício do ano de cada uma
+    for (const ano of new Set([C1, CB].map((c) => Number(c.slice(0, 4))))) {
+      await garantirExercicio(page, autorizacao, ano)
+    }
     await page.goto('/financeiro/planos-contribuicao')
     await expect(
       page.getByRole('heading', { name: 'Planos de Contribuição', level: 1 }),
@@ -1157,9 +1147,11 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     }
     await verNaTela(page, info, 'reajuste vazio: recusado', cartao)
 
-    // reajuste: a nova vigência tem que começar DEPOIS da atual (o servidor recusa data de ontem)
+    // reajuste: a nova vigência tem que começar DEPOIS da atual, que é o dia 1 do mês em que o plano foi cadastrado
     await reajuste.getByPlaceholder('Novo valor').fill(paraCampo(REAJUSTADO))
-    await reajuste.locator('input[type="date"]').fill(diaEmBelem(-1).iso)
+    await reajuste
+      .locator('input[type="date"]')
+      .fill(`${diaEmBelem(0).iso.slice(0, 7)}-01`)
     await reajuste.getByPlaceholder('Motivo do reajuste').fill('ab')
     await confirmar.click()
     await expect(
@@ -1445,8 +1437,6 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     const vigia = vigiar(page)
     const a = exigirApoio()
     await entrarNoFinanceiro(page, 'tesoureiro')
-    // a geração de C1 também reconhece a fatia dos blocos pagos nas rodadas anteriores, com a data de C1
-    await garantirExercicioAberto(page, Number(C1.slice(0, 4)))
     await page.goto('/financeiro/gerar-cobrancas')
     await expect(
       page.getByRole('heading', { name: 'Gerar Cobranças', level: 1 }),
@@ -1851,10 +1841,7 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     await verNaTela(page, info, 'bloco pago: saldo zero', noTitulos)
 
     // o razão: débito no banco e CRÉDITO NA RECEITA DIFERIDA (Passivo), não na receita do plano
-    await page.goto('/financeiro/razao-contabil')
-    await expect(
-      page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
-    ).toBeVisible()
+    await procurarNoRazao(page, `Baixa do título #${idBloco} —`)
     const noRazao = cartaoDoLancamento(
       page,
       `#${baixa.numero_sequencial} — Baixa do título #${idBloco} —`,
@@ -1874,8 +1861,7 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
       noRazao,
     )
 
-    // 2. a geração mensal da competência do bloco (a fatia reconhecida entra no exercício do ano dela)
-    await garantirExercicioAberto(page, Number(CB.slice(0, 4)))
+    // 2. a geração mensal da competência do bloco (a fatia reconhecida entra no exercício do ano dela, aberto no começo do roteiro)
     await page.goto('/financeiro/gerar-cobrancas')
     const formulario = page.locator('form').filter({
       has: page.getByRole('button', { name: 'Ver prévia' }),
@@ -1955,7 +1941,7 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     )
 
     // o razão: a fatia sai do Passivo e entra na Receita do plano, sem mexer em caixa
-    await page.goto('/financeiro/razao-contabil')
+    await procurarNoRazao(page, `título-bloco #${idBloco},`)
     const fatia = cartaoDoLancamento(
       page,
       `Reconhecimento de receita diferida — título-bloco #${idBloco}, competência ${CB}`,
@@ -2421,10 +2407,7 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
     await outra.close()
 
     // as duas baixas, no razão, com os valores certos ao centavo; só elas (a recusa não gerou nada)
-    await page.goto('/financeiro/razao-contabil')
-    await expect(
-      page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
-    ).toBeVisible()
+    await procurarNoRazao(page, `Baixa do título #${id.t1} —`)
     await expect(
       cartaoDoLancamento(page, `Baixa do título #${id.t1} —`),
     ).toHaveCount(2)
@@ -2539,7 +2522,7 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
       pagoAMais,
     )
 
-    await page.goto('/financeiro/razao-contabil')
+    await procurarNoRazao(page, `Baixa do título #${id.t2} —`)
     const razao = cartaoDoLancamento(
       page,
       `#${maior.numero_sequencial} — Baixa do título #${id.t2} —`,
@@ -2610,7 +2593,7 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
       comOCredito,
     )
 
-    await page.goto('/financeiro/razao-contabil')
+    await procurarNoRazao(page, `no título #${id.t3}`)
     const aplicacao = cartaoDoLancamento(
       page,
       new RegExp(`Aplicação de crédito #\\d+ no título #${id.t3}$`),
@@ -3166,7 +3149,7 @@ test.describe('D. Doações, campanha de arrecadação e recibo', () => {
       situacao: 'Pago',
     })
     await verNaTela(page, info, 'doacao virou titulo pago', titulo)
-    await page.goto('/financeiro/razao-contabil')
+    await procurarNoRazao(page, `Doação #${registrada.id_doacao} —`)
     const razao = cartaoDoLancamento(
       page,
       new RegExp(
@@ -3314,13 +3297,14 @@ test.describe('D. Doações, campanha de arrecadação e recibo', () => {
       page,
       `Doação #${anonima.id_doacao} — recibo nº ${anonima.numero_recibo}`,
     )
-    await page.goto('/financeiro/razao-contabil')
+    await procurarNoRazao(page, `Doação #${bens.id_doacao} —`)
     await expect(
       cartaoDoLancamento(
         page,
         new RegExp(`Doação #${bens.id_doacao} — recibo nº [0-9]+$`),
       ),
     ).toHaveCount(0)
+    await procurarNoRazao(page, `Doação #${anonima.id_doacao} —`)
     const razaoAnonima = cartaoDoLancamento(
       page,
       new RegExp(
@@ -3414,6 +3398,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
   const BANCO = `Banco da conciliação de teste do robô ${ETIQUETA}`
   const vencimento = diaEmBelem(2)
   const competenciaAtual = competenciaDaqui(0)
+  const competenciaEncerrada = competenciaDaqui(-1)
   let conta: Conta | undefined
   let idContaFinanceira = 0
   let idTitulo = 0
@@ -3691,7 +3676,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     })
     await verNaTela(page, info, 'titulo da conciliacao baixado', baixado)
 
-    await page.goto('/financeiro/razao-contabil')
+    await procurarNoRazao(page, `Baixa do título #${idTitulo} —`)
     const razao = cartaoDoLancamento(
       page,
       `#${baixa.numero_sequencial} — Baixa do título #${idTitulo} —`,
@@ -3743,7 +3728,13 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const saldoDoExtrato = form.getByPlaceholder('Saldo do extrato (R$)')
     const alerta = (texto: string) =>
       form.getByRole('alert').filter({ hasText: texto })
-    await expect(competencia).toHaveValue(competenciaAtual)
+    // a tela propõe o último mês encerrado; no mês corrente (o dos lançamentos desta rodada) ela pergunta antes, dizendo o que trava
+    await expect(competencia).toHaveValue(competenciaEncerrada)
+    const janela = page.getByRole('alertdialog')
+    const fecharMesCorrente = async () => {
+      await fechar.click()
+      await janela.getByRole('button', { name: 'Fechar mesmo assim' }).click()
+    }
 
     // recusa 1: sem conta financeira; recusa 2: competência fora do formato
     await fechar.click()
@@ -3762,12 +3753,19 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
       contaDoBanco.descricao,
     )
 
+    await fechar.click()
+    await expect(janela).toContainText(contaDoBanco.descricao)
+    await expect(janela).toContainText('não dá para reabrir o mês')
+    await ver(page, info, 'fechar o mes corrente: a tela pergunta antes')
+    await janela.getByRole('button', { name: 'Cancelar' }).click()
+    await expect(janela).toHaveCount(0)
+
     // recusa 3: o extrato diz R$ 300,00 e o sistema tem R$ 321,09 (diferença de R$ 21,09)
     await saldoDoExtrato.fill('300.00')
     const abaixo = await disparar(
       page,
       chamada('POST', '/api/fechamentos-mensais/'),
-      () => fechar.click(),
+      fecharMesCorrente,
     )
     expect(abaixo.status, resumo(abaixo)).toBe(400)
     await expect(
@@ -3787,7 +3785,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const acima = await disparar(
       page,
       chamada('POST', '/api/fechamentos-mensais/'),
-      () => fechar.click(),
+      fecharMesCorrente,
     )
     expect(acima.status, resumo(acima)).toBe(400)
     await expect(
@@ -3806,7 +3804,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const certo = await disparar(
       page,
       chamada('POST', '/api/fechamentos-mensais/'),
-      () => fechar.click(),
+      fecharMesCorrente,
     )
     exigirOk(certo, 'fechar o mês com o saldo exato')
     const fechamento = dadosDe<{
@@ -3828,7 +3826,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const denovo = await disparar(
       page,
       chamada('POST', '/api/fechamentos-mensais/'),
-      () => fechar.click(),
+      fecharMesCorrente,
     )
     expect(denovo.status, resumo(denovo)).toBe(400)
     await expect(

@@ -329,6 +329,7 @@ ROTINAS_DO_GITHUB: dict[str, tuple[str, ...]] = {
                                              "VOLUNTARIADO"),
     "scripts/avisar_fim_de_experiencia.py": ("CADASTRO",),
     "scripts/avisar_prazos_de_atendimento.py": ("ATENDIMENTO",),
+    "scripts/conferir_cobranca_do_mes.py": ("FINANCEIRO",),  # só confere e imprime a contagem
     "scripts/enviar_emails_de_avisos.py": ("COMUNICACAO",),
     "scripts/enviar_lembretes_de_mensalidade.py": ("FINANCEIRO",),
     "scripts/escalar_api_por_evento.py": (),  # só lê a agenda pública de eventos

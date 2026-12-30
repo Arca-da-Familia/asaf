@@ -1114,3 +1114,29 @@ export async function confirmarBaixa(
   ])
   return resposta
 }
+
+/**
+ * Cada lançamento entra no exercício do ano da data dele: o roteiro que lança em meses à frente precisa do exercício do ano seguinte aberto (de
+ * outubro a dezembro, com o deste ano, como na virada de verdade). Abre o do `ano` se ele ainda não existe; não fecha nada.
+ */
+export async function garantirExercicio(
+  page: Page,
+  autorizacao: string,
+  ano: number,
+): Promise<void> {
+  const rota = `${API_HML}/api/exercicios/`
+  const cab = { headers: { Authorization: autorizacao } }
+  const lista = await page.request.get(rota, cab)
+  expect(lista.status(), await lista.text()).toBe(200)
+  const existente = (
+    (await lista.json()) as { ano: number; status: string }[]
+  ).find((e) => e.ano === ano)
+  if (!existente) {
+    const r = await page.request.post(rota, { ...cab, data: { ano } })
+    expect(r.status(), await r.text()).toBe(200)
+    return
+  }
+  expect(existente.status, `o exercício de ${ano} na homologação`).toBe(
+    'Aberto',
+  )
+}

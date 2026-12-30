@@ -524,6 +524,24 @@ async function secao(page: Page, titulo: string): Promise<Locator> {
     has: page.getByRole('heading', { name: titulo, exact: true }),
   })
 }
+/** Abre a Razão Contábil já procurando pelo número da rodada, que todo lançamento deste roteiro leva no histórico: a lista tem 25 por página e
+ * mostra primeiro o exercício mais novo, então os lançamentos do ano que vem empurram os de hoje para a segunda página. */
+async function abrirRazaoDaRodada(page: Page): Promise<void> {
+  await page.goto('/financeiro/razao-contabil')
+  await expect(
+    page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
+  ).toBeVisible()
+  const filtrada = page.waitForResponse(
+    (r) =>
+      r.url().includes('/api/livro-caixa/') &&
+      r.url().includes(`busca=${S}`) &&
+      r.ok(),
+  )
+  await page.getByLabel('Buscar lançamento').fill(S)
+  await filtrada
+  await expect(cartao(page, S).first()).toBeVisible()
+}
+
 /** Cartão de lista (`div.rounded-md.border`) que traz o texto. */
 const cartao = (escopo: Page | Locator, texto: string | RegExp): Locator =>
   escopo.locator('div.rounded-md.border').filter({ hasText: texto })
@@ -1655,10 +1673,7 @@ test('3. as baixas A, B e C: campos vazios, valor a mais e falta de comprovante 
   await ver(page, info, 'titulo C pago com comprovante')
 
   // ---- o razão registra: lançamento, partidas, competência e comprovante
-  await page.goto('/financeiro/razao-contabil')
-  await expect(
-    page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
-  ).toBeVisible()
+  await abrirRazaoDaRodada(page)
   const razaoB = cartao(page, doLivro('B').historico)
   await expect(razaoB).toHaveCount(1)
   await expect(razaoB).toContainText(
@@ -1996,10 +2011,7 @@ test('7. o Tesoureiro faz três estornos (motivo curto é recusado, estornar dua
     return corpo
   }
 
-  await page.goto('/financeiro/razao-contabil')
-  await expect(
-    page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
-  ).toBeVisible()
+  await abrirRazaoDaRodada(page)
 
   // ---- estorno 1 (B): motivo vazio, curto e curto depois de aparado são recusados
   const cartaoB = cartao(page, doLivro('B').historico)
@@ -2041,7 +2053,7 @@ test('7. o Tesoureiro faz três estornos (motivo curto é recusado, estornar dua
   // ---- estorno 2 (D): com outra aba ainda com o pedido aberto, que depois leva a recusa de estornar duas vezes
   const outra = await page.context().newPage()
   const vigiaOutra = vigiar(outra)
-  await outra.goto('/financeiro/razao-contabil')
+  await abrirRazaoDaRodada(outra)
   const cartaoDNaOutra = cartao(outra, doLivro('D').historico)
   await cartaoDNaOutra
     .getByRole('button', { name: 'Estornar', exact: true })
@@ -2077,10 +2089,7 @@ test('7. o Tesoureiro faz três estornos (motivo curto é recusado, estornar dua
   )
 
   // ---- estorno 3 (C): agora são 3 no mês
-  await page.goto('/financeiro/razao-contabil')
-  await expect(
-    page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
-  ).toBeVisible()
+  await abrirRazaoDaRodada(page)
   await estornar(
     'C',
     `Estorno de teste do robô ${S}: pagamento devolvido pelo fornecedor`,
@@ -2192,10 +2201,7 @@ test('8. Auditoria: cada ação do roteiro deixou um registro, as recusas não d
   await ver(page, info, 'auditoria: as tres solicitacoes de compra')
 
   // ---- o razão mostra cada lançamento do robô como o livro de referência diz (partidas em centavos, situação, estorno)
-  await page.goto('/financeiro/razao-contabil')
-  await expect(
-    page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
-  ).toBeVisible()
+  await abrirRazaoDaRodada(page)
   for (const l of livro) {
     const card = cartao(page, l.historico)
     await expect(card, `razão: lançamento ${l.rotulo}`).toHaveCount(1)
