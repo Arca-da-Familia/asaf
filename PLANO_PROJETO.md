@@ -2664,7 +2664,7 @@ Antes de seguir adiante: aplicar o checklist padrão da seção 4.1 e conferir e
       **Correções do portão (23 e 30/12/2026)**: a apresentação cabe na janela do notebook e segue o desenho aprovado (barra verde, quatro números
       com o atraso, rosca, cartão branco); nada rola de lado; a tabela leva os filtros do gráfico; a Inadimplência mostra no alto o atraso por
       tempo; as setas trocam sempre o assunto; no papel vai só a tela; mês que não existe no sistema é recusado com a explicação; quem soma as
-      partidas é o banco, e o tempo de resposta deixou de crescer com o razão.
+      partidas é o banco (medido com 20 mil lançamentos: de 4,7 s para cerca de 1 s).
       **Dependem do Presidente** (rodada 10, B5 a B11): a construção seguiu o que está descrito lá, e muda se ele escolher diferente.
       **Homologação**: pendente. **Produção**: pendente.
 - [ ] v9.6t — CARGOS E MANDATOS **[CONSTRUÍDA, falta a homologação e a produção — Só o Presidente e o 1º Secretário em exercício registram e
