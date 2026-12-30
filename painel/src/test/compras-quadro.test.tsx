@@ -1,5 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { axe } from 'jest-axe'
 import { MemoryRouter, useLocation } from 'react-router'
@@ -390,6 +397,20 @@ describe('Compras no computador: o quadro por etapa do mês', () => {
         busca: 'som',
       }),
     )
+  })
+
+  it('duas escolhas seguidas, antes de a tela se redesenhar, valem as duas', async () => {
+    desenhar('/financeiro/compras?quem=1')
+    await coluna('Aprovadas')
+    const quem = await screen.findByLabelText('Quem pediu')
+    const chave = screen.getByRole('switch', { name: 'Só a minha assinatura' })
+    act(() => {
+      fireEvent.change(quem, { target: { value: '' } })
+      fireEvent.click(chave)
+    })
+    await waitFor(() => expect(chave).toBeChecked())
+    expect(Object.fromEntries(noEndereco())).toEqual({ minha: '1' })
+    expect(ultimosFiltros()).toEqual([MES, { so_minha_assinatura: true }])
   })
 
   it('o link com os filtros abre a tela já filtrada; valor estranho no endereço é ignorado', async () => {

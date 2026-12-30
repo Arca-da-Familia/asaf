@@ -474,16 +474,17 @@ export function ComprasPage() {
   const [busca, setBusca] = useState(endereco.get('busca') ?? '')
   const buscaEspera = useDebounce(busca.trim())
 
+  // o endereço da tela só muda no redesenho: duas escolhas seguidas partiriam do mesmo endereço, e a segunda apagaria a primeira
+  const enderecoMaisNovo = useRef(endereco)
+  useEffect(() => {
+    enderecoMaisNovo.current = endereco
+  }, [endereco])
   function mudar(chave: string, valor: string) {
-    setEndereco(
-      (atual) => {
-        const novo = new URLSearchParams(atual)
-        if (valor) novo.set(chave, valor)
-        else novo.delete(chave)
-        return novo
-      },
-      { replace: true },
-    )
+    const novo = new URLSearchParams(enderecoMaisNovo.current)
+    if (valor) novo.set(chave, valor)
+    else novo.delete(chave)
+    enderecoMaisNovo.current = novo
+    setEndereco(novo, { replace: true })
   }
   useEffect(() => {
     if ((endereco.get('busca') ?? '') !== buscaEspera)
