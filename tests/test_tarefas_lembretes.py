@@ -428,6 +428,18 @@ def test_a_geracao_que_deixou_gente_sem_cobranca_nao_cala_a_conferencia(client, 
     assert _rodar(roteiro)[0] == 0
 
 
+def test_sem_geracao_nenhuma_e_so_com_cadastro_por_acertar_a_conferencia_avisa(client, auth_headers, db, conta, monkeypatch, so_os_do_teste):
+    from scripts import conferir_cobranca_do_mes as roteiro
+
+    categoria = f"CategoriaConferenciaCadastro{conta}"
+    _plano(client, auth_headers, categoria=categoria, periodicidade="Mensal", valor=90, conta_receita=conta)
+    db.get(Associado, _criar_associado(client, categoria=categoria)["id_associado"]).periodicidade_contribuicao = "Semestral"
+    db.commit()
+    monkeypatch.setattr(comunicacao, "hoje", lambda: date(2085, 5, 7))
+    codigo, impresso = _rodar(roteiro)
+    assert codigo == 1 and "1 associado(s) sem cobrança" in impresso and "a cobrar" not in impresso, impresso
+
+
 def test_a_conferencia_vale_pela_ultima_geracao_do_mes(client, auth_headers, db, conta, monkeypatch, so_os_do_teste):
     from scripts import conferir_cobranca_do_mes as roteiro
 

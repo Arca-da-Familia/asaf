@@ -1,6 +1,6 @@
 """A posse e o encerramento nunca deixam em exercício só quem não tem acesso ao sistema: sem conta, ou com a conta desativada, ninguém mais registraria
 mandatos. Vale para agora e para o dia em que começa uma posse marcada; a recusa não grava nada e diz o que fazer antes."""
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -134,3 +134,18 @@ def test_a_eleicao_na_ata_segue_a_mesma_regra_e_olha_a_chapa_inteira(client, aut
     r = _concluir(client, cabecalho, id_deliberacao, (secretario, "SECRETARIO"), (presidente, "PRESIDENTE"))
     assert r.status_code == 200 and r.json()["status_execucao"] == "Concluída", r.text
     assert db.query(Mandato).filter(Mandato.orgao_codigo == DIRETORIA, Mandato.id_mandato.in_(r.json()["mandatos_criados"])).count() == 2
+
+
+def test_na_ata_com_o_proprio_mandato_na_chapa_a_trava_vale_para_os_outros(client, auth_headers, db, cargos):  # noqa: F811
+    """O Presidente reeleito conclui a ata: o mandato dele fica para o outro registrar, e esse outro precisa conseguir entrar no dia da posse."""
+    posse, id_deliberacao = HOJE + timedelta(days=20), _eleicao(client, auth_headers, db)
+    presidente, cabecalho, id_mandato = cargos["PRESIDENTE"]
+    for cargo in ("SECRETARIO", "VICE_SECRETARIO"):
+        _encerrar_direto(db, cargos[cargo][2])
+    db.get(Mandato, id_mandato).data_fim_previsto = datetime.combine(posse - timedelta(days=1), datetime.min.time())
+    db.commit()
+    quantos, chapa = db.query(Mandato).count(), [(presidente, "PRESIDENTE"), (_sem_conta(db), "SECRETARIO")]
+    _recusou(_concluir(client, cabecalho, id_deliberacao, *chapa, inicio=posse), db, quantos)
+    chapa[1] = (nova_pessoa(db)[0], "SECRETARIO")
+    r = _concluir(client, cabecalho, id_deliberacao, *chapa, inicio=posse)
+    assert r.status_code == 200 and r.json()["status_execucao"] == "Pendente" and len(r.json()["mandatos_criados"]) == 1, r.text
