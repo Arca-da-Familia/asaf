@@ -823,9 +823,17 @@ test.describe('no celular', () => {
       )
       await verNoCelular(page, info, 'todos os pedidos com a busca')
 
-      await page.getByLabel('Faixa de valor', { exact: true }).selectOption('76-79.99')
-      await escolherPorTexto(page.getByLabel('Quem pediu', { exact: true }), MARTA)
+      await page
+        .getByLabel('Faixa de valor', { exact: true })
+        .selectOption('76-79.99')
+      await escolherPorTexto(
+        page.getByLabel('Quem pediu', { exact: true }),
+        MARTA,
+      )
       await page.getByRole('switch', { name: 'Só a minha assinatura' }).click()
+      // escolhidos um logo depois do outro, os quatro ficam no endereço
+      for (const filtro of [/busca=/, /faixa=76-79\.99/, /quem=\d+/, /minha=1/])
+        await expect(page).toHaveURL(filtro)
       await expect(pedidoDe(esperando, lampadas)).toBeVisible()
       await expect(pedidoDe(reprovadas, tapete)).toHaveCount(0)
       await verNoCelular(page, info, 'os quatro filtros juntos')
