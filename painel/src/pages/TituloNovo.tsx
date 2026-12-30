@@ -135,6 +135,8 @@ export function TituloNovoPage() {
   const queryClient = useQueryClient()
   const celular = useEhCelular()
   const [passo, setPasso] = useState(1)
+  // logo que o último passo aparece, o botão de enviar espera um instante: quem deu dois toques no "Continuar" não envia sem ler a pergunta
+  const [acabouDeChegar, setAcabouDeChegar] = useState(false)
   const [chave] = useState(novaChaveDeEnvio)
   const enviando = useRef(false)
   const tituloDoPasso = useRef<HTMLHeadingElement>(null)
@@ -264,7 +266,9 @@ export function TituloNovoPage() {
   async function continuar(form: UseFormReturn<ValoresDoNovo>) {
     const ok = await form.trigger(CAMPOS_DO_PASSO[passo] ?? [])
     if (!ok) return
-    setPasso((p) => p + 1)
+    setPasso(passo + 1) // e não `p + 1`: dois toques seguidos andam um passo só
+    setAcabouDeChegar(true)
+    setTimeout(() => setAcabouDeChegar(false), 400)
     requestAnimationFrame(() => tituloDoPasso.current?.focus())
   }
 
@@ -716,6 +720,18 @@ export function TituloNovoPage() {
                     'grid gap-6',
                     !celular && 'grid-cols-2 gap-x-8',
                   )}
+                  onKeyDown={(e) => {
+                    // no passo a passo, Enter num campo é "Continuar", nunca o envio do formulário
+                    if (
+                      celular &&
+                      passo < 3 &&
+                      e.key === 'Enter' &&
+                      e.target instanceof HTMLInputElement
+                    ) {
+                      e.preventDefault()
+                      void continuar(form)
+                    }
+                  }}
                 >
                   {mostra(1) && oQueE}
                   {mostra(2) && valorEDeQuem}
@@ -735,8 +751,10 @@ export function TituloNovoPage() {
                         Voltar
                       </Button>
                     )}
+                    {/* `key`: são dois botões. Sem ela o React só troca o tipo do mesmo botão, e o navegador envia o formulário no fim do clique */}
                     {passo < 3 ? (
                       <Button
+                        key="continuar"
                         type="button"
                         onClick={() => continuar(form)}
                         className="min-h-11 flex-1"
@@ -745,8 +763,9 @@ export function TituloNovoPage() {
                       </Button>
                     ) : (
                       <Button
+                        key="enviar"
                         type="submit"
-                        disabled={ocupado}
+                        disabled={ocupado || acabouDeChegar}
                         className="min-h-11 flex-1"
                       >
                         {!ocupado && <Check aria-hidden="true" />}
