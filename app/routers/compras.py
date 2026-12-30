@@ -212,8 +212,12 @@ def registrar_delegacao(dados: DelegacaoAprovacaoCriar, request: Request, db: Se
         data_inicio = datetime.fromisoformat(dados.data_inicio) if dados.data_inicio else datetime.utcnow()
     except ValueError:
         raise HTTPException(status_code=400, detail="Data inválida na delegação - use o seletor de data.")
-    if len(dados.data_fim) == 10:  # só o dia (é o que a tela manda): vale até o fim dele no relógio da associação
-        data_fim = data_fim.replace(hour=23, minute=59, second=59, tzinfo=fuso_da_associacao(db)).astimezone(timezone.utc).replace(tzinfo=None)
+    # só o dia (é o que a tela manda): começa quando ele começa e vale até o fim dele, no relógio da associação
+    fuso = fuso_da_associacao(db)
+    if dados.data_inicio and len(dados.data_inicio) == 10:
+        data_inicio = data_inicio.replace(tzinfo=fuso).astimezone(timezone.utc).replace(tzinfo=None)
+    if len(dados.data_fim) == 10:
+        data_fim = data_fim.replace(hour=23, minute=59, second=59, tzinfo=fuso).astimezone(timezone.utc).replace(tzinfo=None)
     if data_fim <= data_inicio:
         raise HTTPException(status_code=400, detail="Data de fim deve ser depois da data de início.")
     nova = DelegacaoAprovacao(

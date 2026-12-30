@@ -1,7 +1,20 @@
 from decimal import Decimal
-from typing import Optional
+from typing import Annotated, Optional
 
-from pydantic import BaseModel, field_validator
+from pydantic import AfterValidator, BaseModel, field_validator
+
+from app.services.formato import reais
+
+_MAIOR_VALOR = Decimal("999999999999.99")  # o que cabe em Numeric(14, 2), o tipo das colunas de valor
+
+
+def _cabe_no_banco(valor: Decimal) -> Decimal:
+    if valor > _MAIOR_VALOR:
+        raise ValueError(f"Valor alto demais: o maior que o sistema guarda é {reais(_MAIOR_VALOR)}.")
+    return valor
+
+
+ValorEmReais = Annotated[Decimal, AfterValidator(_cabe_no_banco)]
 
 
 class DadosBancariosFornecedorCriar(BaseModel):
@@ -32,8 +45,8 @@ class RejeitarDadosBancariosRequest(BaseModel):
 
 
 class AlcadaAprovacaoCriar(BaseModel):
-    valor_minimo: Decimal
-    valor_maximo: Optional[Decimal] = None
+    valor_minimo: ValorEmReais
+    valor_maximo: Optional[ValorEmReais] = None
     cargos_autorizados: list[str]
     exige_dupla_assinatura: bool = False
 
@@ -71,7 +84,7 @@ class SolicitacaoCompraCriar(BaseModel):
     descricao: str
     justificativa: Optional[str] = None
     id_fornecedor: Optional[int] = None
-    valor_estimado: Decimal
+    valor_estimado: ValorEmReais
     id_conta_contabil: int
     id_centro_custo: Optional[int] = None
 
@@ -92,7 +105,7 @@ class SolicitacaoCompraCriar(BaseModel):
 
 class CotacaoCompraCriar(BaseModel):
     id_fornecedor: int
-    valor: Decimal
+    valor: ValorEmReais
     anexo: Optional[str] = None
 
     @field_validator("valor")
@@ -117,7 +130,7 @@ class ReprovarSolicitacaoRequest(BaseModel):
 class ReembolsoDespesaCriar(BaseModel):
     id_associado: int
     descricao: str
-    valor: Decimal
+    valor: ValorEmReais
     comprovante: str
     id_conta_contabil: int
 
@@ -138,7 +151,7 @@ class ReembolsoDespesaCriar(BaseModel):
 
 class ContaAPagarRecorrenteCriar(BaseModel):
     descricao: str
-    valor: Decimal
+    valor: ValorEmReais
     id_conta_contabil: int
     id_fornecedor: Optional[int] = None
     dia_vencimento: int

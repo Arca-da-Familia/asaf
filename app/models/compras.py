@@ -109,7 +109,8 @@ class AprovacaoCompra(Base):
     """v3.3 - uma aprovação individual de uma solicitação - `UniqueConstraint` garante que a
     MESMA pessoa nunca aprova duas vezes a mesma solicitação (contando pra dupla assinatura de
     verdade, não um clique duplicado por engano). A solicitação vira "Aprovada" quando o número
-    de aprovações distintas bate com o exigido pela alçada (1, ou 2 se `exige_dupla_assinatura`)."""
+    de aprovações distintas bate com o exigido pela alçada (1, ou 2 se `exige_dupla_assinatura`),
+    contadas pela pessoa que tem o poder: quem delega e quem recebe valem uma (v9.6f)."""
     __tablename__ = "aprovacoes_compra"
     __table_args__ = (UniqueConstraint("id_solicitacao", "id_usuario_aprovador", name="uq_aprovacao_por_solicitacao_e_usuario"),)
     id_aprovacao = Column(Integer, primary_key=True, index=True)

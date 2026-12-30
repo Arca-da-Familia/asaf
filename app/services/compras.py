@@ -77,7 +77,7 @@ class Aprovador:
     id_usuario: int
     id_associado: Optional[int] = None
     cargos: set[str] = field(default_factory=set)
-    delegacoes: list[tuple[int, set[str]]] = field(default_factory=list)
+    delegacoes: list[tuple[int, int, set[str]]] = field(default_factory=list)  # (delegação, quem delegou, os cargos de quem delegou)
     conflitos: list[Optional[int]] = field(default_factory=list)  # o fornecedor de cada declaração ativa (None = qualquer fornecedor)
 
     def tem_conflito(self, id_fornecedor: Optional[int]) -> bool:
@@ -95,7 +95,7 @@ def ler_aprovador(db: Session, id_usuario: int) -> Aprovador:
             DelegacaoAprovacao.id_associado_delegado == associado.id_associado,
             DelegacaoAprovacao.data_inicio <= agora, DelegacaoAprovacao.data_fim >= agora,
         )
-        .order_by(DelegacaoAprovacao.id_delegacao)
+        .order_by(DelegacaoAprovacao.id_delegacao.desc())  # com mais de uma que sirva, a assinatura usa a mais recente
         .all()
     )
     conflitos = [
@@ -105,7 +105,7 @@ def ler_aprovador(db: Session, id_usuario: int) -> Aprovador:
     ]
     return Aprovador(
         id_usuario=id_usuario, id_associado=associado.id_associado, cargos=_cargos_vigentes(db, associado.id_associado),
-        delegacoes=[(d.id_delegacao, _cargos_vigentes(db, d.id_associado_delegante)) for d in delegacoes], conflitos=conflitos,
+        delegacoes=[(d.id_delegacao, d.id_associado_delegante, _cargos_vigentes(db, d.id_associado_delegante)) for d in delegacoes], conflitos=conflitos,
     )
 
 
@@ -132,34 +132,97 @@ def _nomes_dos_cargos(db: Session, codigos: set[str], opcoes: Optional[list[tupl
     return ", ".join(_lista_dos_cargos(db, codigos, opcoes))
 
 
+_JA_ASSINOU = "Este usuário já aprovou esta solicitação."
+
+
+@dataclass
+class Assinaturas:
+    """O que já foi assinado numa compra. `titulares` são as pessoas cujo PODER as assinaturas usaram (na delegação, quem delegou): é por elas que se
+    conta, porque quem delega e quem recebe a delegação valem uma assinatura só. O poder de quem pediu a compra nunca conta."""
+    id_associado_de_quem_pediu: Optional[int]
+    dadas: list[AprovacaoCompra] = field(default_factory=list)
+    titulares: set[int] = field(default_factory=set)
+
+
+@dataclass
+class Decisao:
+    pode: bool
+    motivo: Optional[str] = None  # por que não pode
+    assina: bool = False  # se `pode` e não assina, as assinaturas dadas já bastam para a faixa de agora, e a pessoa só conclui
+    id_delegacao: Optional[int] = None  # a delegação que a assinatura usa
+
+
+def _exigidas(alcada: AlcadaAprovacao) -> int:
+    return 2 if alcada.exige_dupla_assinatura else 1
+
+
+def _ler_assinaturas(db: Session, solicitacoes: list[SolicitacaoCompra]) -> dict[int, Assinaturas]:
+    """As assinaturas de cada pedido, da mais antiga para a mais nova, lidas de uma vez."""
+    associado_do_usuario = dict(
+        db.query(Associado.id_usuario, Associado.id_associado)
+        .filter(Associado.id_usuario.in_({s.id_usuario_solicitante for s in solicitacoes if s.id_usuario_solicitante})).all()
+    )
+    lidas = {s.id_solicitacao: Assinaturas(associado_do_usuario.get(s.id_usuario_solicitante)) for s in solicitacoes}
+    for aprovacao, id_delegante in (
+        db.query(AprovacaoCompra, DelegacaoAprovacao.id_associado_delegante)
+        .outerjoin(DelegacaoAprovacao, DelegacaoAprovacao.id_delegacao == AprovacaoCompra.id_delegacao_usada)
+        .filter(AprovacaoCompra.id_solicitacao.in_(lidas)).order_by(AprovacaoCompra.data_aprovacao, AprovacaoCompra.id_aprovacao)
+    ):
+        do_pedido = lidas[aprovacao.id_solicitacao]
+        do_pedido.dadas.append(aprovacao)
+        titular = id_delegante or aprovacao.id_associado_creditado
+        if titular is not None and titular != do_pedido.id_associado_de_quem_pediu:
+            do_pedido.titulares.add(titular)
+    return lidas
+
+
 def _pode_aprovar(
-    db: Session, *, id_usuario_aprovador: int, solicitacao: SolicitacaoCompra, alcada: AlcadaAprovacao, aprovador: Optional[Aprovador] = None,
+    db: Session, *, aprovador: Aprovador, solicitacao: SolicitacaoCompra, alcada: AlcadaAprovacao, assinaturas: Assinaturas,
     opcoes_de_cargo: Optional[list[tuple[str, Optional[str]]]] = None,
-) -> tuple[bool, Optional[str], Optional[int]]:
-    """Retorna (pode, motivo_recusa, id_delegacao_usada). `aprovador` (v9.6f): o que já foi lido da pessoa (`ler_aprovador`), para a lista do quadro não
-    reler tudo a cada pedido; sem ele, lê agora. A regra é esta, e só esta: aprovar, a Visão geral e o "posso aprovar" da lista passam por aqui."""
-    if id_usuario_aprovador == solicitacao.id_usuario_solicitante:
-        return False, "Quem solicitou a compra não pode aprová-la (segregação de funções).", None
+) -> Decisao:
+    """A regra é esta, e só esta: aprovar, a Visão geral (e o número do menu) e o "posso aprovar" da lista passam por aqui."""
+    if aprovador.id_usuario == solicitacao.id_usuario_solicitante:
+        return Decisao(False, "Quem solicitou a compra não pode aprová-la (segregação de funções).")
+    if aprovador.id_associado is None:
+        return Decisao(False, "Aprovador não está vinculado a um associado com mandato.")
+    if aprovador.tem_conflito(solicitacao.id_fornecedor):
+        return Decisao(False, "Aprovador tem declaração de conflito de interesse ativa envolvendo este fornecedor - use outro aprovador.")
 
-    quem = aprovador if aprovador is not None and aprovador.id_usuario == id_usuario_aprovador else ler_aprovador(db, id_usuario_aprovador)
-    if quem.id_associado is None:
-        return False, "Aprovador não está vinculado a um associado com mandato.", None
-
-    if quem.tem_conflito(solicitacao.id_fornecedor):
-        return False, "Aprovador tem declaração de conflito de interesse ativa envolvendo este fornecedor - use outro aprovador.", None
-
+    # os poderes que a pessoa tem para esta faixa, cada um com o titular e a delegação: primeiro o do próprio cargo; depois os recebidos por delegação
+    # temporária (v3.3 - ex.: tesoureiro de férias delega ao vice). Quem de fato aprovou fica sempre registrado
     cargos_autorizados = set(alcada.cargos_autorizados.split(","))
-    if quem.cargos & cargos_autorizados:
-        return True, None, None
+    poderes = [(aprovador.id_associado, None)] if aprovador.cargos & cargos_autorizados else []
+    poderes += [(id_delegante, id_delegacao) for id_delegacao, id_delegante, cargos in aprovador.delegacoes if cargos & cargos_autorizados]
+    if not poderes:
+        return Decisao(False, f"Aprovador não tem o cargo exigido para esta alçada ({_nomes_dos_cargos(db, cargos_autorizados, opcoes_de_cargo)}).")
+    # quem delega passa o poder que tem, e quem pediu não tem o de aprovar esta compra
+    poderes = [p for p in poderes if p[0] != assinaturas.id_associado_de_quem_pediu]
+    if not poderes:
+        return Decisao(False, "Quem lhe delegou a aprovação foi quem pediu esta compra, e quem pede não aprova, nem por delegação.")
 
-    # v3.3 - delegação temporária: alguém com o cargo exigido pode delegar a aprovação a outra
-    # pessoa (ex.: tesoureiro de férias delega ao vice) - sempre rastreável, quem de fato aprovou
-    # continua sendo `id_usuario_aprovador`. Só vale dentro do período da delegação (ver `ler_aprovador`).
-    for id_delegacao, cargos_do_delegante in quem.delegacoes:
-        if cargos_do_delegante & cargos_autorizados:
-            return True, None, id_delegacao
+    ja_assinou = any(a.id_usuario_aprovador == aprovador.id_usuario for a in assinaturas.dadas)
+    livres = [p for p in poderes if p[0] not in assinaturas.titulares]
+    if livres and not ja_assinou:
+        return Decisao(True, assina=True, id_delegacao=livres[0][1])
+    # a faixa mudou depois das assinaturas e o que ela pede agora já está cumprido: a pessoa conclui, sem assinar de novo
+    if len(assinaturas.titulares) >= _exigidas(alcada):
+        return Decisao(True)
+    if ja_assinou:
+        return Decisao(False, _JA_ASSINOU)
+    return Decisao(
+        False, "As duas assinaturas precisam vir de pessoas diferentes: quem delega a aprovação e quem a recebe contam como uma só, e esta compra já tem essa.",
+    )
 
-    return False, f"Aprovador não tem o cargo exigido para esta alçada ({_nomes_dos_cargos(db, cargos_autorizados, opcoes_de_cargo)}).", None
+
+def _travar_solicitacao(db: Session, id_solicitacao: int) -> SolicitacaoCompra:
+    """O pedido com a linha travada até o fim da transação: duas decisões sobre a mesma compra passam uma de cada vez, e a segunda já lê o que a primeira
+    gravou (e recebe a recusa de sempre)."""
+    solicitacao = (
+        db.query(SolicitacaoCompra).filter(SolicitacaoCompra.id_solicitacao == id_solicitacao).with_for_update().populate_existing().first()
+    )
+    if not solicitacao:
+        raise HTTPException(status_code=404, detail="Solicitação não encontrada.")
+    return solicitacao
 
 
 def criar_solicitacao(
@@ -180,9 +243,7 @@ def criar_solicitacao(
 
 
 def registrar_cotacao(db: Session, *, id_solicitacao: int, id_fornecedor: int, valor: Decimal, anexo: Optional[str], id_usuario: int) -> CotacaoCompra:
-    solicitacao = db.query(SolicitacaoCompra).filter(SolicitacaoCompra.id_solicitacao == id_solicitacao).first()
-    if not solicitacao:
-        raise HTTPException(status_code=404, detail="Solicitação não encontrada.")
+    solicitacao = _travar_solicitacao(db, id_solicitacao)
     if solicitacao.status not in ("Aguardando Aprovação",):
         raise HTTPException(status_code=400, detail=f"Solicitação '{solicitacao.status}' não aceita novas cotações.")
     cotacao = CotacaoCompra(id_solicitacao=id_solicitacao, id_fornecedor=id_fornecedor, valor=valor, anexo=anexo, id_usuario_registro=id_usuario)
@@ -193,9 +254,7 @@ def registrar_cotacao(db: Session, *, id_solicitacao: int, id_fornecedor: int, v
 
 
 def aprovar_solicitacao(db: Session, *, id_solicitacao: int, id_usuario_aprovador: int) -> dict:
-    solicitacao = db.query(SolicitacaoCompra).filter(SolicitacaoCompra.id_solicitacao == id_solicitacao).first()
-    if not solicitacao:
-        raise HTTPException(status_code=404, detail="Solicitação não encontrada.")
+    solicitacao = _travar_solicitacao(db, id_solicitacao)
     if solicitacao.status != "Aguardando Aprovação":
         raise HTTPException(status_code=400, detail=f"Solicitação '{solicitacao.status}' não pode ser aprovada.")
 
@@ -206,15 +265,11 @@ def aprovar_solicitacao(db: Session, *, id_solicitacao: int, id_usuario_aprovado
             raise HTTPException(status_code=400, detail=f"Valor acima de {reais(_valor_minimo_cotacao(db))} exige ao menos {_QUANTIDADE_MINIMA_COTACOES} cotações antes de aprovar (tem {quantidade_cotacoes}). As cotações precisam ser de fornecedores diferentes.")
 
     alcada = alcada_aplicavel(db, solicitacao.valor_estimado)
-    pode, motivo, id_delegacao = _pode_aprovar(db, id_usuario_aprovador=id_usuario_aprovador, solicitacao=solicitacao, alcada=alcada)
-    if not pode:
-        raise HTTPException(status_code=403, detail=motivo)
-
-    ja_aprovou = db.query(AprovacaoCompra).filter(
-        AprovacaoCompra.id_solicitacao == id_solicitacao, AprovacaoCompra.id_usuario_aprovador == id_usuario_aprovador,
-    ).first()
-    if ja_aprovou:
-        raise HTTPException(status_code=400, detail="Este usuário já aprovou esta solicitação.")
+    aprovador = ler_aprovador(db, id_usuario_aprovador)
+    assinaturas = _ler_assinaturas(db, [solicitacao])[id_solicitacao]
+    decisao = _pode_aprovar(db, aprovador=aprovador, solicitacao=solicitacao, alcada=alcada, assinaturas=assinaturas)
+    if not decisao.pode:
+        raise HTTPException(status_code=400 if decisao.motivo == _JA_ASSINOU else 403, detail=decisao.motivo)
 
     # v3.4 - doação com destinação específica não pode ser gasta em outra finalidade: um centro
     # de custo "restrito" (ver CentroDeCusto.saldo_restrito) só libera a aprovação se o saldo
@@ -231,16 +286,18 @@ def aprovar_solicitacao(db: Session, *, id_solicitacao: int, id_usuario_aprovado
             if solicitacao.valor_estimado > saldo:
                 raise HTTPException(status_code=400, detail=f"Centro de custo '{centro_custo.nome}' tem destinação restrita e saldo insuficiente (disponível: {reais(saldo)}) - registre um remanejamento formal antes de aprovar.")
 
-    associado = _associado_do_usuario(db, id_usuario_aprovador)
-    db.add(AprovacaoCompra(
-        id_solicitacao=id_solicitacao, id_usuario_aprovador=id_usuario_aprovador,
-        id_associado_creditado=associado.id_associado if associado else None, id_delegacao_usada=id_delegacao,
-    ))
-    db.commit()
+    quantidade_aprovacoes = len(assinaturas.titulares)
+    if decisao.assina:
+        db.add(AprovacaoCompra(
+            id_solicitacao=id_solicitacao, id_usuario_aprovador=id_usuario_aprovador, id_associado_creditado=aprovador.id_associado,
+            id_delegacao_usada=decisao.id_delegacao,
+        ))
+        quantidade_aprovacoes += 1
 
-    quantidade_aprovacoes = db.query(AprovacaoCompra).filter(AprovacaoCompra.id_solicitacao == id_solicitacao).count()
-    quantidade_exigida = 2 if alcada.exige_dupla_assinatura else 1
+    # a assinatura e o que ela fecha (a situação e o título a pagar) são gravados juntos, com o pedido travado
+    quantidade_exigida = _exigidas(alcada)
     if quantidade_aprovacoes < quantidade_exigida:
+        db.commit()
         return {"mensagem": f"Aprovação registrada ({quantidade_aprovacoes}/{quantidade_exigida}) - aguardando mais aprovações.", "status": solicitacao.status, "aprovacoes": quantidade_aprovacoes, "aprovacoes_exigidas": quantidade_exigida}
 
     solicitacao.status = "Aprovada"
@@ -258,9 +315,7 @@ def aprovar_solicitacao(db: Session, *, id_solicitacao: int, id_usuario_aprovado
 
 
 def reprovar_solicitacao(db: Session, *, id_solicitacao: int, motivo: str) -> SolicitacaoCompra:
-    solicitacao = db.query(SolicitacaoCompra).filter(SolicitacaoCompra.id_solicitacao == id_solicitacao).first()
-    if not solicitacao:
-        raise HTTPException(status_code=404, detail="Solicitação não encontrada.")
+    solicitacao = _travar_solicitacao(db, id_solicitacao)
     if solicitacao.status != "Aguardando Aprovação":
         raise HTTPException(status_code=400, detail=f"Solicitação '{solicitacao.status}' não pode ser reprovada.")
     solicitacao.status = "Reprovada"
@@ -273,8 +328,8 @@ def reprovar_solicitacao(db: Session, *, id_solicitacao: int, motivo: str) -> So
 def solicitacoes_que_aguardam_a_assinatura(db: Session, id_usuario: int) -> list[dict]:
     """v9.6b - as compras que esperam a assinatura DESTA pessoa (a Visão geral do Financeiro e o número de Compras no menu): aguardando aprovação,
     a pessoa pode aprovar pela alçada do valor (cargo, delegação, quem pediu não aprova e conflito de interesse: a mesma regra de
-    `aprovar_solicitacao`) e ainda não assinou. Valor sem alçada fica de fora (ninguém aprova). Só lê: aprovar continua sendo `aprovar_solicitacao`,
-    que revalida tudo na hora."""
+    `aprovar_solicitacao`) e ainda não assinou, ou falta só concluir. Valor sem alçada fica de fora (ninguém aprova). Só lê: aprovar continua sendo
+    `aprovar_solicitacao`, que revalida tudo na hora."""
     pendentes = (
         db.query(SolicitacaoCompra)
         .filter(SolicitacaoCompra.status == "Aguardando Aprovação")
@@ -284,12 +339,7 @@ def solicitacoes_que_aguardam_a_assinatura(db: Session, id_usuario: int) -> list
     if not pendentes:
         return []
     ids = [s.id_solicitacao for s in pendentes]
-    assinaturas: dict[int, list[AprovacaoCompra]] = {}
-    for aprovacao in (
-        db.query(AprovacaoCompra).filter(AprovacaoCompra.id_solicitacao.in_(ids))
-        .order_by(AprovacaoCompra.data_aprovacao, AprovacaoCompra.id_aprovacao).all()
-    ):
-        assinaturas.setdefault(aprovacao.id_solicitacao, []).append(aprovacao)
+    assinaturas = _ler_assinaturas(db, pendentes)
     cotacoes = dict(
         db.query(CotacaoCompra.id_solicitacao, func.count(distinct(CotacaoCompra.id_fornecedor)))
         .filter(CotacaoCompra.id_solicitacao.in_(ids)).group_by(CotacaoCompra.id_solicitacao).all()
@@ -301,14 +351,11 @@ def solicitacoes_que_aguardam_a_assinatura(db: Session, id_usuario: int) -> list
 
     resultado = []
     for solicitacao in pendentes:
-        ja_assinaram = assinaturas.get(solicitacao.id_solicitacao, [])
-        if any(a.id_usuario_aprovador == id_usuario for a in ja_assinaram):
-            continue
+        ja_assinaram = assinaturas[solicitacao.id_solicitacao]
         alcada = _alcada_entre(ativas, solicitacao.valor_estimado)
         if alcada is None:
             continue
-        pode, _motivo, _delegacao = _pode_aprovar(db, id_usuario_aprovador=id_usuario, solicitacao=solicitacao, alcada=alcada, aprovador=aprovador)
-        if not pode:
+        if not _pode_aprovar(db, aprovador=aprovador, solicitacao=solicitacao, alcada=alcada, assinaturas=ja_assinaram).pode:
             continue
         tem_cotacoes = cotacoes.get(solicitacao.id_solicitacao, 0)
         faltam_cotacoes = (
@@ -318,8 +365,8 @@ def solicitacoes_que_aguardam_a_assinatura(db: Session, id_usuario: int) -> list
             "solicitacao": solicitacao,
             "alcada": alcada,
             "cargos": _nomes_dos_cargos(db, set(alcada.cargos_autorizados.split(","))),
-            "exigidas": 2 if alcada.exige_dupla_assinatura else 1,
-            "assinaturas": ja_assinaram,
+            "exigidas": _exigidas(alcada),
+            "assinaturas": ja_assinaram.dadas,
             "faltam_cotacoes": faltam_cotacoes,
         })
     return resultado
@@ -368,11 +415,7 @@ def _montar_pedidos(db: Session, solicitacoes: list[SolicitacaoCompra], id_usuar
     if not solicitacoes:
         return []
     ids = [s.id_solicitacao for s in solicitacoes]
-    assinaturas: dict[int, list[AprovacaoCompra]] = {}
-    for a in (
-        db.query(AprovacaoCompra).filter(AprovacaoCompra.id_solicitacao.in_(ids)).order_by(AprovacaoCompra.data_aprovacao, AprovacaoCompra.id_aprovacao)
-    ):
-        assinaturas.setdefault(a.id_solicitacao, []).append(a)
+    assinaturas = _ler_assinaturas(db, solicitacoes)
     cotacoes: dict[int, list[CotacaoCompra]] = {}
     for c in db.query(CotacaoCompra).filter(CotacaoCompra.id_solicitacao.in_(ids)).order_by(CotacaoCompra.valor, CotacaoCompra.id_cotacao):
         cotacoes.setdefault(c.id_solicitacao, []).append(c)
@@ -393,7 +436,7 @@ def _montar_pedidos(db: Session, solicitacoes: list[SolicitacaoCompra], id_usuar
         db.query(Fornecedor.id_fornecedor, Fornecedor.razao_social).filter(Fornecedor.id_fornecedor.in_(ids_fornecedores)).all()
     ) if ids_fornecedores else {}
     nomes = _nomes_dos_usuarios(
-        db, {s.id_usuario_solicitante for s in solicitacoes if s.id_usuario_solicitante} | {a.id_usuario_aprovador for l in assinaturas.values() for a in l},
+        db, {s.id_usuario_solicitante for s in solicitacoes if s.id_usuario_solicitante} | {a.id_usuario_aprovador for l in assinaturas.values() for a in l.dadas},
     )
     minimo_para_cotar = _valor_minimo_cotacao(db)
     aprovador, ativas, opcoes = ler_aprovador(db, id_usuario), _alcadas_ativas(db), _opcoes_de_cargo(db)
@@ -402,7 +445,7 @@ def _montar_pedidos(db: Session, solicitacoes: list[SolicitacaoCompra], id_usuar
     for s in solicitacoes:
         titulo = titulos.get(s.id_titulo_gerado)
         etapa = _etapa(s, titulo)
-        ja_assinaram = assinaturas.get(s.id_solicitacao, [])
+        ja_assinaram = assinaturas[s.id_solicitacao].dadas
         as_cotacoes = cotacoes.get(s.id_solicitacao, [])
         alcada, exigidas, posso, faltam = None, None, False, 0
         if etapa == "esperando":
@@ -410,11 +453,10 @@ def _montar_pedidos(db: Session, solicitacoes: list[SolicitacaoCompra], id_usuar
             if s.valor_estimado >= minimo_para_cotar:
                 faltam = max(0, _QUANTIDADE_MINIMA_COTACOES - len({c.id_fornecedor for c in as_cotacoes}))
             if alcada is not None:
-                exigidas = 2 if alcada.exige_dupla_assinatura else 1
-                if s.status == "Aguardando Aprovação" and all(a.id_usuario_aprovador != id_usuario for a in ja_assinaram):
-                    posso, _motivo, _delegacao = _pode_aprovar(
-                        db, id_usuario_aprovador=id_usuario, solicitacao=s, alcada=alcada, aprovador=aprovador, opcoes_de_cargo=opcoes,
-                    )
+                exigidas = _exigidas(alcada)
+                posso = s.status == "Aguardando Aprovação" and _pode_aprovar(
+                    db, aprovador=aprovador, solicitacao=s, alcada=alcada, assinaturas=assinaturas[s.id_solicitacao], opcoes_de_cargo=opcoes,
+                ).pode
         elif etapa != "reprovada":
             exigidas = len(ja_assinaram)  # já decidida: valem as assinaturas que teve, mesmo que a faixa tenha mudado depois
         pedidos.append({
@@ -453,6 +495,10 @@ def quadro_de_compras(
     sem_filtros = consulta
     if id_usuario_solicitante is not None:
         consulta = consulta.filter(SolicitacaoCompra.id_usuario_solicitante == id_usuario_solicitante)
+    if so_minha_assinatura:  # o que já foi decidido e o que a pessoa pediu nunca espera por ela: nem se lê (o resto da regra é de `_pode_aprovar`)
+        consulta = consulta.filter(
+            SolicitacaoCompra.status == "Aguardando Aprovação", SolicitacaoCompra.id_usuario_solicitante.is_distinct_from(id_usuario),
+        )
     if valor_min is not None:
         consulta = consulta.filter(SolicitacaoCompra.valor_estimado >= valor_min)
     if valor_max is not None:
