@@ -2,6 +2,12 @@
 
 Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão está no `PLANO_PROJETO.md`.
 
+## v9.6w, ainda não publicada: filtros e rapidez
+
+- Escolher um filtro logo depois do outro não apaga mais o primeiro: Associados, Gráficos dos associados, Atendimentos, Auditoria, Auditoria financeira e Títulos.
+- Na Auditoria financeira e em Títulos, digitar na busca e escolher um filtro em seguida mantém os dois.
+- A Visão geral do Financeiro e as Contas financeiras abrem mais rápido, mesmo com muitos pedidos de compra e muitas contas. Quem pode aprovar cada compra não mudou.
+
 ## v9.6v, ainda não publicada: correções de tela
 
 - Nos Gráficos dos associados, no celular, a barra "Por categoria" volta a mostrar todas as categorias.

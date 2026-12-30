@@ -15,7 +15,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link } from 'react-router'
 import {
   Area,
   AreaChart,
@@ -35,6 +35,7 @@ import {
   obterPainelDeGraficosDeAssociados,
   type PainelDeGraficosDeAssociados,
 } from '@/lib/api'
+import { useFiltrosDoEndereco } from '@/lib/filtros-do-endereco'
 import {
   apagarArranjoGuardado,
   arranjoPadrao,
@@ -118,7 +119,7 @@ const CAMPOS_DE_FILTRO = ['meses', 'situacao', 'categoria', 'bairro'] as const
 export function AssociadosGraficosPage() {
   const { data: eu } = useMe()
   const idUsuario = eu?.id_usuario
-  const [filtros, setFiltros] = useSearchParams()
+  const [filtros, mudarFiltros] = useFiltrosDoEndereco()
   const meses = filtros.get('meses') ?? PERIODO_PADRAO
   const situacao = filtros.get('situacao') ?? ''
   const categoria = filtros.get('categoria') ?? ''
@@ -153,11 +154,8 @@ export function AssociadosGraficosPage() {
     filtrosAplicados.current = true
     const temFiltroNoEndereco = CAMPOS_DE_FILTRO.some((c) => filtros.has(c))
     if (temFiltroNoEndereco || !guardado.filtros) return
-    const proximo = new URLSearchParams()
-    for (const [c, v] of Object.entries(guardado.filtros))
-      if (v) proximo.set(c, v)
-    setFiltros(proximo, { replace: true })
-  }, [guardado, filtros, setFiltros])
+    mudarFiltros(guardado.filtros)
+  }, [guardado, filtros, mudarFiltros])
 
   const { data, isLoading, isFetching, isError } = useQuery({
     queryKey: [
@@ -180,14 +178,11 @@ export function AssociadosGraficosPage() {
   })
 
   function mudar(campo: (typeof CAMPOS_DE_FILTRO)[number], valor: string) {
-    const proximo = new URLSearchParams(filtros)
-    if (!valor || (campo === 'meses' && valor === PERIODO_PADRAO))
-      proximo.delete(campo)
-    else proximo.set(campo, valor)
-    setFiltros(proximo, { replace: true })
+    const padrao = campo === 'meses' && valor === PERIODO_PADRAO
+    mudarFiltros({ [campo]: padrao ? null : valor })
   }
   function limparFiltros() {
-    setFiltros(new URLSearchParams(), { replace: true })
+    mudarFiltros(Object.fromEntries(CAMPOS_DE_FILTRO.map((c) => [c, null])))
   }
 
   function fecharPersonalizar(texto: string) {
