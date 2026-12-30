@@ -23,6 +23,14 @@ describe('ajuda da tela', () => {
     expect(ajudaDaTela('/tela-sem-ajuda')).toBeUndefined()
   })
 
+  it('a ajuda da Ata diz quem pode concluir uma eleição', () => {
+    const ajuda = ajudaDaTela('/governanca/12/ata')
+    expect(ajuda?.atencao).toMatch(
+      /Só o Presidente ou o 1º Secretário em exercício conclui uma eleição.*Sem 1º Secretário em exercício, conclui o Presidente, ou o 2º Secretário registra a posse em "Mandatos"/,
+    )
+    expect(ajuda?.atencao).toMatch(/ninguém a conclui com o próprio mandato/)
+  })
+
   it('o texto só existe depois do clique, e o botão diz se está aberta', async () => {
     const u = userEvent.setup()
     const { container } = desenhar('/financeiro/fornecedores')
