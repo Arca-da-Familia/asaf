@@ -2664,6 +2664,16 @@ Antes de seguir adiante: aplicar o checklist padrão da seção 4.1 e conferir e
       escolhida ainda não tem acesso, com a ordem certa; o RUNBOOK (seção 12) traz o passo a passo da primeira carga; no último dia do mandato, a
       recusa do interino sem data diz o que informar; o robô v9.6t-01 repõe a foto da Presidente de teste.
       **Homologação**: pendente. **Produção**: pendente (antes, ler os mandatos e as contas com cargo que já existem e seguir a seção 12 do RUNBOOK).
+- [ ] v9.6f — COMPRAS E ALÇADAS **[CONSTRUÍDA, falta a homologação e a produção — Compras virou o quadro do mês (esperando assinatura,
+      aprovadas e reprovadas), com os filtros no alto, os meses anteriores em "Arquivadas" e a faixa amarela do pedido de outro mês que ainda
+      espera assinatura; a coluna do módulo recolhe ao entrar e volta ao sair, sem mudar a escolha guardada. No celular, só o que espera a
+      sua assinatura, com Reprovar e Aprovar no cartão. As Alçadas viraram a régua de valores, que avisa valor sem quem aprove e faixa por cima
+      de outra. Sem migração.]**
+      **Servidor**: `GET /api/solicitacoes-compra/` com `mes` devolve o quadro inteiro numa chamada, e "posso aprovar" sai da mesma regra da
+      aprovação; "Paga" é lida do título gerado, então o estorno desfaz sozinho; `PUT /api/alcadas-aprovacao/{id}` edita a faixa, com o antes e
+      o depois na Auditoria; a delegação vale até o fim do último dia. Aprovar uma compra só gera o título a pagar: o pagamento e a dupla
+      assinatura dele acontecem no banco, e a saída continua sendo só o registro.
+      **Homologação**: pendente. **Produção**: pendente.
 - [ ] Etapa 3 · módulo a módulo: cada módulo numa rodada própria de escolha, com todas as telas dele. As escolhas da rodada 2 estão guardadas
       no artefato para quando cada módulo chegar: Financeiro (notebook "saldo em destaque e botões de ação", celular "saldo verde e atalhos"),
       Associados (tabela com abas; cartões no celular), Ficha (cabeçalho, abas e três colunas; abas no alto no celular), Formulário (passo a
