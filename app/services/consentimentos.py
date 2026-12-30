@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from app import textos_de_privacidade
 from app.models.documentos import DocumentoInstitucional
-from app.models.privacidade import APAGADO, FIM_DO_PRAZO, INVALIDADO, REVOGADO, SUBSTITUIDO, Consentimento
+from app.models.privacidade import APAGADO, CONSENTIMENTO_SUBSTITUIDO, FIM_DO_PRAZO, INVALIDADO, REVOGADO, Consentimento
 
 # de onde vem cada consentimento (o registro que ele cobre) e o termo de cada um
 FOTO_DA_DIRETORIA = "foto_da_diretoria"
@@ -51,7 +51,7 @@ MEIOS = {
 # no atendimento social a marca antiga era do cadastro, não de quem enviou foto
 MEIOS_DA_ORIGEM = {BENEFICIARIO: {DECLARACAO_ANTIGA: "Marca no cadastro do beneficiário (antes do termo do sistema): não vale para registrar atendimento"}}
 ENCERRAMENTOS = {REVOGADO: "Revogado (a pessoa retirou a autorização)", APAGADO: "Encerrado: a foto foi apagada", FIM_DO_PRAZO: "Encerrado: acabou o mandato",
-                 SUBSTITUIDO: "Encerrado: substituído por um termo registrado depois",
+                 CONSENTIMENTO_SUBSTITUIDO: "Encerrado: substituído por um termo registrado depois",
                  INVALIDADO: "Encerrado: o nascimento corrigido mostra que quem assinou sozinho era menor de idade"}
 ENCERRAMENTOS_DA_ORIGEM = {BENEFICIARIO: {REVOGADO: "Revogado (a pessoa ou o responsável retirou o consentimento)"}}
 
