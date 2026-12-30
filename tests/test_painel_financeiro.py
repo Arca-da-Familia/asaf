@@ -51,14 +51,20 @@ def _financeira(db, nome: str) -> tuple[PlanoDeContas, ContaFinanceira]:
     return conta, financeira
 
 
-def _exercicio(db) -> int:
-    return db.query(Exercicio.id_exercicio).filter(Exercicio.ano == 2099).scalar()
+def _exercicio(db, ano: int) -> int:
+    """O exercício do ano do lançamento, como a contabilidade grava; nasce fechado, para não contar como mais um ano aberto nos outros testes."""
+    exercicio = db.query(Exercicio).filter(Exercicio.ano == ano).first()
+    if exercicio is None:
+        exercicio = Exercicio(ano=ano, status="Fechado")
+        db.add(exercicio)
+        db.flush()
+    return exercicio.id_exercicio
 
 
 def _lancamento(db, quando: datetime, *partidas, historico="Lançamento do painel"):
     """`partidas`: (conta, "Debito" | "Credito", valor, centro de custo ou None)."""
     lancamento = LancamentoContabil(
-        id_exercicio=_exercicio(db), numero_sequencial=900000 + uuid.uuid4().int % 99999, historico=historico, tipo_origem="TESTE_PAINEL",
+        id_exercicio=_exercicio(db, quando.year), numero_sequencial=900000 + uuid.uuid4().int % 99999, historico=historico, tipo_origem="TESTE_PAINEL",
         data_lancamento=quando, data_competencia=quando,
     )
     db.add(lancamento)
