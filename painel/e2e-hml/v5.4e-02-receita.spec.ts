@@ -300,6 +300,25 @@ function cartaoDeTitulo(page: Page, descricao: string | RegExp): Locator {
   })
 }
 
+/** Abre a Razão Contábil procurando pelo histórico, como a tesouraria faz: a lista tem 25 por página e mostra primeiro o exercício mais novo,
+ * então o lançamento de hoje pode não estar na primeira página. */
+async function procurarNoRazao(page: Page, historico: string): Promise<void> {
+  await page.goto('/financeiro/razao-contabil')
+  await expect(
+    page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
+  ).toBeVisible()
+  const filtrada = page.waitForResponse((r) => {
+    const url = new URL(r.url())
+    return (
+      url.pathname === '/api/livro-caixa/' &&
+      url.searchParams.get('busca') === historico &&
+      r.ok()
+    )
+  })
+  await page.getByLabel('Buscar lançamento').fill(historico)
+  await filtrada
+}
+
 /** Cartão de um lançamento na tela do Razão (o cabeçalho é "#número — histórico"). */
 function cartaoDoLancamento(page: Page, trecho: string | RegExp): Locator {
   return page.locator('div.rounded-md.border').filter({
@@ -1813,10 +1832,7 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     await verNaTela(page, info, 'bloco pago: saldo zero', noTitulos)
 
     // o razão: débito no banco e CRÉDITO NA RECEITA DIFERIDA (Passivo), não na receita do plano
-    await page.goto('/financeiro/razao-contabil')
-    await expect(
-      page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
-    ).toBeVisible()
+    await procurarNoRazao(page, `Baixa do título #${idBloco} —`)
     const noRazao = cartaoDoLancamento(
       page,
       `#${baixa.numero_sequencial} — Baixa do título #${idBloco} —`,
@@ -1916,7 +1932,7 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     )
 
     // o razão: a fatia sai do Passivo e entra na Receita do plano, sem mexer em caixa
-    await page.goto('/financeiro/razao-contabil')
+    await procurarNoRazao(page, `título-bloco #${idBloco},`)
     const fatia = cartaoDoLancamento(
       page,
       `Reconhecimento de receita diferida — título-bloco #${idBloco}, competência ${CB}`,
@@ -2373,10 +2389,7 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
     await outra.close()
 
     // as duas baixas, no razão, com os valores certos ao centavo; só elas (a recusa não gerou nada)
-    await page.goto('/financeiro/razao-contabil')
-    await expect(
-      page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
-    ).toBeVisible()
+    await procurarNoRazao(page, `Baixa do título #${id.t1} —`)
     await expect(
       cartaoDoLancamento(page, `Baixa do título #${id.t1} —`),
     ).toHaveCount(2)
@@ -2494,7 +2507,7 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
       cartaoT2,
     )
 
-    await page.goto('/financeiro/razao-contabil')
+    await procurarNoRazao(page, `Baixa do título #${id.t2} —`)
     const razao = cartaoDoLancamento(
       page,
       `#${maior.numero_sequencial} — Baixa do título #${id.t2} —`,
@@ -2562,7 +2575,7 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
       novoT3,
     )
 
-    await page.goto('/financeiro/razao-contabil')
+    await procurarNoRazao(page, `no título #${id.t3}`)
     const aplicacao = cartaoDoLancamento(
       page,
       new RegExp(`Aplicação de crédito #\\d+ no título #${id.t3}$`),
@@ -3130,7 +3143,7 @@ test.describe('D. Doações, campanha de arrecadação e recibo', () => {
       `Original ${reais(VALOR)} · Saldo ${reais(0)}`,
     )
     await verNaTela(page, info, 'doacao virou titulo pago', titulo)
-    await page.goto('/financeiro/razao-contabil')
+    await procurarNoRazao(page, `Doação #${registrada.id_doacao} —`)
     const razao = cartaoDoLancamento(
       page,
       new RegExp(
@@ -3283,13 +3296,14 @@ test.describe('D. Doações, campanha de arrecadação e recibo', () => {
         `Doação #${anonima.id_doacao} — recibo nº ${anonima.numero_recibo}`,
       ),
     ).toHaveCount(1)
-    await page.goto('/financeiro/razao-contabil')
+    await procurarNoRazao(page, `Doação #${bens.id_doacao} —`)
     await expect(
       cartaoDoLancamento(
         page,
         new RegExp(`Doação #${bens.id_doacao} — recibo nº [0-9]+$`),
       ),
     ).toHaveCount(0)
+    await procurarNoRazao(page, `Doação #${anonima.id_doacao} —`)
     const razaoAnonima = cartaoDoLancamento(
       page,
       new RegExp(
@@ -3659,7 +3673,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     await expect(cartao).toContainText(`Saldo ${reais(0)}`)
     await verNaTela(page, info, 'titulo da conciliacao baixado', cartao)
 
-    await page.goto('/financeiro/razao-contabil')
+    await procurarNoRazao(page, `Baixa do título #${idTitulo} —`)
     const razao = cartaoDoLancamento(
       page,
       `#${baixa.numero_sequencial} — Baixa do título #${idTitulo} —`,
