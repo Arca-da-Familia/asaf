@@ -22,7 +22,7 @@ from app.schemas.mandatos import DeclaracaoConflitoInteresseCriar, MandatoCriar,
 from app.security import exigir_permissao, get_current_user
 from app.services import fotos_da_diretoria as servico_fotos
 from app.services.estatuto import obter_regra_vigente
-from app.services.fuso import hoje_em_belem
+from app.services.fuso import dia_em_belem, hoje_em_belem
 from app.services.mandatos import (
     ORGAO_DIRETORIA,
     PRESIDENTE,
@@ -35,6 +35,7 @@ from app.services.mandatos import (
     mandatos_vencendo,
     mandatos_vigentes_do_associado,
     pode_registrar_mandatos,
+    so_registra_quem_nao_tem_acesso,
     vagas_do_cargo,
 )
 
@@ -200,6 +201,20 @@ def dar_posse(db: Session, usuario, dados: MandatoCriar) -> Mandato:
     return mandato
 
 
+def exigir_quem_registre_com_acesso(db: Session, *novos: Mandato) -> None:
+    """Depois da posse ou do encerramento, e ANTES de gravar em definitivo: alguém que registra mandatos precisa conseguir entrar no sistema, agora e
+    no dia em que começar o mandato novo de um cargo que registra. Senão, desfaz tudo e diz o que fazer antes."""
+    agora = datetime.utcnow()
+    comecos = {max(agora, m.comeca_em) for m in novos if m.orgao_codigo == ORGAO_DIRETORIA and m.cargo_codigo in REGISTRADORES}
+    for momento in sorted({agora, *comecos}):
+        if so_registra_quem_nao_tem_acesso(db, momento):
+            db.rollback()
+            raise HTTPException(status_code=400, detail=(
+                f"Nada foi gravado: a partir de {dia_em_belem(momento)}, só registraria mandatos quem não tem acesso ao sistema (sem conta ou com a conta "
+                "desativada), e ninguém mais poderia registrar. Antes, em Associados, use \"Conceder acesso\" (sem conta) ou \"Readmitir associado\" (desligado)."
+            ))
+
+
 def auditar_posse(db: Session, usuario, mandato: Mandato, request: Request, **mais) -> None:
     # v2.1 - "toda concessão/revogação vai para AuditLog": a concessão automática de permissão
     # pelo cargo (ver app.security.usuario_tem_permissao) é computada na leitura, sem evento
@@ -216,6 +231,7 @@ def auditar_posse(db: Session, usuario, mandato: Mandato, request: Request, **ma
 def criar_mandato(dados: MandatoCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(get_current_user)):
     exigir_quem_registra_mandatos(db, usuario)
     mandato = dar_posse(db, usuario, dados)
+    exigir_quem_registre_com_acesso(db, mandato)
     auditar_posse(db, usuario, mandato, request)  # grava a posse e a linha da Auditoria juntas
     return _serializar_mandato(mandato)
 
@@ -303,6 +319,7 @@ def encerrar_mandato(id_mandato: int, dados: MandatoEncerrar, request: Request, 
             )
         if mandato.cargo_codigo in REGISTRADORES and not em_exercicio_na_diretoria(db, *REGISTRADORES):
             raise HTTPException(status_code=400, detail="Registre antes o mandato do Presidente: sem ele, ninguém mais poderia registrar mandatos.")
+        exigir_quem_registre_com_acesso(db, *([quem_assumiu] if quem_assumiu else []))
     except Exception:
         db.rollback()
         raise

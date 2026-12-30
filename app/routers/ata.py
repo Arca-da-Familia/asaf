@@ -14,7 +14,7 @@ from app.auditoria import registrar_auditoria
 from app.database import get_db
 from app.models.ata import APROVACAO_CONTAS, ASSINADA, CONCLUIDA, ELEICAO, PENDENTE, RASCUNHO, REVOGADA, Ata, CertidaoDeliberacao, Deliberacao
 from app.models.governanca import Assembleia
-from app.routers.mandatos import RECUSA_DO_PROPRIO_MANDATO, auditar_posse, dar_posse, exigir_quem_registra_mandatos
+from app.routers.mandatos import RECUSA_DO_PROPRIO_MANDATO, auditar_posse, dar_posse, exigir_quem_registra_mandatos, exigir_quem_registre_com_acesso
 from app.schemas.ata import AtaRelatoSecretariaAtualizar, AtaRetificar, DeliberacaoConcluir, DeliberacaoCriar, DeliberacaoRevogar
 from app.security import exigir_permissao, get_current_user
 from app.services import documentos_institucionais
@@ -292,6 +292,8 @@ def concluir_deliberacao(id_deliberacao: int, dados: DeliberacaoConcluir, reques
         raise HTTPException(status_code=403, detail=RECUSA_DO_PROPRIO_MANDATO)
     try:
         empossados = [dar_posse(db, usuario, m) for m in dos_outros]  # todos ou nenhum: a primeira gravação, abaixo, leva todos
+        if empossados:
+            exigir_quem_registre_com_acesso(db, *empossados)
     except Exception:
         db.rollback()
         raise

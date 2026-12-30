@@ -244,6 +244,7 @@ describe('antes de registrar, a tela avisa quem vai deixar de poder registrar', 
     cargo: string
     inicio?: string
     fim?: string
+    recusa?: string
   }) {
     vi.mocked(api.listarMandatos).mockResolvedValue([
       ...(d.quemUsa ? [mandato(8, 9, d.quemUsa)] : []),
@@ -263,7 +264,11 @@ describe('antes de registrar, a tela avisa quem vai deixar de poder registrar', 
               opcao('TESOUREIRO', '1º Tesoureiro'),
             ]) as Awaited<ReturnType<typeof api.listarOpcoesCatalogo>>,
     )
-    vi.mocked(api.criarMandato).mockResolvedValue(mandato(20, 2, d.cargo))
+    if (d.recusa)
+      vi.mocked(api.criarMandato).mockRejectedValue(
+        new api.ApiError(400, d.recusa),
+      )
+    else vi.mocked(api.criarMandato).mockResolvedValue(mandato(20, 2, d.cargo))
     const u = userEvent.setup()
     abrir()
     await u.click(
@@ -325,15 +330,18 @@ describe('antes de registrar, a tela avisa quem vai deixar de poder registrar', 
     },
   )
 
-  it('se a pessoa escolhida não tem acesso, diz que ninguém mais poderia registrar e o que fazer antes', async () => {
-    await registrar({ cargo: 'SECRETARIO', associado: SEM_ACESSO })
-    const aviso = await screen.findByRole('alertdialog')
-    expect(aviso).toHaveTextContent('Ninguém mais poderia registrar mandatos')
-    expect(aviso).toHaveTextContent(
-      'Carla de Teste ainda não tem acesso ao sistema',
-    )
-    expect(aviso).toHaveTextContent('Conceder acesso')
-    expect(api.criarMandato).not.toHaveBeenCalled()
+  it('se a pessoa escolhida não tem acesso, não pede para confirmar: mostra a recusa do servidor, com o que fazer antes', async () => {
+    const recusa =
+      'Nada foi gravado: a partir de 15/01/2026, só registraria mandatos quem não tem acesso ao sistema. Antes, dê o acesso em "Conceder acesso".'
+    await registrar({
+      cargo: 'SECRETARIO',
+      associado: SEM_ACESSO,
+      recusa,
+    })
+    expect(await screen.findByText(recusa)).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    // o que foi preenchido continua na tela
+    expect(screen.getByLabelText('Cargo')).toHaveValue('SECRETARIO')
   })
 
   it('posse marcada para depois: avisa desde que dia', async () => {

@@ -21,9 +21,26 @@ REGISTRADORES = (PRESIDENTE, PRIMEIRO_SECRETARIO, SEGUNDO_SECRETARIO)
 REGISTRAR_MANDATOS = "registrar_mandatos"  # calculada (ver `pode_registrar_mandatos`): não existe na tabela de permissões
 
 
-def em_exercicio_na_diretoria(db: Session, *cargos: str) -> list[Mandato]:
-    """Os mandatos vigentes agora destes cargos da Diretoria Executiva."""
-    return [m for m in db.query(Mandato).filter(Mandato.orgao_codigo == ORGAO_DIRETORIA, Mandato.cargo_codigo.in_(cargos)).all() if m.vigente()]
+def em_exercicio_na_diretoria(db: Session, *cargos: str, em: Optional[datetime] = None) -> list[Mandato]:
+    """Os mandatos vigentes (agora, ou no instante `em`) destes cargos da Diretoria Executiva."""
+    return [m for m in db.query(Mandato).filter(Mandato.orgao_codigo == ORGAO_DIRETORIA, Mandato.cargo_codigo.in_(cargos)).all() if m.vigente(em)]
+
+
+def quem_registra_mandatos(db: Session, em: Optional[datetime] = None) -> list[Mandato]:
+    """Os mandatos de quem registra: o Presidente e o 1º Secretário em exercício; o 2º Secretário, só quando não há 1º."""
+    em_exercicio = em_exercicio_na_diretoria(db, *REGISTRADORES, em=em)
+    if any(m.cargo_codigo == PRIMEIRO_SECRETARIO for m in em_exercicio):
+        em_exercicio = [m for m in em_exercicio if m.cargo_codigo != SEGUNDO_SECRETARIO]
+    return em_exercicio
+
+
+def so_registra_quem_nao_tem_acesso(db: Session, em: Optional[datetime] = None) -> bool:
+    """Há quem registre mandatos pelo cargo, mas ninguém deles tem conta ativa no sistema? (o segundo passo por cadastrar não conta: a pessoa
+    entra e o cadastra)"""
+    ids = {m.id_associado for m in quem_registra_mandatos(db, em)}
+    return bool(ids) and db.query(Usuario.id_usuario).join(Associado, Associado.id_usuario == Usuario.id_usuario).filter(
+        Associado.id_associado.in_(ids), Usuario.ativo.is_(True),
+    ).first() is None
 
 
 def primeira_carga(db: Session) -> bool:
@@ -47,9 +64,7 @@ def pode_registrar_mandatos(db: Session, usuario: Usuario) -> bool:
 
     if getattr(usuario, "id_nivel_impersonado", None):
         return False  # "ver como" só lê
-    em_exercicio = em_exercicio_na_diretoria(db, *REGISTRADORES)
-    if any(m.cargo_codigo == PRIMEIRO_SECRETARIO for m in em_exercicio):
-        em_exercicio = [m for m in em_exercicio if m.cargo_codigo != SEGUNDO_SECRETARIO]
+    em_exercicio = quem_registra_mandatos(db)
     if not em_exercicio:
         return primeira_carga(db) and usuario_tem_permissao(db, usuario, "gerenciar_acesso")
     return db.query(Associado.id_associado).filter(

@@ -97,7 +97,6 @@ function ConfirmarQuePassaAdiante({
   const nome = pessoa?.nome_completo ?? 'a pessoa escolhida'
   const semAcesso = pessoa?.tem_acesso === false
   const comCargo = registradoresEmExercicio(mandatos)
-  const temPresidente = comCargo.some((m) => m.cargo_codigo === 'PRESIDENTE')
   const desde =
     dados.data_inicio > hojeParaCampoDeData()
       ? `A partir de ${formatarDia(dados.data_inicio)}`
@@ -106,11 +105,7 @@ function ConfirmarQuePassaAdiante({
     <ConfirmDialog
       aberto
       onAbertoChange={(aberto) => !aberto && onResposta(false)}
-      titulo={
-        semAcesso && !temPresidente
-          ? 'Ninguém mais poderia registrar mandatos'
-          : 'Você vai deixar de registrar mandatos'
-      }
+      titulo="Você vai deixar de registrar mandatos"
       descricao={
         <>
           {desde}, quem registra e encerra mandatos é {nome}, e você deixa de
@@ -348,7 +343,17 @@ function BlocoMandatos({ daGovernanca }: { daGovernanca: boolean }) {
   })
 
   async function registrarMandato(dados: DadosDoMandato) {
-    if (deixaDeRegistrar(dados, mandatos ?? [], eu?.id_associado)) {
+    // sem conta e sem Presidente em exercício, não há o que confirmar: o servidor recusa e diz o que fazer antes
+    const seriaRecusado =
+      associados?.find((a) => a.id_associado === dados.id_associado)
+        ?.tem_acesso === false &&
+      !registradoresEmExercicio(mandatos ?? []).some(
+        (m) => m.cargo_codigo === 'PRESIDENTE',
+      )
+    if (
+      !seriaRecusado &&
+      deixaDeRegistrar(dados, mandatos ?? [], eu?.id_associado)
+    ) {
       const registrar = await new Promise<boolean>((responder) =>
         setAConfirmar({ dados, responder }),
       )

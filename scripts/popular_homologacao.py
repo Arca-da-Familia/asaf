@@ -179,26 +179,6 @@ def popular(client, db, admin_headers: dict | None = None, admin_senha: str | No
 
     roteiro.area("Associados", associados)
 
-    # ---------------------------------------------------------------------------------------- mandatos (cargo -> permissões)
-    # v9.6t: o administrador de teste não tem cargo, então só faz a primeira carga (até haver quem registre: o 1º Secretário, por último). O Presidente
-    # e o 2º Secretário tomam posse depois, registrados pelo 1º Secretário, como manda a regra.
-    PELO_SECRETARIO = [0, 4]
-
-    def dar_posse(indices, headers):
-        for i in indices:
-            orgao, cargo = CARGOS[i]
-            _ok(client.post("/api/mandatos/", headers=headers, json={
-                "id_associado": ids_associados[i], "orgao_codigo": orgao, "cargo_codigo": cargo,
-                "data_inicio": "2026-01-15", "ato_origem": "Ata de posse de teste (inventada)",
-            }))
-
-    def mandatos():
-        dar_posse([i for i in range(len(CARGOS)) if i not in (*PELO_SECRETARIO, 3)] + [3], admin_headers)
-        return "8 mandatos da primeira carga (5 da Diretoria Executiva + 3 do Conselho Fiscal)"
-
-    if ids_associados:
-        roteiro.area("Mandatos da Diretoria e do Conselho Fiscal", mandatos)
-
     # ---------------------------------------------------------------------------------------- logins de teste (a permissão vem do cargo)
     cabecalhos: dict[str, dict] = {"presidente": admin_headers}
 
@@ -228,6 +208,27 @@ def popular(client, db, admin_headers: dict | None = None, admin_senha: str | No
 
     if len(ids_associados) > 5:
         roteiro.area("Logins do Secretário e do Tesoureiro", logins)
+
+    # ---------------------------------------------------------------------------------------- mandatos (cargo -> permissões)
+    # v9.6t: o administrador de teste não tem cargo, então só faz a primeira carga (até haver quem registre: o 1º Secretário, por último,
+    # já com o login criado acima: o sistema recusa deixar em exercício só quem não entra). O Presidente
+    # e o 2º Secretário tomam posse depois, registrados pelo 1º Secretário, como manda a regra.
+    PELO_SECRETARIO = [0, 4]
+
+    def dar_posse(indices, headers):
+        for i in indices:
+            orgao, cargo = CARGOS[i]
+            _ok(client.post("/api/mandatos/", headers=headers, json={
+                "id_associado": ids_associados[i], "orgao_codigo": orgao, "cargo_codigo": cargo,
+                "data_inicio": "2026-01-15", "ato_origem": "Ata de posse de teste (inventada)",
+            }))
+
+    def mandatos():
+        dar_posse([i for i in range(len(CARGOS)) if i not in (*PELO_SECRETARIO, 3)] + [3], admin_headers)
+        return "8 mandatos da primeira carga (5 da Diretoria Executiva + 3 do Conselho Fiscal)"
+
+    if ids_associados:
+        roteiro.area("Mandatos da Diretoria e do Conselho Fiscal", mandatos)
 
     def posse_pelo_secretario():
         dar_posse(PELO_SECRETARIO, cabecalhos["secretario"])
