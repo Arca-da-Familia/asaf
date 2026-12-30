@@ -8,6 +8,9 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - A Presidência nunca fica vaga: o mandato do Presidente só se encerra dizendo, no mesmo ato, quem assume.
 - Quem tem cargo na Diretoria ou no Conselho Fiscal só usa o sistema com o segundo passo do login cadastrado.
 - Antes de registrar um mandato que passa a outra pessoa o poder de registrar, a tela avisa, diz se ela já tem acesso e mostra a ordem certa.
+- O mandato vale do começo do primeiro dia até o fim do último, no horário de Belém. Quem vem depois, no mesmo cargo, começa no dia seguinte.
+- O sistema recusa a posse ou o encerramento que deixaria para registrar mandatos só quem não tem acesso, e diz o que fazer antes.
+- A tela da Ata ganhou a ajuda "Como usar esta tela", que diz quem pode concluir uma eleição.
 - Cinco tentativas erradas de entrar bloqueiam a conta por 15 minutos.
 
 ## Ainda não publicado: dinheiro e cobrança
@@ -39,7 +42,7 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 
 - O lembrete de vencimento que não saiu no dia é enviado na rodada seguinte, uma vez só, e o texto só diz o que vale para aquela pessoa.
 - Quando a conta de e-mail falha, a rotina para e avisa, em vez de seguir como se tivesse enviado.
-- Todo dia o sistema confere se a cobrança do mês saiu para todos e avisa quem cuida das rotinas se faltou alguém.
+- Todo dia o sistema confere se a cobrança do mês saiu para todos e avisa quem cuida das rotinas enquanto faltar alguém, também quando o que falta é acertar o cadastro.
 - O código Pix das cobranças e das doações segue à risca o padrão do Banco Central.
 
 ## v9.6s, 23/12/2026: segurança de acesso

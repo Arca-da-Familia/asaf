@@ -155,8 +155,9 @@ O que cada passo vermelho da **Tarefa Diária** pede:
 - **Enviar os lembretes**, com `parou: login`: o servidor de e-mail recusou a senha (ou houve tentativas demais): confira o segredo `SMTP-SENHA` no cofre;
   `parou: configuracao`: falta a chave Pix em Instituição; `parou: conexao`, `limite` ou `remetente`: o servidor de e-mail; "JWT-SECRET não veio do cofre": o
   segredo que assina o link de descadastro. Nada se perde se for resolvido em até 2 dias: a rodada seguinte manda o que faltou.
-- **Conferir se a cobrança do mês saiu**: a rotina do dia 1 não rodou, ou deixou alguém de fora e o cadastro já foi acertado. Rode a **Tarefa Mensal** à mão (Run workflow) ou gere a cobrança
-  pela tela do Financeiro; repetir não cobra em dobro. O passo fica vermelho todo dia até a cobrança sair.
+- **Conferir se a cobrança do mês saiu**: a rotina do dia 1 não rodou, ou a última geração do mês deixou alguém de fora. "N associado(s) a cobrar": rode a **Tarefa
+  Mensal** à mão (Run workflow) ou gere a cobrança pela tela do Financeiro; repetir não cobra em dobro. "N associado(s) sem cobrança": o cadastro não deixa
+  cobrar; a prévia de **Gerar cobranças** diz quem são e por quê; acerte e gere de novo. O passo fica vermelho todo dia até a cobrança sair para todos.
 
 Uma rotina vermelha não para o sistema: abra a execução, leia o erro e, se não for passageiro (rede, Azure), corrija pelo caminho normal (homologação
 primeiro).
@@ -262,7 +263,8 @@ registrar**, e daí em diante só registram o Presidente e o 1º Secretário (o 
 1. **Antes de tudo:** tenha a ata de posse à mão e confira, em **Governança > Mandatos** (desmarque "Só vigentes"), que ainda não há mandato registrado.
    **Se já houver algum, mesmo encerrado, pare e peça ajuda técnica:** o administrador pode não conseguir registrar os outros.
 2. **Dê acesso** ao 1º Secretário, ao Presidente e aos demais (**Associados > Conceder acesso**). Peça ao **1º Secretário** que entre, troque a senha
-   provisória e cadastre o segundo passo do login. Só siga quando ele confirmar que conseguiu.
+   provisória e cadastre o segundo passo do login. Só siga quando ele confirmar que conseguiu. Sem o acesso dado, o sistema recusa o passo 4: a posse e o
+   encerramento nunca podem deixar para registrar mandatos só quem não tem conta, ou tem a conta desativada.
 3. **O administrador registra**, em **Governança > Mandatos > Registrar mandato**: o 1º e o 2º Vice-Presidente, o 1º e o 2º Tesoureiro e os três do Conselho
    Fiscal. Confira nome, cargo e data de cada um.
 4. **Por último, o administrador registra o 1º Secretário.** A tela avisa que ele vai deixar de registrar; confira o nome antes de confirmar.
@@ -273,6 +275,9 @@ Presidente registra os dois Secretários. O 2º Secretário nunca é o primeiro 
 
 **Nesta primeira vez, não use data de posse futura para o Presidente nem para os Secretários:** faça a carga no dia da posse ou depois. Uma posse marcada com
 a data errada não se desfaz pela tela.
+
+**As datas:** o mandato vale do começo do primeiro dia até o fim do último, no horário de Belém. Quem vem depois, no mesmo cargo, começa no dia seguinte ao
+último dia de quem sai. O mandato registrado antes desta regra não precisa de acerto: as datas dele são lidas do mesmo jeito.
 
 **Como conferir:** a tela Mandatos mostra os dez cargos como "Vigente", com um só Presidente; o 1º Secretário e o Presidente veem o botão "Registrar mandato", e
 o administrador sem cargo não vê. A página **/diretoria/** do site mostra os nomes em 15 a 30 minutos.
