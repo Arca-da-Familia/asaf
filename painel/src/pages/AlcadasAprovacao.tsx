@@ -558,8 +558,8 @@ export function AlcadasAprovacaoPage() {
                   <Selo
                     tom={
                       dupla
-                        ? 'bg-ouro-tinta text-ouro-texto'
-                        : 'bg-secondary text-muted-foreground'
+                        ? 'w-full bg-ouro-tinta text-ouro-texto'
+                        : 'w-full bg-secondary text-muted-foreground'
                     }
                   >
                     {dupla ? 'dupla assinatura' : 'uma assinatura'}
