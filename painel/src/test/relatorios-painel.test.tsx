@@ -15,6 +15,7 @@ import {
 
 import * as api from '@/lib/api'
 import type { PainelFinanceiro } from '@/lib/api'
+import { MES_DE_CADA_VALOR, reaisNoEixo } from '@/lib/graficos-do-financeiro'
 import { limitesDoMes, mesDeHoje, somarMeses } from '@/lib/meses'
 import { RelatoriosPainelPage } from '@/pages/RelatoriosPainel'
 
@@ -22,6 +23,10 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   me: vi.fn(),
   obterPainelFinanceiro: vi.fn(),
+  obterBalancete: vi.fn(),
+  obterRelatorioInadimplencia: vi.fn(),
+  obterPadroesSuspeitos: vi.fn(),
+  listarPrestacoesDeContas: vi.fn(),
 }))
 
 const CHAVE = 'asaf.graficos-financeiro.7'
@@ -109,10 +114,10 @@ function desenhar(
           <Route
             path="/financeiro/relatorios"
             element={
-              <>
+              <main>
                 <RelatoriosPainelPage />
                 <Endereco />
-              </>
+              </main>
             }
           />
           <Route path="*" element={<Endereco />} />
@@ -146,6 +151,21 @@ beforeEach(() => {
   window.localStorage.clear()
   simularCelular(false)
   vi.mocked(api.obterPainelFinanceiro).mockResolvedValue(painelFinanceiro())
+  vi.mocked(api.obterBalancete).mockResolvedValue([
+    {
+      id_conta: 1,
+      codigo_contabil: '1.1.01',
+      descricao_conta: 'Banco do Brasil',
+      tipo: 'Ativo',
+      saldo_anterior: 100,
+      debitos_periodo: 50,
+      creditos_periodo: 20,
+      saldo_atual: 130,
+    },
+  ])
+  vi.mocked(api.obterRelatorioInadimplencia).mockResolvedValue([])
+  vi.mocked(api.obterPadroesSuspeitos).mockResolvedValue([])
+  vi.mocked(api.listarPrestacoesDeContas).mockResolvedValue([])
 })
 
 afterEach(() => {
@@ -231,7 +251,7 @@ describe('Relatórios do Financeiro: o painel de gráficos (v9.6c)', () => {
 
   it('no celular, os links dos cartões têm altura de toque (44 px)', async () => {
     simularCelular(true)
-    desenhar()
+    desenhar('/financeiro/relatorios?ver=graficos')
     expect(
       await screen.findByRole('link', {
         name: 'Ver a tabela: Entradas e saídas por mês',
@@ -380,10 +400,106 @@ describe('Relatórios do Financeiro: o painel de gráficos (v9.6c)', () => {
     expect(screen.getByLabelText('Conta financeira')).toHaveValue('2')
   })
 
-  it('no celular, cada assunto abre e fecha (o primeiro chega aberto), sem erro de acessibilidade', async () => {
+  it('no celular abrem e fecham os RELATÓRIOS do desenho: Receitas x despesas chega aberta, e só a aberta mostra o conteúdo', async () => {
     simularCelular(true)
     const u = userEvent.setup()
-    const { container } = desenhar()
+    const { container } = desenhar('/financeiro/relatorios?conta=2')
+    const receitas = await screen.findByRole('button', {
+      name: 'Receitas x despesas',
+    })
+    expect(titulos()).toEqual([
+      'Receitas x despesas',
+      'Balancete',
+      'Inadimplência',
+      'Padrões suspeitos',
+      'Prestação de contas',
+    ])
+    expect(receitas).toHaveAttribute('aria-expanded', 'true')
+    expect(
+      screen.getByRole('region', { name: 'Receitas x despesas' }),
+    ).toHaveTextContent(/Entrou R\$\s8\.000,00 · saiu R\$\s5\.500,50/)
+    // os números e os gráficos do painel ficam atrás do botão "Gráficos"
+    expect(
+      screen.queryByRole('region', { name: 'Números principais' }),
+    ).toBeNull()
+
+    // fechada, a parte nem pede os dados; aberta, usa o período do alto da tela
+    expect(api.obterBalancete).not.toHaveBeenCalled()
+    const balancete = screen.getByRole('button', { name: 'Balancete' })
+    expect(balancete).toHaveAttribute('aria-expanded', 'false')
+    await u.click(balancete)
+    expect(
+      await screen.findByRole('list', { name: 'Contas do balancete' }),
+    ).toHaveTextContent('1.1.01 — Banco do Brasil')
+    expect(api.obterBalancete).toHaveBeenCalledWith({
+      dataInicio: `${limitesDoMes(somarMeses(HOJE, -5)).inicio}T00:00:00`,
+      dataFim: `${limitesDoMes(HOJE).fim}T23:59:59`,
+    })
+    // a conta escolhida não vale no balancete, e a parte diz isso
+    expect(screen.getByRole('region', { name: 'Balancete' })).toHaveTextContent(
+      'Este relatório mostra todas as contas e destinações.',
+    )
+    await u.click(receitas)
+    expect(receitas).toHaveAttribute('aria-expanded', 'false')
+
+    await u.click(screen.getByRole('button', { name: 'Inadimplência' }))
+    expect(
+      await screen.findByText('Nenhum associado inadimplente no momento.'),
+    ).toBeVisible()
+    await u.click(screen.getByRole('button', { name: 'Padrões suspeitos' }))
+    expect(await screen.findByLabelText('Competência')).toHaveValue(HOJE)
+    await u.click(screen.getByRole('button', { name: 'Prestação de contas' }))
+    expect(
+      await screen.findByText('Nenhuma prestação de contas gerada ainda.'),
+    ).toBeVisible()
+    expect(await axe(container)).toHaveNoViolations()
+  })
+
+  it('no celular, os outros relatórios e os gráficos continuam a um toque, com os mesmos filtros', async () => {
+    simularCelular(true)
+    const u = userEvent.setup()
+    desenhar('/financeiro/relatorios?periodo=3&conta=2')
+    await screen.findByRole('button', { name: 'Receitas x despesas' })
+    // o período é o que o servidor devolveu (o simulado tem sempre 6 meses)
+    const query = `?de=${limitesDoMes(somarMeses(HOJE, -5)).inicio}&ate=${limitesDoMes(HOJE).fim}&conta=2`
+    expect(
+      screen.getByRole('link', { name: 'Extrato por conta' }),
+    ).toHaveAttribute('href', `/financeiro/relatorios/tabela/extrato${query}`)
+    expect(screen.getByRole('link', { name: 'Por projeto' })).toHaveAttribute(
+      'href',
+      `/financeiro/relatorios/tabela/por-projeto${query}`,
+    )
+    // "Personalizar" escolhe os gráficos: só aparece com eles
+    expect(screen.queryByRole('button', { name: 'Personalizar' })).toBeNull()
+    await u.click(screen.getByRole('link', { name: 'Gráficos' }))
+    expect(screen.getByTestId('endereco')).toHaveTextContent(
+      '/financeiro/relatorios?periodo=3&conta=2&ver=graficos',
+    )
+    expect(
+      screen.getByRole('region', { name: 'Números principais' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Personalizar' }),
+    ).toBeInTheDocument()
+    // limpar os filtros não tira a pessoa dos gráficos
+    await u.click(screen.getByRole('button', { name: 'Limpar filtros' }))
+    expect(screen.getByTestId('endereco')).toHaveTextContent(
+      /^\/financeiro\/relatorios\?ver=graficos$/,
+    )
+    await u.click(
+      within(screen.getByRole('main')).getByRole('link', {
+        name: 'Relatórios',
+      }),
+    )
+    expect(screen.getByTestId('endereco')).toHaveTextContent(
+      /^\/financeiro\/relatorios$/,
+    )
+  })
+
+  it('no celular, em "Gráficos", cada gráfico abre e fecha (o primeiro chega aberto), sem erro de acessibilidade', async () => {
+    simularCelular(true)
+    const u = userEvent.setup()
+    const { container } = desenhar('/financeiro/relatorios?ver=graficos')
     await screen.findByRole('region', { name: 'Números principais' })
     const mes = screen.getByRole('button', {
       name: 'Entradas e saídas por mês',
@@ -476,6 +592,56 @@ describe('Relatórios do Financeiro: o painel de gráficos (v9.6c)', () => {
     expect(
       screen.getByText('Nenhum projeto com movimento.'),
     ).toBeInTheDocument()
+  })
+
+  it('o estorno maior que as entradas não vira "saiu mais do que entrou" nem aparece em verde', async () => {
+    const base = painelFinanceiro()
+    vi.mocked(api.obterPainelFinanceiro).mockResolvedValue({
+      ...base,
+      numeros: { ...base.numeros, entrou: -100.1, saiu: 0, resultado: -100.1 },
+    })
+    desenhar()
+    const numeros = await screen.findByRole('region', {
+      name: 'Números principais',
+    })
+    expect(within(numeros).getByText('Faltou')).toBeInTheDocument()
+    expect(numeros).not.toHaveTextContent('saiu mais do que entrou')
+    expect(
+      within(numeros).getAllByText('os estornos passaram das entradas'),
+    ).toHaveLength(2)
+    expect(within(numeros).getByText('-R$ 100,10')).not.toHaveClass(
+      'text-verde-texto',
+    )
+  })
+
+  it('a tela diz por qual mês cada valor conta', async () => {
+    desenhar()
+    expect(await screen.findByText(MES_DE_CADA_VALOR)).toBeInTheDocument()
+  })
+
+  it('no papel vão as datas do período, a conta e a destinação escolhidas', async () => {
+    const { container } = desenhar('/financeiro/relatorios?conta=3&centro=5')
+    await screen.findByRole('region', { name: 'Números principais' })
+    const noPapel = container.querySelector('.print\\:block')!
+    expect(noPapel).toHaveClass('hidden')
+    const dia = (iso: string) => iso.split('-').reverse().join('/')
+    expect(noPapel).toHaveTextContent(
+      `De ${dia(limitesDoMes(somarMeses(HOJE, -5)).inicio)} a ${dia(limitesDoMes(HOJE).fim)} · Conta financeira: Caixa da tesouraria · Destinação: Projeto Despertai`,
+    )
+  })
+
+  it('o gráfico dos projetos diz que o saldo vem desde o começo de cada projeto', async () => {
+    desenhar()
+    expect(
+      await screen.findByRole('region', { name: 'Projetos · saldo' }),
+    ).toHaveTextContent(
+      `O que sobrou em cada projeto, desde o começo dele até o fim de`,
+    )
+  })
+
+  it('o número do eixo não quebra em duas linhas', () => {
+    for (const valor of [800, 10500, -10500, 3_400_000])
+      expect(reaisNoEixo(valor)).not.toMatch(/ /)
   })
 
   it('a recusa do servidor aparece no lugar do painel', async () => {

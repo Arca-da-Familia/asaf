@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
 import { formatarVigencia } from '@/lib/datas'
+import { MES_DE_CADA_VALOR } from '@/lib/graficos-do-financeiro'
 import { mesDeHoje } from '@/lib/meses'
 import { useMe } from '@/lib/use-me'
 import {
@@ -21,6 +22,7 @@ import {
   obterRelatorioPorProjeto,
 } from '@/lib/api'
 import { nomeDoAlerta, nomeDaPartida } from '@/lib/nomes-financeiros'
+import { cn } from '@/lib/utils'
 import { Abas } from '@/components/ui/abas'
 
 // v3.6 (FASE 3 - Financeiro) - demonstrativos financeiros (balancete, receitas x despesas por
@@ -52,7 +54,11 @@ function dataDoEndereco(valor: string | null): string | null {
   return valor && /^\d{4}-\d{2}-\d{2}$/.test(valor) ? valor : null
 }
 
-function useFiltroPeriodo() {
+// v9.6c: no celular, cada relatório é uma parte que abre e fecha em /financeiro/relatorios (RelatoriosPainel.tsx). Ali o título é o da parte e o período
+// (`periodo`, do primeiro ao último dia) é o do alto da tela
+type NaParte = { periodo?: { inicio: string; fim: string } }
+
+function useFiltroPeriodo(periodo?: NaParte['periodo']) {
   const [parametros] = useSearchParams()
   const de = dataDoEndereco(parametros.get('de'))
   const ate = dataDoEndereco(parametros.get('ate'))
@@ -60,6 +66,11 @@ function useFiltroPeriodo() {
     de ? `${de}T00:00:00` : primeiroDiaDoAno(),
   )
   const [dataFim, setDataFim] = useState(ate ? `${ate}T23:59:59` : hojeIso())
+  if (periodo)
+    return {
+      dataInicio: `${periodo.inicio}T00:00:00`,
+      dataFim: `${periodo.fim}T23:59:59`,
+    }
   return { dataInicio, setDataInicio, dataFim, setDataFim }
 }
 
@@ -154,6 +165,27 @@ function FaixaDosFiltros({ aba }: { aba: string }) {
   )
 }
 
+/** O relatório num cartão com o título; na parte que abre e fecha do celular, só o conteúdo (o título e o cartão são os da parte). */
+function Relatorio({
+  titulo,
+  classeDoTitulo = 'mb-2',
+  naParte,
+  children,
+}: {
+  titulo: string
+  classeDoTitulo?: string
+  naParte: boolean
+  children: ReactNode
+}) {
+  if (naParte) return children
+  return (
+    <section className="mb-6 rounded-xl border border-border bg-card p-6">
+      <h2 className={cn('font-semibold', classeDoTitulo)}>{titulo}</h2>
+      {children}
+    </section>
+  )
+}
+
 // A consulta que falhou (período invertido, mês inválido...) aparece onde o relatório estaria, em vez de uma lista vazia que parece "sem movimento".
 function ErroDaConsulta({ erro }: { erro: unknown }) {
   if (!erro) return null
@@ -172,10 +204,12 @@ function FiltroPeriodo({
 }: {
   dataInicio: string
   dataFim: string
-  onAlterarInicio: (v: string) => void
-  onAlterarFim: (v: string) => void
+  onAlterarInicio?: (v: string) => void
+  onAlterarFim?: (v: string) => void
 }) {
   const id = useId()
+  // o período é o do alto da tela: não há o que escolher aqui
+  if (!onAlterarInicio || !onAlterarFim) return null
   // data apagada no campo: fica o período que já estava (uma data vazia não é período)
   return (
     <div className="mb-4 flex flex-wrap items-end gap-2">
@@ -217,8 +251,9 @@ function FiltroPeriodo({
   )
 }
 
-function SecaoBalancete() {
-  const { dataInicio, setDataInicio, dataFim, setDataFim } = useFiltroPeriodo()
+export function SecaoBalancete({ periodo }: NaParte) {
+  const { dataInicio, setDataInicio, dataFim, setDataFim } =
+    useFiltroPeriodo(periodo)
   const {
     data: balancete,
     isLoading,
@@ -235,8 +270,7 @@ function SecaoBalancete() {
   )
 
   return (
-    <section className="mb-6 rounded-xl border border-border bg-card p-6">
-      <h2 className="mb-2 font-semibold">Balancete por período</h2>
+    <Relatorio titulo="Balancete por período" naParte={!!periodo}>
       <FiltroPeriodo
         dataInicio={dataInicio}
         dataFim={dataFim}
@@ -319,7 +353,7 @@ function SecaoBalancete() {
             </p>
           )}
       </div>
-    </section>
+    </Relatorio>
   )
 }
 
@@ -371,6 +405,7 @@ function SecaoReceitasDespesas() {
         onAlterarInicio={setDataInicio}
         onAlterarFim={setDataFim}
       />
+      <p className="mb-3 text-sm text-muted-foreground">{MES_DE_CADA_VALOR}</p>
       <ErroDaConsulta
         erro={agruparPorCentroCusto ? erroPorCentro : erroPorConta}
       />
@@ -497,7 +532,7 @@ function AtrasoPorTempo() {
   )
 }
 
-function SecaoInadimplencia() {
+export function SecaoInadimplencia({ naParte = false }: { naParte?: boolean }) {
   const {
     data: inadimplencia,
     isLoading,
@@ -508,8 +543,7 @@ function SecaoInadimplencia() {
   })
 
   return (
-    <section className="mb-6 rounded-xl border border-border bg-card p-6">
-      <h2 className="mb-4 font-semibold">Inadimplência</h2>
+    <Relatorio titulo="Inadimplência" classeDoTitulo="mb-4" naParte={naParte}>
       <AtrasoPorTempo />
       <h3 className="mb-1 text-sm font-semibold">
         Quem está na situação "Inadimplente"
@@ -543,7 +577,7 @@ function SecaoInadimplencia() {
           </p>
         )}
       </div>
-    </section>
+    </Relatorio>
   )
 }
 
@@ -630,11 +664,15 @@ function SecaoPorProjeto() {
         onAlterarInicio={setDataInicio}
         onAlterarFim={setDataFim}
       />
+      <p className="mb-3 text-sm text-muted-foreground">
+        Só o que entrou e saiu nestas datas. O gráfico "Projetos · saldo" soma
+        desde o começo de cada projeto; por isso o número dele pode ser outro.
+      </p>
       <ErroDaConsulta erro={error} />
       <div className="v3-space-y-1">
         {(relatorio ?? []).map((l) => (
           <div
-            key={l.id_projeto}
+            key={l.id_centro_custo}
             className="flex items-center justify-between text-sm"
           >
             <span>{l.nome_projeto}</span>
@@ -660,7 +698,11 @@ function SecaoPorProjeto() {
   )
 }
 
-function SecaoPrestacaoDeContas() {
+export function SecaoPrestacaoDeContas({
+  naParte = false,
+}: {
+  naParte?: boolean
+}) {
   const queryClient = useQueryClient()
   // gerar a prestação de contas é de quem opera (`financeiro`): quem só audita (Conselho Fiscal) LÊ as versões geradas
   const { data: eu } = useMe()
@@ -683,8 +725,11 @@ function SecaoPrestacaoDeContas() {
   })
 
   return (
-    <section className="rounded-xl border border-border bg-card p-6">
-      <h2 className="mb-4 font-semibold">Prestação de contas do exercício</h2>
+    <Relatorio
+      titulo="Prestação de contas do exercício"
+      classeDoTitulo="mb-4"
+      naParte={naParte}
+    >
       {podeGerar && (
         <div className="mb-4 flex flex-wrap items-end gap-2">
           <div>
@@ -753,7 +798,7 @@ function SecaoPrestacaoDeContas() {
           </p>
         )}
       </div>
-    </section>
+    </Relatorio>
   )
 }
 
@@ -766,9 +811,10 @@ function competenciaAtualPadroesSuspeitos(): string {
 // bloqueiam nada sozinhos, são achados pra revisão humana (lançamento fora do horário, valor
 // perto do teto de alçada, fornecedor novo com pagamento alto, sequência de estornos, pagamento
 // logo após troca de dados bancários do fornecedor).
-function SecaoPadroesSuspeitos() {
+export function SecaoPadroesSuspeitos({ periodo }: NaParte) {
+  // na parte do celular, chega no último mês do período do alto da tela
   const [competencia, setCompetencia] = useState(
-    competenciaAtualPadroesSuspeitos(),
+    periodo?.fim.slice(0, 7) ?? competenciaAtualPadroesSuspeitos(),
   )
   const {
     data: achados,
@@ -780,10 +826,7 @@ function SecaoPadroesSuspeitos() {
   })
 
   return (
-    <section className="mb-6 rounded-xl border border-border bg-card p-6">
-      <h2 className="mb-2 font-semibold">
-        Padrões suspeitos (Conselho Fiscal)
-      </h2>
+    <Relatorio titulo="Padrões suspeitos (Conselho Fiscal)" naParte={!!periodo}>
       <div className="mb-4">
         <input
           type="month"
@@ -812,7 +855,7 @@ function SecaoPadroesSuspeitos() {
           </p>
         )}
       </div>
-    </section>
+    </Relatorio>
   )
 }
 

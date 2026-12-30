@@ -232,12 +232,13 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'O retrato do dinheiro da associação em gráficos: quanto entrou, quanto saiu, o que sobrou, as mensalidades em atraso, para onde foi o dinheiro e o saldo de cada projeto.',
     passos: [
       'Escolha o "Período", a "Conta financeira" e a "Destinação" no alto; os números e os gráficos mudam na hora.',
-      '"Ver a tabela", em cada gráfico, abre o relatório completo com o mesmo período e os mesmos filtros; "Ver as tabelas" abre todos.',
+      '"Ver a tabela", em cada gráfico, abre o relatório completo com o mesmo período; "Ver as tabelas" abre todos. A conta e a destinação valem em "Receitas x despesas" e em "Por projeto" (e a conta, no "Extrato por conta"); os outros mostram tudo.',
+      'No celular, cada relatório é uma parte que abre e fecha; o botão "Gráficos" mostra os números e os gráficos, e "Relatórios" volta.',
       '"Personalizar" escolhe o que aparece e em que ordem; "Guardar" deixa assim para você, neste navegador.',
       'No notebook, "Apresentar" mostra um assunto por tela, como slides, para a reunião: as setas do teclado trocam o assunto e o Esc sai.',
     ],
     atencao:
-      'O atraso mostra só quantos associados e quanto, por tempo de atraso: nenhum nome aparece nos gráficos nem na apresentação.',
+      'Cada valor conta no mês a que se refere, não no dia do pagamento. O saldo dos projetos soma desde o começo de cada um. O atraso é sempre o de hoje, em todas as contas, e mostra só quantos associados e quanto, por tempo de atraso: nenhum nome aparece nos gráficos nem na apresentação.',
   },
   '/financeiro/relatorios/tabela/:relatorio': {
     paraQue:

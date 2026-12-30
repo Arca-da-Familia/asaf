@@ -90,7 +90,7 @@ export function usePainelPersonalizado<Id extends string, Campo extends string>(
       filtros.has(c),
     )
     if (temFiltroNoEndereco || !guardado.filtros) return
-    const proximo = new URLSearchParams()
+    const proximo = new URLSearchParams(filtros)
     for (const [c, v] of Object.entries(guardado.filtros))
       if (typeof v === 'string' && v) proximo.set(c, v)
     setFiltros(proximo, { replace: true })

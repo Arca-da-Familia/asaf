@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as api from '@/lib/api'
 import type { PainelFinanceiro } from '@/lib/api'
+import { MES_DE_CADA_VALOR } from '@/lib/graficos-do-financeiro'
 import { AJUDA, ajudaDaTela } from '@/lib/ajuda'
 import { RelatoriosPage } from '@/pages/Relatorios'
 
@@ -137,6 +138,31 @@ describe('Relatórios em tabela (v9.6c)', () => {
     })
     expect(screen.getAllByLabelText('De')[0]).toHaveValue('2026-06-01')
     expect(await axe(container)).toHaveNoViolations()
+  })
+
+  it('"Por projeto" diz o recorte dela (só o período) e por que o gráfico pode ter outro número', async () => {
+    vi.mocked(api.obterRelatorioPorProjeto).mockResolvedValue([
+      {
+        id_projeto: 1,
+        nome_projeto: 'Despertai',
+        id_centro_custo: 5,
+        receitas: 0,
+        despesas: 40.05,
+        resultado: -40.05,
+      },
+    ])
+    desenhar(
+      '/financeiro/relatorios/tabela/por-projeto?de=2026-11-01&ate=2026-11-30',
+    )
+    expect(await screen.findByText('Despertai')).toBeInTheDocument()
+    expect(screen.getByRole('tabpanel')).toHaveTextContent(
+      'Só o que entrou e saiu nestas datas. O gráfico "Projetos · saldo" soma desde o começo de cada projeto; por isso o número dele pode ser outro.',
+    )
+  })
+
+  it('"Receitas x despesas" diz por qual mês cada valor conta', async () => {
+    desenhar('/financeiro/relatorios/tabela/receitas-despesas')
+    expect(await screen.findByText(MES_DE_CADA_VALOR)).toBeVisible()
   })
 
   it('trocar de aba troca o endereço e guarda o período', async () => {

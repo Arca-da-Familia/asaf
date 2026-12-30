@@ -1,7 +1,7 @@
 import {
   ArrowDown,
   ArrowUp,
-  ChevronDown,
+  ChevronRight,
   Filter,
   SlidersHorizontal,
   X,
@@ -49,7 +49,8 @@ export function BarraDoPainel({
   algumFiltro: boolean
   aoLimpar: () => void
   botaoPersonalizar: RefObject<HTMLButtonElement | null>
-  aoPersonalizar: () => void
+  // sem ele, a tela não tem o que personalizar agora (os relatórios no celular): o botão não aparece
+  aoPersonalizar?: () => void
   acoes?: ReactNode
   personalizado: boolean
   soDestaVez: boolean
@@ -93,17 +94,19 @@ export function BarraDoPainel({
           )}
         </div>
         <span className="hidden flex-1 sm:block" />
-        <Button
-          ref={botaoPersonalizar}
-          type="button"
-          variant="outline"
-          className="min-h-11 min-w-11 px-3 sm:min-h-10"
-          aria-haspopup="dialog"
-          onClick={aoPersonalizar}
-        >
-          <SlidersHorizontal aria-hidden="true" />
-          <span className="sr-only sm:not-sr-only">Personalizar</span>
-        </Button>
+        {aoPersonalizar && (
+          <Button
+            ref={botaoPersonalizar}
+            type="button"
+            variant="outline"
+            className="min-h-11 min-w-11 px-3 sm:min-h-10"
+            aria-haspopup="dialog"
+            onClick={aoPersonalizar}
+          >
+            <SlidersHorizontal aria-hidden="true" />
+            <span className="sr-only sm:not-sr-only">Personalizar</span>
+          </Button>
+        )}
         {acoes}
       </div>
       {personalizado && mostrarFaixa && (
@@ -171,6 +174,53 @@ export function Filtro({
 // o cartão de cada gráfico: título, uma ação (ver a lista, ver a tabela), e a troca entre o gráfico e a tabela com os mesmos números. No celular do
 // Financeiro (v9.6c, "Assuntos que abrem e fecham"), o cartão vira uma parte que abre e fecha (`sanfona`).
 // ----------------------------------------------------------------------------------------------------------------------------------------------
+/** A parte que abre e fecha no celular: o título é o botão, e só aberta ela mostra o conteúdo. */
+export function ParteQueAbre({
+  titulo,
+  aberto,
+  aoAlternar,
+  children,
+}: {
+  titulo: string
+  aberto: boolean
+  aoAlternar: () => void
+  children: ReactNode
+}) {
+  const id = useId()
+  return (
+    <section
+      aria-labelledby={id}
+      className="flex min-w-0 flex-col rounded-2xl border border-border bg-card shadow-card break-inside-avoid"
+    >
+      <h2 id={id} className="font-titulo text-base font-extrabold">
+        <button
+          type="button"
+          aria-expanded={aberto}
+          aria-controls={`${id}-conteudo`}
+          onClick={aoAlternar}
+          className="flex min-h-12 w-full items-center gap-3 rounded-2xl px-4 py-2 text-left"
+        >
+          <span className="min-w-0 flex-1 break-words">{titulo}</span>
+          <ChevronRight
+            aria-hidden="true"
+            className={cn(
+              'h-5 w-5 shrink-0 transition-transform',
+              aberto && 'rotate-90',
+            )}
+          />
+        </button>
+      </h2>
+      <div
+        id={`${id}-conteudo`}
+        hidden={!aberto}
+        className="flex flex-col gap-3 px-4 pb-4"
+      >
+        {children}
+      </div>
+    </section>
+  )
+}
+
 export type TabelaDoGrafico = {
   colunas: string[]
   linhas: (string | number)[][]
@@ -198,7 +248,6 @@ export function CartaoDoGrafico({
 }) {
   const id = useId()
   const [emTabela, setEmTabela] = useState(false)
-  const aberto = !sanfona || sanfona.aberto
   const tabelaNaTela = verEmTabela && emTabela
   const corpo = (
     <>
@@ -267,40 +316,13 @@ export function CartaoDoGrafico({
 
   if (sanfona)
     return (
-      <section
-        aria-labelledby={id}
-        className="flex min-w-0 flex-col rounded-2xl border border-border bg-card shadow-card break-inside-avoid"
-      >
-        <h2 id={id} className="font-titulo text-base font-extrabold">
-          <button
-            type="button"
-            aria-expanded={aberto}
-            aria-controls={`${id}-conteudo`}
-            onClick={sanfona.aoAlternar}
-            className="flex min-h-12 w-full items-center gap-3 rounded-2xl px-4 py-2 text-left"
-          >
-            <span className="min-w-0 flex-1 break-words">{titulo}</span>
-            <ChevronDown
-              aria-hidden="true"
-              className={cn(
-                'h-5 w-5 shrink-0 transition-transform',
-                aberto && 'rotate-180',
-              )}
-            />
-          </button>
-        </h2>
-        <div
-          id={`${id}-conteudo`}
-          hidden={!aberto}
-          className="flex flex-col gap-3 px-4 pb-4"
-        >
-          {subtitulo && (
-            <p className="text-sm text-muted-foreground">{subtitulo}</p>
-          )}
-          {corpo}
-          {acoes}
-        </div>
-      </section>
+      <ParteQueAbre titulo={titulo} {...sanfona}>
+        {subtitulo && (
+          <p className="text-sm text-muted-foreground">{subtitulo}</p>
+        )}
+        {corpo}
+        {acoes}
+      </ParteQueAbre>
     )
 
   return (

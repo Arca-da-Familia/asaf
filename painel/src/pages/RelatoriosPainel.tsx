@@ -1,6 +1,12 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Presentation, Printer, Table2 } from 'lucide-react'
-import { useState } from 'react'
+import {
+  ChartColumn,
+  FileText,
+  Presentation,
+  Printer,
+  Table2,
+} from 'lucide-react'
+import { useState, type ReactNode } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
 import {
   Area,
@@ -23,6 +29,7 @@ import {
   Filtro,
   Legenda,
   linkDaAcao,
+  ParteQueAbre,
   Personalizar,
   Rosca,
 } from '@/components/graficos/PainelDeGraficos'
@@ -34,15 +41,21 @@ import {
   cabePorcentagem,
   CATALOGO_DO_FINANCEIRO,
   COR_DA_FAIXA,
+  datasDoPeriodo,
   enderecoDaTabela,
+  ESTORNOS_NAS_ENTRADAS,
+  ESTORNOS_NAS_SAIDAS,
   fraseDasEntradas,
   fraseDasSaidas,
   fraseDoMovimento,
+  MES_DE_CADA_VALOR,
   mesesDoPeriodo,
+  mesNoEixo,
   PERIODO_PADRAO_DO_FINANCEIRO,
   periodoDoFinanceiro,
   PERIODOS_DO_FINANCEIRO,
   personalizacaoDoFinanceiro,
+  porQueFaltou,
   reais,
   reaisNoEixo,
   TABELA_DO_GRAFICO,
@@ -51,18 +64,24 @@ import {
 } from '@/lib/graficos-do-financeiro'
 import {
   CORES,
-  mesCurto,
   mesPorExtenso,
   numero,
   porcento,
   usePainelPersonalizado,
 } from '@/lib/painel-de-graficos'
-import { mesDeHoje } from '@/lib/meses'
+import { limitesDoMes, mesDeHoje } from '@/lib/meses'
 import { useMe } from '@/lib/use-me'
 import { cn } from '@/lib/utils'
+import {
+  SecaoBalancete,
+  SecaoInadimplencia,
+  SecaoPadroesSuspeitos,
+  SecaoPrestacaoDeContas,
+} from '@/pages/Relatorios'
 
-// v9.6c - Relatórios do Financeiro no desenho escolhido pelo Presidente ("Painel de gráficos com filtros e 'Personalizar'"; no celular, "Assuntos que
-// abrem e fecham"): filtros no alto (período, conta financeira, destinação), os 4 números, a grade de gráficos e o "Personalizar" guardado por pessoa,
+// v9.6c - Relatórios do Financeiro no desenho escolhido pelo Presidente ("Painel de gráficos com filtros e 'Personalizar'"). No celular, "Assuntos que
+// abrem e fecham": os RELATÓRIOS em partes (Receitas x despesas, Balancete, Inadimplência, Padrões suspeitos, Prestação de contas), só a aberta mostra o
+// conteúdo; os números e os gráficos ficam no botão "Gráficos" (`?ver=graficos`). O que segue é o painel: filtros no alto (período, conta financeira, destinação), os 4 números, a grade de gráficos e o "Personalizar" guardado por pessoa,
 // como nos Gráficos dos associados. Cada gráfico tem "Ver a tabela", que leva ao relatório completo de onde os números saem (as 7 tabelas de antes, em
 // /financeiro/relatorios/tabela/...). Os valores vêm prontos do servidor: só somas e contagens, nenhum nome. "Apresentar" abre o Modo apresentação
 // (só no notebook). Os cartões de relatório NÃO ficam nesta página (pedido do Presidente); o gerador de relatórios é a v9.6n.
@@ -116,6 +135,9 @@ function PainelDosRelatorios() {
     ...(conta ? { conta } : {}),
     ...(centro ? { centro } : {}),
   }
+  // no celular, a tela abre nos relatórios; os números e os gráficos ficam a um toque
+  const verGraficos = filtros.get('ver') === 'graficos'
+  const emGraficos = !celular || verGraficos
   const algumFiltro = Object.keys(filtrosAtuais).length > 0
   const meses = mesesDoPeriodo(periodo.valor)
 
@@ -168,8 +190,14 @@ function PainelDosRelatorios() {
     setFiltros(proximo, { replace: true })
   }
   function limparFiltros() {
-    setFiltros(new URLSearchParams(), { replace: true })
+    setFiltros(new URLSearchParams(verGraficos ? { ver: 'graficos' } : {}), {
+      replace: true,
+    })
   }
+  const daOutraVista = new URLSearchParams({
+    ...filtrosAtuais,
+    ...(verGraficos ? {} : { ver: 'graficos' }),
+  })
 
   const contas = data?.filtros_disponiveis.contas_financeiras ?? []
   const centros = data?.filtros_disponiveis.centros_de_custo ?? []
@@ -218,10 +246,10 @@ function PainelDosRelatorios() {
         algumFiltro={algumFiltro}
         aoLimpar={limparFiltros}
         botaoPersonalizar={painel.botaoPersonalizar}
-        aoPersonalizar={painel.abrir}
+        aoPersonalizar={emGraficos ? painel.abrir : undefined}
         personalizado={painel.personalizado}
         soDestaVez={!!painel.daSessao}
-        mostrarFaixa={!rascunho}
+        mostrarFaixa={!rascunho && emGraficos}
         aoVoltarAoPadrao={painel.voltarAoPadraoPelaFaixa}
         aviso={painel.aviso}
         filtros={
@@ -264,15 +292,23 @@ function PainelDosRelatorios() {
               variant="outline"
               className="min-h-11 px-3 sm:min-h-10"
             >
-              {/* no celular, "Tabelas" (cabe ao lado dos filtros); o nome lido é sempre o mesmo */}
-              <Link
-                to={enderecoDaTabela('balancete', meses, { conta, centro })}
-                aria-label="Ver as tabelas"
-              >
-                <Table2 aria-hidden="true" />
-                <span className="sm:hidden">Tabelas</span>
-                <span className="hidden sm:inline">Ver as tabelas</span>
-              </Link>
+              {celular ? (
+                <Link to={{ search: daOutraVista.toString() }}>
+                  {verGraficos ? (
+                    <FileText aria-hidden="true" />
+                  ) : (
+                    <ChartColumn aria-hidden="true" />
+                  )}
+                  {verGraficos ? 'Relatórios' : 'Gráficos'}
+                </Link>
+              ) : (
+                <Link
+                  to={enderecoDaTabela('balancete', meses, { conta, centro })}
+                >
+                  <Table2 aria-hidden="true" />
+                  Ver as tabelas
+                </Link>
+              )}
             </Button>
             <Button
               type="button"
@@ -295,6 +331,13 @@ function PainelDosRelatorios() {
           </>
         }
       />
+
+      {/* no papel, a barra dos filtros não vai: a escolha vai escrita */}
+      <p className="mb-3 hidden text-sm print:block">
+        {datasDoPeriodo(meses)} · Conta financeira:{' '}
+        {conta ? nomeDaConta(conta) : 'todas'} · Destinação:{' '}
+        {centro ? nomeDoCentro(centro) : 'todas'}
+      </p>
 
       {isLoading ? (
         <p className="text-sm text-muted-foreground">Carregando…</p>
@@ -322,40 +365,50 @@ function PainelDosRelatorios() {
           )}
           aria-busy={isFetching}
         >
-          {arranjo.numeros && (
-            <Numeros dados={data} frase={fraseDoPeriodo(periodo.valor)} />
-          )}
-          <div
-            className={cn(
-              'grid gap-4',
-              celular
-                ? 'grid-cols-1'
-                : // no papel, um cartão por linha: o gráfico já vem desenhado na largura da tela e não cabe em meia folha
-                  'grid-flow-dense md:grid-cols-2 xl:grid-cols-6 print:grid-cols-1',
-            )}
-          >
-            {visiveis.map((g) => (
-              <Grafico
-                key={g.id}
-                id={g.id}
-                dados={data}
-                frase={fraseDoPeriodo(periodo.valor)}
-                filtros={filtrosAtuais}
-                sanfona={
+          {emGraficos ? (
+            <>
+              {arranjo.numeros && (
+                <Numeros dados={data} frase={fraseDoPeriodo(periodo.valor)} />
+              )}
+              <div
+                className={cn(
+                  'grid gap-4',
                   celular
-                    ? {
-                        aberto: estaAberto(g.id),
-                        aoAlternar: () => alternar(g.id),
-                      }
-                    : undefined
-                }
-              />
-            ))}
-          </div>
-          {!arranjo.numeros && visiveis.length === 0 && (
-            <EmptyState
-              titulo="Nada escolhido para aparecer"
-              descricao='Use "Personalizar" para escolher os números e os gráficos.'
+                    ? 'grid-cols-1'
+                    : // no papel, um cartão por linha: o gráfico já vem desenhado na largura da tela e não cabe em meia folha
+                      'grid-flow-dense md:grid-cols-2 xl:grid-cols-6 print:grid-cols-1',
+                )}
+              >
+                {visiveis.map((g) => (
+                  <Grafico
+                    key={g.id}
+                    id={g.id}
+                    dados={data}
+                    frase={fraseDoPeriodo(periodo.valor)}
+                    filtros={filtrosAtuais}
+                    sanfona={
+                      celular
+                        ? {
+                            aberto: estaAberto(g.id),
+                            aoAlternar: () => alternar(g.id),
+                          }
+                        : undefined
+                    }
+                  />
+                ))}
+              </div>
+              {!arranjo.numeros && visiveis.length === 0 && (
+                <EmptyState
+                  titulo="Nada escolhido para aparecer"
+                  descricao='Use "Personalizar" para escolher os números e os gráficos.'
+                />
+              )}
+            </>
+          ) : (
+            <RelatoriosEmPartes
+              dados={data}
+              frase={fraseDoPeriodo(periodo.valor)}
+              filtros={filtrosAtuais}
             />
           )}
         </div>
@@ -381,6 +434,101 @@ function PainelDosRelatorios() {
 }
 
 // ----------------------------------------------------------------------------------------------------------------------------------------------
+// o celular (desenho aprovado: "Assuntos que abrem e fecham"): cada relatório é uma parte; a primeira chega aberta
+// ----------------------------------------------------------------------------------------------------------------------------------------------
+function RelatoriosEmPartes({
+  dados,
+  frase,
+  filtros,
+}: {
+  dados: PainelFinanceiro
+  frase: string
+  filtros: FiltrosDoFinanceiro
+}) {
+  const [abertas, setAbertas] = useState(new Set(['receitas-despesas']))
+  const alternar = (id: string) =>
+    setAbertas((antes) => {
+      const agora = new Set(antes)
+      if (!agora.delete(id)) agora.add(id)
+      return agora
+    })
+  const sanfona = (id: string) => ({
+    aberto: abertas.has(id),
+    aoAlternar: () => alternar(id),
+  })
+  const periodo = {
+    inicio: limitesDoMes(dados.periodo.de).inicio,
+    fim: limitesDoMes(dados.periodo.ate).fim,
+  }
+  const partes: { id: string; titulo: string; conteudo: ReactNode }[] = [
+    {
+      id: 'balancete',
+      titulo: 'Balancete',
+      conteudo: <SecaoBalancete periodo={periodo} />,
+    },
+    {
+      id: 'inadimplencia',
+      titulo: 'Inadimplência',
+      conteudo: <SecaoInadimplencia naParte />,
+    },
+    {
+      id: 'padroes-suspeitos',
+      titulo: 'Padrões suspeitos',
+      // outro período no alto da tela: o mês dela recomeça nele
+      conteudo: <SecaoPadroesSuspeitos key={periodo.fim} periodo={periodo} />,
+    },
+    {
+      id: 'prestacao-de-contas',
+      titulo: 'Prestação de contas',
+      conteudo: <SecaoPrestacaoDeContas naParte />,
+    },
+  ]
+  return (
+    <>
+      <Grafico
+        id="mes"
+        dados={dados}
+        frase={frase}
+        filtros={filtros}
+        sanfona={sanfona('receitas-despesas')}
+        noRelatorio
+      />
+      {partes.map((p) => (
+        <ParteQueAbre key={p.id} titulo={p.titulo} {...sanfona(p.id)}>
+          {/* fechada, nem pede os dados */}
+          {abertas.has(p.id) && (
+            <>
+              {(filtros.conta || filtros.centro) && (
+                <p className="text-sm text-muted-foreground">
+                  Este relatório mostra todas as contas e destinações.
+                </p>
+              )}
+              <div className="min-w-0">{p.conteudo}</div>
+            </>
+          )}
+        </ParteQueAbre>
+      ))}
+      <p className="text-sm text-muted-foreground">
+        Outros relatórios:{' '}
+        <Link
+          to={enderecoDaTabela('extrato', dados.periodo, filtros)}
+          className={linkDaAcao}
+        >
+          Extrato por conta
+        </Link>{' '}
+        ·{' '}
+        <Link
+          to={enderecoDaTabela('por-projeto', dados.periodo, filtros)}
+          className={linkDaAcao}
+        >
+          Por projeto
+        </Link>
+      </p>
+    </>
+  )
+}
+
+// ----------------------------------------------------------------------------------------------------------------------------------------------
 // os 4 números do alto (desenho aprovado: Entrou, Saiu, Sobrou, Em atraso)
 // ----------------------------------------------------------------------------------------------------------------------------------------------
 function Numeros({ dados, frase }: { dados: PainelFinanceiro; frase: string }) {
@@ -395,10 +543,14 @@ function Numeros({ dados, frase }: { dados: PainelFinanceiro; frase: string }) {
     {
       rotulo: 'Entrou',
       valor: reais(n.entrou),
-      detalhe: frase,
-      cor: 'text-verde-texto',
+      detalhe: n.entrou < 0 ? ESTORNOS_NAS_ENTRADAS : frase,
+      cor: n.entrou < 0 ? undefined : 'text-verde-texto',
     },
-    { rotulo: 'Saiu', valor: reais(n.saiu), detalhe: frase },
+    {
+      rotulo: 'Saiu',
+      valor: reais(n.saiu),
+      detalhe: n.saiu < 0 ? ESTORNOS_NAS_SAIDAS : frase,
+    },
     n.resultado >= 0
       ? {
           rotulo: 'Sobrou',
@@ -408,7 +560,7 @@ function Numeros({ dados, frase }: { dados: PainelFinanceiro; frase: string }) {
       : {
           rotulo: 'Faltou',
           valor: reais(-n.resultado),
-          detalhe: 'saiu mais do que entrou',
+          detalhe: porQueFaltou(n),
         },
     {
       rotulo: 'Em atraso',
@@ -447,6 +599,7 @@ function Numeros({ dados, frase }: { dados: PainelFinanceiro; frase: string }) {
         Saldo nas contas no fim do período:{' '}
         <strong className="text-foreground">{reais(n.saldo)}</strong>
       </p>
+      <p className="text-sm text-muted-foreground">{MES_DE_CADA_VALOR}</p>
     </section>
   )
 }
@@ -460,16 +613,21 @@ function Grafico({
   frase,
   filtros,
   sanfona,
+  noRelatorio = false,
 }: {
   id: IdDoGraficoDoFinanceiro
   dados: PainelFinanceiro
   frase: string
   filtros: FiltrosDoFinanceiro
   sanfona?: { aberto: boolean; aoAlternar: () => void }
+  // a parte "Receitas x despesas" do celular: o gráfico dos meses com a frase do desenho e o último mês em destaque
+  noRelatorio?: boolean
 }) {
   const doCatalogo = CATALOGO_DO_FINANCEIRO.find((g) => g.id === id)!
-  const titulo = doCatalogo.titulo
+  const titulo = noRelatorio ? 'Receitas x despesas' : doCatalogo.titulo
   const n = dados.numeros
+  // no celular, 12 nomes de mês não cabem deitados um ao lado do outro
+  const mesesInclinados = !!sanfona && dados.por_mes.length > 7
   const verATabela = (
     <Link
       to={enderecoDaTabela(TABELA_DO_GRAFICO[id], dados.periodo, filtros)}
@@ -491,7 +649,16 @@ function Grafico({
       return (
         <CartaoDoGrafico
           {...comum}
-          subtitulo={`${comMaiuscula(fraseDoMovimento(n))} ${frase}`}
+          subtitulo={
+            noRelatorio && n.entrou >= 0 && n.saiu >= 0 ? (
+              <span className="text-foreground">
+                Entrou <strong>{reais(n.entrou)}</strong> · saiu{' '}
+                <strong>{reais(n.saiu)}</strong> {frase}
+              </span>
+            ) : (
+              `${comMaiuscula(fraseDoMovimento(n))} ${frase}`
+            )
+          }
           tabela={{
             colunas: ['Mês', 'Entradas', 'Saídas', 'Saldo no fim do mês'],
             linhas: dados.por_mes.map((m) => [
@@ -515,7 +682,7 @@ function Grafico({
                 accessibilityLayer={false}
                 data={dados.por_mes.map((m) => ({
                   ...m,
-                  rotulo: mesCurto(m.mes),
+                  rotulo: mesNoEixo(m.mes),
                 }))}
                 barGap={2}
                 margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
@@ -525,9 +692,16 @@ function Grafico({
                   dataKey="rotulo"
                   tickLine={false}
                   axisLine={{ stroke: 'hsl(var(--border))' }}
-                  tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }}
-                  interval="preserveStartEnd"
-                  minTickGap={10}
+                  tick={
+                    <MesDoEixo
+                      destacar={
+                        noRelatorio ? dados.por_mes.at(-1)?.mes : undefined
+                      }
+                      inclinado={mesesInclinados}
+                    />
+                  }
+                  height={mesesInclinados ? 40 : 30}
+                  interval={0}
                 />
                 <YAxis
                   tickLine={false}
@@ -559,6 +733,9 @@ function Grafico({
               </BarChart>
             </ResponsiveContainer>
           </div>
+          {noRelatorio && (
+            <p className="text-sm text-muted-foreground">{MES_DE_CADA_VALOR}</p>
+          )}
         </CartaoDoGrafico>
       )
     case 'despesas':
@@ -686,7 +863,7 @@ function Grafico({
       return (
         <CartaoDoGrafico
           {...comum}
-          subtitulo={`O que sobrou em cada projeto até o fim de ${mesPorExtenso(dados.periodo.ate)}`}
+          subtitulo={`O que sobrou em cada projeto, desde o começo dele até o fim de ${mesPorExtenso(dados.periodo.ate)}`}
           tabela={{
             colunas: ['Projeto', 'Entradas', 'Saídas', 'Saldo'],
             linhas: dados.projetos.map((p) => [
@@ -743,7 +920,7 @@ function Grafico({
                 accessibilityLayer={false}
                 data={dados.por_mes.map((m) => ({
                   ...m,
-                  rotulo: mesCurto(m.mes),
+                  rotulo: mesNoEixo(m.mes),
                 }))}
                 margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
               >
@@ -752,9 +929,9 @@ function Grafico({
                   dataKey="rotulo"
                   tickLine={false}
                   axisLine={{ stroke: 'hsl(var(--border))' }}
-                  tick={{ fontSize: 12, fill: 'hsl(var(--muted-foreground))' }}
-                  interval="preserveStartEnd"
-                  minTickGap={10}
+                  tick={<MesDoEixo inclinado={mesesInclinados} />}
+                  height={mesesInclinados ? 40 : 30}
+                  interval={0}
                 />
                 <YAxis
                   tickLine={false}
@@ -781,6 +958,37 @@ function Grafico({
       )
     }
   }
+}
+
+/** O nome do mês embaixo das colunas; o do mês em destaque, em negrito (desenho do celular). */
+function MesDoEixo({
+  x,
+  y,
+  payload,
+  destacar,
+  inclinado = false,
+}: {
+  x?: number
+  y?: number
+  payload?: { value: string }
+  destacar?: string
+  inclinado?: boolean
+}) {
+  const forte = !!destacar && payload?.value === mesNoEixo(destacar)
+  return (
+    <text
+      x={x}
+      y={y}
+      dy="0.71em"
+      textAnchor={inclinado ? 'end' : 'middle'}
+      transform={inclinado ? `rotate(-55 ${x} ${y})` : undefined}
+      fontSize={12}
+      fontWeight={forte ? 700 : undefined}
+      fill={forte ? 'hsl(var(--foreground))' : 'hsl(var(--muted-foreground))'}
+    >
+      {payload?.value}
+    </text>
+  )
 }
 
 type DadoDaDica = {

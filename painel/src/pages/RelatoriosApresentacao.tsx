@@ -25,6 +25,10 @@ import {
   fraseDoMovimento,
   reais,
   reaisNoEixo,
+  ESTORNOS_NAS_ENTRADAS,
+  ESTORNOS_NAS_SAIDAS,
+  fraseDasSaidas,
+  porQueFaltou,
 } from '@/lib/graficos-do-financeiro'
 import { mesDeHoje, mesValido, nomeDoMes, somarMeses } from '@/lib/meses'
 import {
@@ -511,7 +515,7 @@ function fraseDoMes(mes: string, d: PainelFinanceiro): string {
   if (n.resultado === 0) return `Em ${nome} entrou o mesmo que saiu.`
   return n.resultado > 0
     ? `Em ${nome} sobraram ${reais(n.resultado)}: entrou mais do que saiu.`
-    : `Em ${nome} faltaram ${reais(-n.resultado)}: saiu mais do que entrou.`
+    : `Em ${nome} faltaram ${reais(-n.resultado)}: ${porQueFaltou(n)}.`
 }
 
 function fraseDosSeisMeses(mes: string, d: PainelFinanceiro): string {
@@ -530,8 +534,9 @@ function fraseDosSeisMeses(mes: string, d: PainelFinanceiro): string {
 
 function fraseDasDespesas(mes: string, d: PainelFinanceiro): string {
   const maior = d.despesas_por_categoria[0]
-  if (!maior || maior.valor <= 0)
-    return `Em ${nomeMinusculo(mes)} não houve despesas.`
+  if (!maior) return `Em ${nomeMinusculo(mes)} não houve despesas.`
+  if (maior.valor <= 0)
+    return `Em ${nomeMinusculo(mes)} ${fraseDasSaidas(d.numeros.saiu)}.`
   const parte = cabePorcentagem(d.despesas_por_categoria)
     ? `, ${porcento(maior.valor, d.numeros.saiu)} do que saiu`
     : ''
@@ -615,17 +620,17 @@ function ConteudoDoAssunto({
               valor={reais(n.entrou)}
               detalhe={
                 n.entrou < 0
-                  ? 'os estornos passaram das entradas'
+                  ? ESTORNOS_NAS_ENTRADAS
                   : asMaiores(doMes.receitas_por_origem, 'nenhuma entrada')
               }
-              cor="text-verde-texto"
+              cor={n.entrou < 0 ? undefined : 'text-verde-texto'}
             />
             <NumeroGrande
               rotulo={`Saiu em ${nome}`}
               valor={reais(n.saiu)}
               detalhe={
                 n.saiu < 0
-                  ? 'os estornos passaram das saídas'
+                  ? ESTORNOS_NAS_SAIDAS
                   : asMaiores(doMes.despesas_por_categoria, 'nenhuma saída')
               }
             />

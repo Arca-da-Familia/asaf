@@ -384,13 +384,14 @@ describe('Modo apresentação dos Relatórios (v9.6c)', () => {
     expect(
       await screen.findByText(
         frase(
-          `Em ${minusculo(HOJE)} faltaram R$ 730,05: saiu mais do que entrou.`,
+          `Em ${minusculo(HOJE)} faltaram R$ 730,05: os estornos passaram das entradas.`,
         ),
       ),
     ).toBeInTheDocument()
     expect(
       screen.getByText('os estornos passaram das entradas'),
     ).toBeInTheDocument()
+    expect(screen.getByText('-R$ 500,00')).not.toHaveClass('text-verde-texto')
     fireEvent.keyDown(window, { key: 'ArrowRight' })
     expect(screen.getByRole('main')).toHaveTextContent(
       'os estornos passaram das entradas em R$ 500,00 e saíram R$ 230,05.',
@@ -400,6 +401,28 @@ describe('Modo apresentação dos Relatórios (v9.6c)', () => {
       `A maior despesa de ${soOMes(HOJE)} foi Aluguel: R$ 380,05.`,
     )
     expect(screen.getByRole('main')).not.toHaveTextContent('%')
+  })
+
+  it('no mês só com estorno de despesa, não diz que "não houve despesas"', async () => {
+    vi.mocked(api.obterPainelFinanceiro).mockImplementation(async (f = {}) => ({
+      ...painel(f.de ?? HOJE, f.ate ?? HOJE),
+      numeros: {
+        saldo: 0,
+        entrou: 0,
+        saiu: -150,
+        resultado: 150,
+        em_atraso: { valor: 0, associados: 0, titulos: 0 },
+      },
+      despesas_por_categoria: [{ nome: 'Energia elétrica', valor: -150 }],
+    }))
+    desenhar('/financeiro/relatorios/apresentar?assunto=3')
+    const palco = await screen.findByRole('main')
+    await waitFor(() =>
+      expect(palco).toHaveTextContent(
+        `Em ${minusculo(HOJE)} os estornos passaram das saídas em R$ 150,00.`,
+      ),
+    )
+    expect(palco).not.toHaveTextContent('não houve despesas')
   })
 
   it('o botão "Sair da apresentação (Esc)" também sai', async () => {
