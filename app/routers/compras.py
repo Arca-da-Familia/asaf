@@ -433,11 +433,6 @@ def alternar_conta_a_pagar_recorrente(id_conta_recorrente: int, ativo: bool, req
 
 @router.post("/api/contas-a-pagar-recorrentes/gerar/", summary="Gerar Contas a Pagar Recorrentes do mês (com prévia)")
 def gerar_contas_a_pagar_endpoint(dados: GerarContasAPagarRequest, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
-    resultado = contas_a_pagar.gerar_contas_a_pagar(db, competencia=dados.competencia, confirmar=dados.confirmar, id_usuario=usuario.id_usuario)
-    if dados.confirmar:
-        registrar_auditoria(
-            db, usuario, "titulos_financeiros", "GERACAO_CONTAS_A_PAGAR_RECORRENTES",
-            dados_depois={"competencia": dados.competencia, "total_gerados": resultado["total_gerados"], "valor_total": str(resultado["valor_total"])},
-            ip_origem=_ip_origem(request),
-        )
-    return resultado
+    return contas_a_pagar.gerar_contas_a_pagar(
+        db, competencia=dados.competencia, confirmar=dados.confirmar, id_usuario=usuario.id_usuario, ip_origem=_ip_origem(request),
+    )

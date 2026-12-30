@@ -2645,6 +2645,25 @@ Antes de seguir adiante: aplicar o checklist padrão da seção 4.1 e conferir e
       duas rodadas; painel 1123 em duas (e de novo em duas depois de `d953453`).
       **Produção**: `fc624fc` (a v9.6b `d953453` + a main `8346e05`, só documento) — Deploy API e Deploy Painel verdes;
       `painel.asaf.org.br/version.json` = `fc624fc`; `GET /api/financeiro/pendencias` está no `openapi.json` e sem login = 401. Só leitura.
+- [x] v9.6s — SEGURANÇA DE ACESSO **[FEITO (2026-12-23) — A conta nova nasce sempre no nível Associado; outro nível, só quem cuida dos
+      acessos concede. Com a senha provisória só se troca a senha, e a troca encerra as outras sessões daquela conta. O segundo passo do login
+      é cobrado também pelo servidor, e cada código vale uma vez só. Duas migrações, que só acrescentam colunas em `usuarios`
+      (`b4d6f8a0c2e9` e `c7e9a1b3d5f0`).]**
+      **Homologação**: `2ffff62` — v9.6s-01, v6.2d-01, v6.2d-03, v5.4h-11, v7.1d-01, v9.6b-01, v5.4c-fase0 e v7.1a-01 verdes. O v6.2d-01 e o
+      v7.1a-01 ainda usavam a tela antiga de filiação e foram corrigidos; uma foto do v9.6s-01 saíra em branco, os robôs passaram a esperar o
+      conteúdo da tela, e as fotos foram conferidas. Revisor do portão: aprovado para a produção, nada que bloqueie. Servidor: 2047 testes
+      passaram e 1 foi pulado; 75 que tinham falhado porque a sessão de teste venceu no meio da rodada foram repetidos, e passaram.
+      **Produção**: `968c7f0` (PR 3) — Deploy API e Deploy Painel verdes, com as migrações aplicadas; `painel.asaf.org.br/version.json` =
+      `968c7f0`; `POST /auth/senha/alterar` está no `openapi.json`; `/auth/me`, `/api/niveis-acesso/` e `/api/configuracoes/` sem login = 401.
+      Só leitura.
+- [ ] v9.6t — CARGOS E MANDATOS **[CONSTRUÍDA, falta a homologação e a produção — Só o Presidente e o 1º Secretário em exercício registram e
+      encerram mandatos (o 2º, quando não há 1º; na primeira carga, quem cuida dos acessos); ninguém registra o próprio; a Presidência nunca fica
+      vaga (quem assume entra no mesmo ato); o segundo passo do login é obrigatório para toda pessoa com cargo ativo; cinco tentativas
+      erradas de entrar bloqueiam a conta por 15 minutos. Sem migração.]**
+      **Correções do portão (28/12/2026)**: a tela avisa, antes de confirmar, quando quem registra vai deixar de poder registrar e se a pessoa
+      escolhida ainda não tem acesso, com a ordem certa; o RUNBOOK (seção 12) traz o passo a passo da primeira carga; no último dia do mandato, a
+      recusa do interino sem data diz o que informar; o robô v9.6t-01 repõe a foto da Presidente de teste.
+      **Homologação**: pendente. **Produção**: pendente (antes, ler os mandatos e as contas com cargo que já existem e seguir a seção 12 do RUNBOOK).
 - [ ] Etapa 3 · módulo a módulo: cada módulo numa rodada própria de escolha, com todas as telas dele. As escolhas da rodada 2 estão guardadas
       no artefato para quando cada módulo chegar: Financeiro (notebook "saldo em destaque e botões de ação", celular "saldo verde e atalhos"),
       Associados (tabela com abas; cartões no celular), Ficha (cabeçalho, abas e três colunas; abas no alto no celular), Formulário (passo a

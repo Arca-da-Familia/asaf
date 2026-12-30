@@ -9,7 +9,8 @@ ENCOLHER: rota nova sem tela reprova (ou ganha tela, ou é registrada aqui com a
 da lista (senão a lista apodrece).
 
 O critério é conservador (a rota inteira, ou o último trecho dela como texto, aparece no código do painel): pode deixar passar uma rota
-chamada só por coincidência de nome, nunca acusa uma rota que a tela realmente usa."""
+chamada só por coincidência de nome, nunca acusa uma rota que a tela realmente usa. A exceção é a rota de UM item (`.../isencoes/{id}`): quando a
+da lista (`.../isencoes`) já é chamada por inteiro, o trecho achado é o dela e não prova que a tela usa a do item."""
 import os
 import re
 from pathlib import Path
@@ -35,6 +36,10 @@ SEM_TELA_CONHECIDAS = {
     # v5.4f — FASE 4 (projetos, reserva, eventos)
     "/api/inscricoes/{id_inscricao}/cobranca": "v5.4f",
     "/api/presencas/entrada": "v5.4f",
+    # desfazer o cupom, a isenção e a faixa de preço de um evento (12/2026): a tela vem no desenho do módulo de Atendimento/Eventos (v9.5, novo visual)
+    "/api/eventos/{id_evento}/cupons/{id_cupom}/situacao-do-cupom": "v9.5",
+    "/api/eventos/{id_evento}/faixas-preco/{id_faixa}/encerrar-faixa": "v9.5",
+    "/api/eventos/{id_evento}/isencoes/{id_isencao}": "v9.5",
 }
 
 
@@ -57,12 +62,16 @@ def _padrao(caminho: str) -> re.Pattern:
 def _rotas_sem_tela() -> set[str]:
     fonte = _fonte_do_painel()
     sem_tela = set()
-    for caminho in app.openapi()["paths"]:
+    rotas = app.openapi()["paths"]
+    for caminho in rotas:
         if caminho == "/" or caminho.startswith(ISENTAS):
             continue
         segmentos = [s for s in caminho.split("/") if s and not s.startswith("{")]
         ultimo = segmentos[-1] if segmentos else "/"
         literal = re.search(r"['\"`/]" + re.escape(ultimo) + r"['\"`/$]", fonte)
+        lista = caminho.rsplit("/", 1)[0]
+        if caminho.endswith("}") and lista in rotas and _padrao(lista).search(fonte):
+            literal = None
         if not _padrao(caminho).search(fonte) and not literal:
             sem_tela.add(caminho)
     return sem_tela
