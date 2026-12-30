@@ -1,6 +1,6 @@
 """A posse e o encerramento nunca deixam em exercício só quem não tem acesso ao sistema: sem conta, ou com a conta desativada, ninguém mais registraria
 mandatos. Vale para agora e para o dia em que começa uma posse marcada; a recusa não grava nada e diz o que fazer antes."""
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 
@@ -64,7 +64,8 @@ def test_a_primeira_carga_do_runbook_passa_inteira(client, auth_headers, db, sem
 
 
 def test_o_historico_de_quem_nao_tem_conta_entra(client, auth_headers, db, sem_cargos):  # noqa: F811
-    r = _registrar(client, auth_headers, _sem_conta(db), "PRESIDENTE", inicio=HOJE - timedelta(days=1500), data_fim_previsto=str(HOJE - timedelta(days=30)))
+    # um período que nenhum outro teste usa: o banco é um só, e os mandatos já encerrados deles também ocupam a vaga no passado
+    r = _registrar(client, auth_headers, _sem_conta(db), "PRESIDENTE", inicio=date(1995, 1, 15), data_fim_previsto="1999-01-14")
     assert r.status_code == 200, r.text
 
 
