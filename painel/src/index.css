@@ -179,6 +179,17 @@
   }
 }
 
+/* v9.6c: o gráfico vem desenhado na largura da tela; no papel ele encolhe até a borda do cartão (a caixa de dentro do gráfico tem largura zero e
+   deixa o desenho sobrar para fora: aqui ela ganha a largura do cartão) */
+@media print {
+  .recharts-responsive-container > div {
+    width: 100% !important;
+  }
+  .recharts-wrapper {
+    max-width: 100%;
+  }
+}
+
 /* v9.5j: a folha das credenciais é A4 sem a margem do navegador (os 10 cartões e as linhas de corte já têm a margem certa); só ela usa esta página */
 @page credenciais {
   size: A4;
