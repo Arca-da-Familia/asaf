@@ -1,6 +1,6 @@
 """v9.6f - "Editar" na régua de Alçadas (desenho `fin-alcadas`, opção 1): muda os valores, os cargos e a dupla assinatura de uma faixa, com as mesmas
 regras do cadastro, e o antes e o depois ficam na Auditoria."""
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from app.models.compras import DelegacaoAprovacao
@@ -63,3 +63,24 @@ def test_a_delegacao_vale_ate_o_fim_do_ultimo_dia_em_belem(client, auth_headers,
     gravada = db.get(DelegacaoAprovacao, r.json()["id_delegacao"])
     assert dia_local(gravada.data_fim, fuso_da_associacao(db)) == hoje
     assert instante_local(gravada.data_fim, fuso_da_associacao(db)).strftime("%H:%M") == "23:59"
+
+
+def test_a_delegacao_marcada_para_um_dia_comeca_quando_ele_comeca_em_belem(client, auth_headers, db):
+    """O dia do começo segue a mesma regra do fim: 00:00 no relógio da associação, e não no do servidor."""
+    id_tesoureiro, tesoureiro = _criar_usuario_com_mandato(client, auth_headers, "TESOUREIRO")
+    id_vice, _ = _criar_usuario_com_mandato(client, auth_headers, "VICE_TESOUREIRO")
+    fuso = fuso_da_associacao(db)
+    amanha = datetime.now(fuso).date() + timedelta(days=1)
+
+    def delegar(inicio, fim):
+        return client.post("/api/delegacoes-aprovacao/", json={
+            "id_associado_delegante": id_tesoureiro, "id_associado_delegado": id_vice, "data_inicio": inicio, "data_fim": fim, "motivo": "Só amanhã (teste)",
+        }, headers=tesoureiro)
+
+    r = delegar(amanha.isoformat(), amanha.isoformat())
+    assert r.status_code == 200, r.text
+    gravada = db.get(DelegacaoAprovacao, r.json()["id_delegacao"])
+    assert instante_local(gravada.data_inicio, fuso).strftime("%d/%m/%Y %H:%M") == amanha.strftime("%d/%m/%Y 00:00")
+    assert dia_local(gravada.data_fim, fuso) == amanha
+    # o fim antes do começo continua recusado
+    assert delegar(amanha.isoformat(), (amanha - timedelta(days=1)).isoformat()).status_code == 400

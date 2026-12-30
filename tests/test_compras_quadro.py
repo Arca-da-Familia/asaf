@@ -13,7 +13,7 @@ As promessas que estes testes travam:
   6. quem só audita (`financeiro_auditar`, o Conselho Fiscal) não lista nem aprova.
 
 O banco dos testes é um só para a suíte inteira: os pedidos daqui moram em 2072 (a data é mudada direto no banco) e cada teste filtra pela
-própria marca na busca. As faixas de alçada daqui (711 a 759 e 1751 a 1759); os anos são 2072 e 2073 não cruzam as de nenhum outro teste."""
+própria marca na busca. As faixas de alçada daqui (711 a 764 e 1751 a 1759); os anos são 2072 e 2073 não cruzam as de nenhum outro teste."""
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -255,6 +255,22 @@ def test_so_a_minha_assinatura_e_exatamente_o_que_o_numero_do_menu_conta(client,
     assert _ids(agosto["de_outros_meses"]) == [espera_por_ele]
     # "Só a minha assinatura" é só um filtro: sem ele, o pedido que o tesoureiro fez continua na lista dele
     assert pedido_dele in _ids(_quadro(client, tesoureiro, mes="2072-07", busca=marca)["itens"])
+
+
+def test_so_a_minha_assinatura_nem_le_o_que_ja_foi_decidido_ou_que_a_pessoa_pediu(client, auth_headers, db, monkeypatch):
+    """O celular abre nesta lista: ela não pode ficar mais pesada a cada compra decidida."""
+    conta = _criar_conta(client, auth_headers, f"4.1.6{uuid.uuid4().int % 1000:03d}", "Despesa")
+    marca = _marca()
+    _criar_alcada(client, auth_headers, ["TESOUREIRO"], valor_minimo=761, valor_maximo=764)
+    _, tesoureiro = _criar_usuario_com_mandato(client, auth_headers, "TESOUREIRO")
+    espera = _pedido(client, auth_headers, conta, marca, 762)
+    decidido = _pedido(client, auth_headers, conta, marca, 762)
+    _pedido(client, tesoureiro, conta, marca, 762)
+    assert client.post(f"{ROTA}{decidido}/aprovar", headers=tesoureiro).status_code == 200
+    lidos, montar = [], compras_service._montar_pedidos
+    monkeypatch.setattr(compras_service, "_montar_pedidos", lambda db, pedidos, *a: lidos.extend(p.id_solicitacao for p in pedidos) or montar(db, pedidos, *a))
+    assert _ids(_lista(client, tesoureiro, so_minha_assinatura="true", busca=marca)) == [espera]
+    assert lidos == [espera]
 
 
 def test_a_delegacao_so_vale_dentro_do_periodo(client, auth_headers, db):
