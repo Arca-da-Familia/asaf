@@ -9,7 +9,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Annotated, Optional
 
-from pydantic import AfterValidator, BaseModel, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, field_validator, model_validator
 
 from app.schemas.financeiro import BaixarTitulo, SaidaRegistrar, TituloCriar
 
@@ -17,7 +17,15 @@ from app.schemas.financeiro import BaixarTitulo, SaidaRegistrar, TituloCriar
 _FORMATO_DA_CHAVE = re.compile(r"[A-Za-z0-9-]{16,64}")
 
 
+_FORMATO_DO_VALOR = re.compile(r"-?[0-9]+(\.[0-9]+)?")
 _MAIOR_VALOR = Decimal("999999999999.99")  # o que cabe em Numeric(14, 2), a coluna do dinheiro
+
+
+def _escrito_como_dinheiro(v):
+    """Em texto, só algarismos e ponto: o `Decimal` também leria "1E+2" e "1_000.00", e o que a pessoa escreveu e o que entra no livro têm de ser iguais."""
+    if isinstance(v, str) and not _FORMATO_DO_VALOR.fullmatch(v):
+        raise ValueError("Escreva o valor só com algarismos e ponto, por exemplo 1234.56.")
+    return v
 
 
 def _em_reais_e_centavos(v: Decimal) -> Decimal:
@@ -27,7 +35,7 @@ def _em_reais_e_centavos(v: Decimal) -> Decimal:
     return v
 
 
-ValorEmReais = Annotated[Decimal, AfterValidator(_em_reais_e_centavos)]
+ValorEmReais = Annotated[Decimal, BeforeValidator(_escrito_como_dinheiro), AfterValidator(_em_reais_e_centavos)]
 
 
 class ComChaveDeEnvio(BaseModel):

@@ -159,6 +159,21 @@ def test_a_entrada_e_a_saida_registradas_nao_aceitam_amanha(client, auth_headers
         assert client.post(rota, json=corpo, headers=auth_headers).status_code == 200, nome
 
 
+# ------------------------------------------------------------------ o valor escrito como dinheiro
+@pytest.mark.parametrize("valor", ["1E+2", "1e2", "1_000.00", "+30", " 30.00", "30.00\n", "٣٠", "Infinity", "NaN"])
+def test_o_valor_so_aceita_algarismos_e_ponto(client, auth_headers, cadastros, valor):
+    for nome, (rota, campo, corpo) in _pedidos(client, auth_headers, cadastros).items():
+        r = client.post(rota, json={**corpo, campo: valor}, headers=auth_headers)
+        assert r.status_code == 422, (nome, r.text)
+        assert "algarismos" in r.text, (nome, r.text)
+
+
+def test_o_valor_em_numero_continua_aceito(client, auth_headers, cadastros):
+    for nome, (rota, campo, corpo) in _pedidos(client, auth_headers, cadastros).items():
+        r = client.post(rota, json={**corpo, campo: 30.5}, headers=auth_headers)
+        assert r.status_code == 200, (nome, r.text)
+
+
 # ------------------------------------------------------------------ três regras que não tinham teste
 def test_pagamento_a_maior_so_em_titulo_de_associado(client, auth_headers, cadastros, db):
     passivo = _criar_conta(client, auth_headers, "Passivo")
