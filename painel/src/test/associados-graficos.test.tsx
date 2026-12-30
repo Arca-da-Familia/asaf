@@ -217,6 +217,13 @@ describe('Gráficos dos associados (v9.5h)', () => {
     ).toHaveAttribute('href', '/associados/propostas')
   })
 
+  it('a barra das categorias fica numa linha só: no celular, a parte que quebrasse a linha sumiria', async () => {
+    desenhar()
+    expect(
+      await screen.findByRole('img', { name: /^Efetivo: 100 .*Contribuinte/ }),
+    ).toHaveClass('flex-nowrap')
+  })
+
   it('"Ver em tabela" mostra os números do gráfico', async () => {
     const u = userEvent.setup()
     desenhar()

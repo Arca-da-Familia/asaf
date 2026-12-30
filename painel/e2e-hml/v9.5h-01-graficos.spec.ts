@@ -189,6 +189,14 @@ test('no celular: os filtros recolhidos num botão e nada sai da largura da tela
     larguras.tela,
   )
   await ver(page, info, 'celular com os filtros abertos')
+  // a barra das categorias: todas as partes na mesma linha (a que quebrasse a linha sumiria)
+  const alturas = await page
+    .getByRole('region', { name: 'Por categoria' })
+    .getByRole('img')
+    .evaluate((barra) =>
+      [...barra.children].map((parte) => parte.getBoundingClientRect().top),
+    )
+  expect(new Set(alturas).size, 'as categorias numa linha só').toBe(1)
   await page
     .getByRole('region', { name: 'Tamanho do quadro' })
     .scrollIntoViewIfNeeded()

@@ -635,7 +635,7 @@ function Grafico({
             aria-label={partes
               .map((c) => `${c.nome}: ${c.total} (${porcento(c.total, total)})`)
               .join('; ')}
-            className="flex h-7 w-full gap-[2px] overflow-hidden rounded-[4px]"
+            className="flex h-7 w-full flex-nowrap gap-[2px] overflow-hidden rounded-[4px]"
           >
             {partes
               .filter((c) => c.total > 0)

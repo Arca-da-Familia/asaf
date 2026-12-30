@@ -10,6 +10,7 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - "Apresentar" mostra um assunto por vez, como slides, para a reunião, sem o nome de nenhum associado.
 - A Inadimplência mostra no alto o atraso por tempo, com os mesmos números do gráfico, e a lista de quem está inadimplente embaixo.
 - Ao imprimir, sai só a tela, sem o menu e sem a barra do alto.
+- Nos Gráficos dos associados, no celular, a barra "Por categoria" volta a mostrar todas as categorias.
 
 ## v9.6t, ainda não publicada: cargos e mandatos
 
