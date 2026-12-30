@@ -87,6 +87,12 @@ def test_segregacao_solicitante_nao_pode_aprovar_propria_solicitacao(client, aut
     assert "segregação" in r.json()["detail"].lower() or "não pode aprová-la" in r.json()["detail"].lower()
 
 
+def _trilha(client, headers, id_solicitacao):
+    """Quem já assinou o pedido, como a tela de Compras recebe (v9.6f: dentro da própria lista)."""
+    pedidos = client.get("/api/solicitacoes-compra/", headers=headers).json()
+    return next(p["aprovacoes"] for p in pedidos if p["id_solicitacao"] == id_solicitacao)
+
+
 def test_aprovacao_exige_cargo_da_alcada(client, auth_headers):
     conta = _criar_conta(client, auth_headers, "4.1.9911", "Despesa")
     _criar_alcada(client, auth_headers, ["TESOUREIRO"], valor_minimo=200, valor_maximo=280)
@@ -198,8 +204,7 @@ def test_delegacao_temporaria_permite_aprovacao_por_outra_pessoa(client, auth_he
     r = client.post(f"/api/solicitacoes-compra/{id_solicitacao}/aprovar", headers=headers_delegado)
     assert r.status_code == 200, r.text
 
-    aprovacoes = client.get(f"/api/solicitacoes-compra/{id_solicitacao}/aprovacoes", headers=auth_headers).json()
-    assert aprovacoes[0]["id_delegacao_usada"] is not None
+    assert _trilha(client, auth_headers, id_solicitacao)[0]["por_delegacao"] is True
 
 
 def test_dados_bancarios_fornecedor_exige_segundo_aprovador(client, auth_headers):
@@ -354,10 +359,10 @@ def test_trilha_de_aprovacao_diz_quem_aprovou_pelo_nome(client, auth_headers):
     assert client.post(f"/api/solicitacoes-compra/{id_solicitacao}/aprovar", headers=headers_tesoureiro).status_code == 200
     assert client.post(f"/api/solicitacoes-compra/{id_solicitacao}/aprovar", headers=headers_presidente).status_code == 200
 
-    trilha = client.get(f"/api/solicitacoes-compra/{id_solicitacao}/aprovacoes", headers=auth_headers).json()
+    trilha = _trilha(client, auth_headers, id_solicitacao)
     assert len(trilha) == 2
-    assert all(a["nome_aprovador"] and a["nome_aprovador"].startswith("Pessoa Compras") for a in trilha)
-    assert trilha[0]["data_aprovacao"] <= trilha[1]["data_aprovacao"]
+    assert all(a["nome"] and a["nome"].startswith("Pessoa Compras") for a in trilha)
+    assert trilha[0]["data"] <= trilha[1]["data"]
 
 
 def test_delegacao_so_pode_ser_registrada_por_quem_delega_e_recusa_dado_ruim(client, auth_headers):

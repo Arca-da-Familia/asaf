@@ -149,8 +149,8 @@ def test_destinacao_especifica_bloqueia_gasto_em_outra_finalidade(client, auth_h
     assert "saldo insuficiente" in r.json()["detail"].lower() or "remanejamento" in r.json()["detail"].lower()
 
     # a aprovação recusada NÃO deixou o aprovador travado (nenhuma AprovacaoCompra "gasta").
-    aprovacoes = client.get(f"/api/solicitacoes-compra/{id_solicitacao}/aprovacoes", headers=auth_headers).json()
-    assert aprovacoes == []
+    pedidos = client.get("/api/solicitacoes-compra/", headers=auth_headers).json()
+    assert next(p["aprovacoes"] for p in pedidos if p["id_solicitacao"] == id_solicitacao) == []
 
     # com remanejamento formal trazendo mais 50 de outro centro de custo, a aprovação passa.
     outro_centro = _criar_centro_custo(client, auth_headers)
