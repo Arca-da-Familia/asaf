@@ -54,7 +54,7 @@ import {
 //    um plano com o nome da rodada; todo número conferido é o das linhas do próprio roteiro. Desde a v9.6a cada associado é cobrado pelo plano ATIVO
 //    da sua categoria e forma de pagamento (um só): o roteiro desativa os "Efetivo mensal" das rodadas anteriores antes de cadastrar o seu.
 //  - Desde dezembro/2026 cada lançamento entra no exercício do ano da data dele, e a geração de um mês à frente reconhece a receita diferida com a data
-//    daquele mês: o roteiro abre pela tela o exercício do ano dessas competências (ou segue, se já estiver aberto).
+//    daquele mês: o roteiro abre o exercício do ano dessas competências (ou segue, se já estiver aberto).
 //  - v9.6d: a lista de Títulos é paginada e mostra o valor original; o saldo, a categoria e a baixa de cada título são conferidos na página dele.
 //  - Formulários do painel mandam "" ou 0 nos campos opcionais em branco (data de competência da baixa, centro de custo, campanha, prazo, data fim da
 //    isenção). O servidor responde 422 a "" numa data e 500 a 0 numa chave estrangeira. Os cenários A-E preenchem esses campos (caminho completo) para

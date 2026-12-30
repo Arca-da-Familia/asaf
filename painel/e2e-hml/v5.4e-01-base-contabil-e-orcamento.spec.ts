@@ -22,6 +22,7 @@ import {
   abrirNoMenuDoModulo,
   abrirJanelaDaBaixa,
   lancarTituloPelaTela,
+  pedirDireto,
   preencherJanelaDaBaixa,
   procurarTitulo,
   TODOS_OS_TITULOS,
@@ -1547,6 +1548,16 @@ test('baixa de título: campos vazios e conta sintética como contrapartida são
   await ver(page, info, 'baixa: a conta sintetica nem aparece')
   await formulario.getByRole('button', { name: 'Cancelar' }).click()
   await expect(formulario).toHaveCount(0)
+
+  // recusa 3: quem manda o pedido direto, com o grupo sintético, é recusado pelo servidor
+  const sintetica = await pedirDireto(page, '/baixar-titulo/', {
+    id_titulo: ids.tituloA,
+    valor_pago: digitado(BAIXA_A),
+    forma_pagamento: 'Pix',
+    id_conta_contabil_contrapartida: ids.pai,
+  })
+  expect(sintetica.status, sintetica.corpo).toBe(400)
+  expect(sintetica.corpo).toContain('é sintética')
 
   // a recusa não mexeu no título: recarrega e confere
   await abrirTela(
