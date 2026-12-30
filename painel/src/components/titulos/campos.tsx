@@ -7,7 +7,7 @@ import { enviarComprovante } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 export const CAMPO =
-  'min-h-11 w-full rounded-md border border-input bg-background px-3 text-base sm:min-h-9 sm:text-sm'
+  'min-h-11 w-full rounded-md border border-input bg-background px-3 text-base sm:min-h-9 sm:text-sm dark:scheme-dark'
 
 export function Campo({
   id,
