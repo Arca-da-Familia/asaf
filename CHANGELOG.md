@@ -2,7 +2,7 @@
 
 Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão está no `PLANO_PROJETO.md`.
 
-## v9.6u: componentes atualizados e histórico do encarregado
+## v9.6u, 30/12/2026: componentes atualizados e histórico do encarregado
 
 - No histórico do encarregado de dados, o ato que foi trocado por outro aparece como "Substituído", com a etiqueta certa.
 - Os componentes do sistema foram para a última versão estável.
