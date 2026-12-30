@@ -32,8 +32,12 @@ def test_o_estorno_da_despesa_anula_e_o_mes_acaba_no_ultimo_instante(client, aut
     _lancamento(db, datetime(2069, 4, 1), (conta_banco, D, "1000", None), (doacoes, C, "1000", None))
     db.commit()
 
-    numeros = _painel(client, auth_headers, de="2069-03", ate="2069-03", id_conta_financeira=banco.id_conta_financeira)["numeros"]
+    painel = _painel(client, auth_headers, de="2069-03", ate="2069-03", id_conta_financeira=banco.id_conta_financeira)
+    numeros = painel["numeros"]
     assert (_d(numeros["entrou"]), _d(numeros["saiu"]), _d(numeros["saldo"])) == (Decimal("7"), Decimal("40"), Decimal("-33"))
+    # os gráficos somam o mesmo período dos números: os 1.000,00 do primeiro instante de abril também não entram neles
+    assert [(r["nome"], _d(r["valor"])) for r in painel["receitas_por_origem"]] == [(doacoes.descricao_conta, Decimal("7"))]
+    assert [(d["nome"], _d(d["valor"])) for d in painel["despesas_por_categoria"]] == [(energia.descricao_conta, Decimal("40"))]
 
 
 def test_o_saldo_do_projeto_e_o_acumulado_ate_o_fim_do_periodo(client, auth_headers, db, exercicio_financeiro_aberto):
