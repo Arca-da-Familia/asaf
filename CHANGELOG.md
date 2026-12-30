@@ -2,6 +2,15 @@
 
 Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão está no `PLANO_PROJETO.md`.
 
+## v9.6c, ainda não publicada: Relatórios do Financeiro
+
+- Relatórios abre num painel de gráficos: quanto entrou, quanto saiu, o que sobrou, as mensalidades em atraso, para onde foi o dinheiro e o saldo dos projetos.
+- O período, a conta e a destinação escolhidos no alto valem para os números, os gráficos e a tabela que abre de cada um.
+- "Personalizar" escolhe o que aparece e em que ordem, e guarda assim para você naquele navegador.
+- "Apresentar" mostra um assunto por vez, como slides, para a reunião, sem o nome de nenhum associado.
+- A Inadimplência mostra no alto o atraso por tempo, com os mesmos números do gráfico, e a lista de quem está inadimplente embaixo.
+- Ao imprimir, sai só a tela, sem o menu e sem a barra do alto.
+
 ## v9.6t, ainda não publicada: cargos e mandatos
 
 - Só o Presidente e o 1º Secretário em exercício registram e encerram mandatos (o 2º Secretário, quando não há 1º), e ninguém registra o próprio.

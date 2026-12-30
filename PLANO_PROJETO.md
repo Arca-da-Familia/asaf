@@ -2656,6 +2656,17 @@ Antes de seguir adiante: aplicar o checklist padrão da seção 4.1 e conferir e
       **Produção**: `968c7f0` (PR 3) — Deploy API e Deploy Painel verdes, com as migrações aplicadas; `painel.asaf.org.br/version.json` =
       `968c7f0`; `POST /auth/senha/alterar` está no `openapi.json`; `/auth/me`, `/api/niveis-acesso/` e `/api/configuracoes/` sem login = 401.
       Só leitura.
+- [ ] v9.6c — OS RELATÓRIOS DO FINANCEIRO (escolhas da rodada 7b: `fin-relatorios`, opção 3, e `fin-apresentar`, opção 2)
+      **[CONSTRUÍDA, falta a homologação e a produção — Relatórios abre num painel de gráficos com os filtros de período, conta e destinação e o
+      "Personalizar" (guardado no navegador, por pessoa); "Ver a tabela" leva ao relatório completo com o mesmo período e os mesmos filtros; o Modo
+      apresentação mostra um assunto por tela, sem nome de associado. Tudo vem de `GET /api/financeiro/painel` (quem opera e quem só audita): só
+      somas e contagens, calculadas no servidor. Os Gráficos dos associados passaram a usar as mesmas peças. Sem migração.]**
+      **Correções do portão (23 e 30/12/2026)**: a apresentação cabe na janela do notebook e segue o desenho aprovado (barra verde, quatro números
+      com o atraso, rosca, cartão branco); nada rola de lado; a tabela leva os filtros do gráfico; a Inadimplência mostra no alto o atraso por
+      tempo; as setas trocam sempre o assunto; no papel vai só a tela; mês que não existe no sistema é recusado com a explicação; quem soma as
+      partidas é o banco, e o tempo de resposta deixou de crescer com o razão.
+      **Dependem do Presidente** (rodada 10, B5 a B11): a construção seguiu o que está descrito lá, e muda se ele escolher diferente.
+      **Homologação**: pendente. **Produção**: pendente.
 - [ ] v9.6t — CARGOS E MANDATOS **[CONSTRUÍDA, falta a homologação e a produção — Só o Presidente e o 1º Secretário em exercício registram e
       encerram mandatos (o 2º, quando não há 1º; na primeira carga, quem cuida dos acessos); ninguém registra o próprio; a Presidência nunca fica
       vaga (quem assume entra no mesmo ato); o segundo passo do login é obrigatório para toda pessoa com cargo ativo; cinco tentativas
