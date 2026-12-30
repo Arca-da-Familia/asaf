@@ -57,9 +57,8 @@ test('Associados: a primeira página traz 25 e o total vem do servidor; a próxi
 
   await page.getByRole('button', { name: 'Próxima página' }).click()
   await expect(page.getByText(`2 / ${Math.ceil(total / 25)}`)).toBeVisible()
-  await expect(linhasDaTabela(page).first()).not.toContainText(
-    primeiroDaPagina1,
-  )
+  // a lista deixa a página 1 na tela até a 2 chegar: espera o primeiro nome mudar, lido do mesmo jeito nas duas (as iniciais vêm antes do nome)
+  await expect.poll(() => nomeDaLinha(page, 0)).not.toBe(primeiroDaPagina1)
   const nomes2 = await linhasDaTabela(page)
     .locator('td:first-child')
     .allInnerTexts()
