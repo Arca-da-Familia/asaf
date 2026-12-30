@@ -188,7 +188,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'Registrar que um título foi pago ou recebido (a baixa), no celular.',
     passos: [
       'Confira o valor (começa com o que falta pagar) e escolha a forma de pagamento e a conta de onde saiu ou para onde foi o dinheiro.',
-      'Data vazia é hoje. Anexe o comprovante quando a tela pedir.',
+      'Data vazia é hoje; data no futuro não é aceita. Anexe o comprovante quando a tela pedir; se escolheu o arquivo errado, clique em "Tirar".',
       'Termine em "Confirmar baixa": a tela volta para a página do título.',
     ],
     atencao:

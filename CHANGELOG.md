@@ -10,7 +10,8 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - A baixa abre numa janela (no celular, numa tela própria) com o Pix e o crédito do associado ao lado.
 - No novo título, quem já recebeu ou já pagou lança e dá a baixa de uma vez.
 - O mesmo envio repetido, por queda da internet ou clique duplo, não lança nem baixa duas vezes.
-- Título cancelado ou renegociado não aceita baixa.
+- Título cancelado ou renegociado não aceita baixa, e a baixa não aceita data no futuro.
+- O comprovante e a nota mostram o nome do arquivo e podem ser tirados; enquanto o arquivo sobe, o botão de confirmar espera.
 
 ## v9.6t, ainda não publicada: cargos e mandatos
 

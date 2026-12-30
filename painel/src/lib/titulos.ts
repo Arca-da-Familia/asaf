@@ -32,6 +32,11 @@ export function hojeNoAparelho(agora = new Date()): string {
   return `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, '0')}-${String(agora.getDate()).padStart(2, '0')}`
 }
 
+/** Só se registra o que já aconteceu (o servidor confere de novo, pelo dia de Belém). A data vazia vale: é hoje. */
+export const naoEstaNoFuturo = (dia: string) => dia <= hojeNoAparelho()
+export const SEM_DATA_NO_FUTURO =
+  'A data não pode estar no futuro: aqui só se registra o que já aconteceu.'
+
 /** O valor que veio do servidor no jeito de escrever do Brasil, para começar um campo de valor ("1.234,50", sem o R$). */
 export function valorParaCampo(valor: number): string {
   return new Intl.NumberFormat('pt-BR', {

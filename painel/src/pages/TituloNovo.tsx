@@ -7,7 +7,13 @@ import { z } from 'zod'
 
 import { ErroCampo, FormShell } from '@/components/forms/FormShell'
 import { PageHeader } from '@/components/layout/PageHeader'
-import { Anexo, CAMPO, Campo } from '@/components/titulos/campos'
+import {
+  Anexo,
+  CAMPO,
+  Campo,
+  TEXTO_ENQUANTO_SOBE,
+  useAnexosSubindo,
+} from '@/components/titulos/campos'
 import { Button } from '@/components/ui/button'
 import {
   criarTituloNovo,
@@ -23,7 +29,9 @@ import { CHAVE_DAS_PENDENCIAS_DO_FINANCEIRO } from '@/lib/pendencias-do-modulo'
 import {
   FORMAS_DE_PAGAMENTO,
   hojeNoAparelho,
+  naoEstaNoFuturo,
   novaChaveDeEnvio,
+  SEM_DATA_NO_FUTURO,
   useEhCelular,
   type TipoDoTitulo,
 } from '@/lib/titulos'
@@ -67,7 +75,6 @@ const esquemaDoNovo = z
       falta('id_fornecedor', 'Escolha o fornecedor.')
     if (v.ja_pago !== 'sim') return
     const entrada = v.tipo === 'A Receber'
-    const hoje = hojeNoAparelho()
     if (!v.data_pagamento)
       falta(
         'data_pagamento',
@@ -75,11 +82,8 @@ const esquemaDoNovo = z
           ? 'Escolha a data em que o dinheiro entrou.'
           : 'Escolha a data do pagamento.',
       )
-    else if (v.data_pagamento > hoje)
-      falta(
-        'data_pagamento',
-        'A data não pode estar no futuro: aqui só se registra o que já aconteceu.',
-      )
+    else if (!naoEstaNoFuturo(v.data_pagamento))
+      falta('data_pagamento', SEM_DATA_NO_FUTURO)
     if (!v.forma_pagamento)
       falta('forma_pagamento', 'Escolha a forma de pagamento.')
     if (!Number(v.id_contrapartida))
@@ -96,7 +100,7 @@ const esquemaDoNovo = z
           'de_quem',
           'Numa saída já paga, diga quem recebeu: um fornecedor ou um associado.',
         )
-      if (v.data_vencimento > hoje)
+      if (!naoEstaNoFuturo(v.data_vencimento))
         falta(
           'data_vencimento',
           'Numa saída já paga, a data da despesa não pode estar no futuro.',
@@ -139,6 +143,7 @@ export function TituloNovoPage() {
   const [acabouDeChegar, setAcabouDeChegar] = useState(false)
   const [chave] = useState(novaChaveDeEnvio)
   const enviando = useRef(false)
+  const { subindo, aoSubir } = useAnexosSubindo()
   const tituloDoPasso = useRef<HTMLHeadingElement>(null)
   const tipoInicial: TipoDoTitulo =
     filtros.get('tipo') === 'saida' ? 'A Pagar' : 'A Receber'
@@ -637,6 +642,7 @@ export function TituloNovoPage() {
                         rotulo="Nota fiscal *"
                         valor={form.watch('nota_fiscal')}
                         erro={erros.nota_fiscal?.message}
+                        aoSubir={aoSubir}
                         aoAnexar={(caminho) =>
                           form.setValue('nota_fiscal', caminho, {
                             shouldValidate: true,
@@ -652,6 +658,7 @@ export function TituloNovoPage() {
                       }
                       valor={form.watch('comprovante')}
                       erro={erros.comprovante?.message}
+                      aoSubir={aoSubir}
                       aoAnexar={(caminho) =>
                         form.setValue('comprovante', caminho, {
                           shouldValidate: true,
@@ -670,11 +677,13 @@ export function TituloNovoPage() {
 
             const textoDoBotao = ocupado
               ? 'Registrando…'
-              : !jaPago
-                ? 'Criar título'
-                : entrada
-                  ? 'Registrar entrada'
-                  : 'Registrar saída'
+              : subindo
+                ? TEXTO_ENQUANTO_SOBE
+                : !jaPago
+                  ? 'Criar título'
+                  : entrada
+                    ? 'Registrar entrada'
+                    : 'Registrar saída'
             const nomesDosPassos = [
               ...NOMES_DOS_PASSOS,
               entrada ? 'Já foi recebido?' : 'Já foi pago?',
@@ -765,10 +774,10 @@ export function TituloNovoPage() {
                       <Button
                         key="enviar"
                         type="submit"
-                        disabled={ocupado || acabouDeChegar}
+                        disabled={ocupado || subindo || acabouDeChegar}
                         className="min-h-11 flex-1"
                       >
-                        {!ocupado && <Check aria-hidden="true" />}
+                        {!ocupado && !subindo && <Check aria-hidden="true" />}
                         {textoDoBotao}
                       </Button>
                     )}
@@ -787,10 +796,10 @@ export function TituloNovoPage() {
                     </Button>
                     <Button
                       type="submit"
-                      disabled={ocupado}
+                      disabled={ocupado || subindo}
                       className="min-h-11 sm:min-h-9"
                     >
-                      {!ocupado && <Check aria-hidden="true" />}
+                      {!ocupado && !subindo && <Check aria-hidden="true" />}
                       {textoDoBotao}
                     </Button>
                   </div>

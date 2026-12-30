@@ -2670,6 +2670,9 @@ Antes de seguir adiante: aplicar o checklist padrão da seção 4.1 e conferir e
       baixa, também no servidor. Escolhas da rodada 7. Sem migração.]**
       **Correções do portão (23 e 30/12/2026)**: no celular, os cartões vêm logo depois do mês, e procurar e filtrar ficam recolhidos no fim;
       no tema escuro, o anexo e o calendário seguem o tema; os robôs que passam pela tela antiga de Títulos foram adaptados.
+      No celular, o "Continuar" do novo título só anda um passo (há um teste em navegador de verdade em `painel/e2e`); a baixa, a entrada e a
+      saída não aceitam data depois de hoje, pelo dia de Belém; o botão de confirmar espera o anexo subir, e o anexo mostra o nome e pode ser
+      tirado; trocar de aba na janela da baixa não apaga o que já foi escrito.
       **Homologação**: pendente. **Produção**: pendente (depois de dinheiro e cobrança, rotinas, eventos e v9.6t).
 - [ ] Etapa 3 · módulo a módulo: cada módulo numa rodada própria de escolha, com todas as telas dele. As escolhas da rodada 2 estão guardadas
       no artefato para quando cada módulo chegar: Financeiro (notebook "saldo em destaque e botões de ação", celular "saldo verde e atalhos"),

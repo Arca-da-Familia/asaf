@@ -15,7 +15,13 @@ import { z } from 'zod'
 
 import { DialogoDeFormulario } from '@/components/feedback/DialogoDeFormulario'
 import { FormShell } from '@/components/forms/FormShell'
-import { Anexo, CAMPO, Campo } from '@/components/titulos/campos'
+import {
+  Anexo,
+  CAMPO,
+  Campo,
+  TEXTO_ENQUANTO_SOBE,
+  useAnexosSubindo,
+} from '@/components/titulos/campos'
 import { Button } from '@/components/ui/button'
 import { Abas } from '@/components/ui/abas'
 import {
@@ -38,6 +44,8 @@ import {
   ehEntrada,
   FORMAS_DE_PAGAMENTO,
   hojeNoAparelho,
+  naoEstaNoFuturo,
+  SEM_DATA_NO_FUTURO,
   novaChaveDeEnvio,
   valorParaCampo,
   type AbaDaBaixa,
@@ -62,7 +70,7 @@ function esquemaDaBaixa(
           'Escreva o valor em reais, por exemplo 30,00.',
         ),
       forma_pagamento: z.string().min(1, 'Escolha a forma de pagamento.'),
-      data_competencia: z.string(),
+      data_competencia: z.string().refine(naoEstaNoFuturo, SEM_DATA_NO_FUTURO),
       id_conta_contabil_contrapartida: z
         .string()
         .refine((v) => Number(v) > 0, 'Escolha a conta.'),
@@ -136,6 +144,7 @@ export function FormularioDaBaixa({
   const queryClient = useQueryClient()
   const [chave] = useState(novaChaveDeEnvio)
   const enviando = useRef(false)
+  const { subindo, aoSubir } = useAnexosSubindo()
   const entrada = ehEntrada(titulo.tipo_titulo)
   const { data: contas } = useQuery({
     queryKey: ['plano-contas'],
@@ -251,6 +260,7 @@ export function FormularioDaBaixa({
             <input
               id={`${id}-data`}
               type="date"
+              max={hojeNoAparelho()}
               {...form.register('data_competencia')}
               className={CAMPO}
             />
@@ -344,6 +354,7 @@ export function FormularioDaBaixa({
               valor={form.watch('comprovante') ?? ''}
               erro={erros.comprovante?.message}
               className={largo}
+              aoSubir={aoSubir}
               aoAnexar={(caminho) =>
                 form.setValue('comprovante', caminho, { shouldValidate: true })
               }
@@ -389,11 +400,15 @@ export function FormularioDaBaixa({
             >
               <Button
                 type="submit"
-                disabled={ocupado}
+                disabled={ocupado || subindo}
                 className={cn('min-h-11 sm:min-h-9', naPagina && 'w-full')}
               >
-                {!ocupado && <Check aria-hidden="true" />}
-                {ocupado ? 'Registrando…' : 'Confirmar baixa'}
+                {!ocupado && !subindo && <Check aria-hidden="true" />}
+                {ocupado
+                  ? 'Registrando…'
+                  : subindo
+                    ? TEXTO_ENQUANTO_SOBE
+                    : 'Confirmar baixa'}
               </Button>
               {aoCancelar && (
                 <Button
@@ -671,6 +686,7 @@ export function JanelaDaBaixa({
         <Abas
           rotulo="Como receber ou pagar"
           atual={atual}
+          manterMontado="visitadas"
           aoMudar={(chave) => setAba(chave as AbaDaBaixa)}
           abas={disponiveis.map((chave) =>
             chave === 'baixa'

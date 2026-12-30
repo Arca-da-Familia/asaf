@@ -825,6 +825,139 @@ describe('a janela da baixa (computador)', () => {
   })
 })
 
+// Correções do portão (30/12/2026): a data, o anexo e as abas da baixa.
+describe('a baixa não perde nem aceita o que não deve', () => {
+  type Usuario = ReturnType<typeof userEvent.setup>
+
+  async function abrirPreenchida(u: Usuario) {
+    desenhar('/financeiro/titulos/7')
+    await u.click(await screen.findByRole('button', { name: 'Dar baixa' }))
+    const janela = within(await screen.findByRole('alertdialog'))
+    await janela.findByRole('option', { name: '1.1.1 — Banco do Brasil' })
+    await u.selectOptions(janela.getByLabelText('Forma de pagamento *'), 'Pix')
+    await u.selectOptions(janela.getByLabelText('Conta que recebeu *'), '3')
+    return janela
+  }
+  const recibo = (nome = 'recibo.pdf') =>
+    new File(['x'], nome, { type: 'application/pdf' })
+  const baixaCerta = {
+    mensagem: 'ok',
+    saldo_restante: 0,
+    id_lancamento: 1,
+    numero_sequencial: 140,
+    id_credito_gerado: null,
+  }
+
+  it('data no futuro é recusada na tela; hoje vale', async () => {
+    noDia('2061-03-15T12:00:00')
+    const u = userEvent.setup()
+    vi.mocked(api.darBaixaComChave).mockResolvedValue(baixaCerta)
+    const janela = await abrirPreenchida(u)
+    const data = janela.getByLabelText('Data (vazia = hoje)')
+    expect(data).toHaveAttribute('max', '2061-03-15')
+    fireEvent.change(data, { target: { value: '2061-03-16' } })
+    await u.click(janela.getByRole('button', { name: 'Confirmar baixa' }))
+    expect(
+      await janela.findByText(
+        'A data não pode estar no futuro: aqui só se registra o que já aconteceu.',
+      ),
+    ).toBeVisible()
+    expect(api.darBaixaComChave).not.toHaveBeenCalled()
+    fireEvent.change(data, { target: { value: '2061-03-15' } })
+    await u.click(janela.getByRole('button', { name: 'Confirmar baixa' }))
+    await waitFor(() => expect(api.darBaixaComChave).toHaveBeenCalledTimes(1))
+  })
+
+  it('enquanto o comprovante sobe, não dá para confirmar (nem com Enter) e a tela diz por quê; depois ele vai junto', async () => {
+    const u = userEvent.setup()
+    let terminar: (v: { comprovante: string }) => void = () => {}
+    vi.mocked(api.enviarComprovante).mockImplementation(
+      () => new Promise((resolve) => (terminar = resolve)),
+    )
+    vi.mocked(api.darBaixaComChave).mockResolvedValue(baixaCerta)
+    const janela = await abrirPreenchida(u)
+    await u.upload(janela.getByLabelText('Comprovante (opcional)'), recibo())
+    const esperando = janela.getByRole('button', {
+      name: 'Espere o arquivo subir…',
+    })
+    expect(esperando).toBeDisabled()
+    expect(janela.getByText(/Enviando o arquivo/)).toBeVisible()
+    await u.type(janela.getByLabelText('Valor pago (R$) *'), '{Enter}')
+    expect(api.darBaixaComChave).not.toHaveBeenCalled()
+
+    terminar({ comprovante: '/arquivos/recibo.pdf' })
+    await u.click(
+      await janela.findByRole('button', { name: 'Confirmar baixa' }),
+    )
+    await waitFor(() => expect(api.darBaixaComChave).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(api.darBaixaComChave).mock.calls[0]![0]).toMatchObject({
+      comprovante: '/arquivos/recibo.pdf',
+    })
+  })
+
+  it('se o arquivo não sobe, a tela avisa, o botão volta e o mesmo arquivo pode ser escolhido de novo', async () => {
+    const u = userEvent.setup()
+    vi.mocked(api.enviarComprovante).mockRejectedValueOnce(
+      new Error('O arquivo não subiu.'),
+    )
+    const janela = await abrirPreenchida(u)
+    const campo = janela.getByLabelText<HTMLInputElement>(
+      'Comprovante (opcional)',
+    )
+    await u.upload(campo, recibo())
+    expect(await janela.findByText('O arquivo não subiu.')).toBeVisible()
+    expect(campo.files).toHaveLength(0)
+    expect(
+      janela.getByRole('button', { name: 'Confirmar baixa' }),
+    ).toBeEnabled()
+    await u.upload(campo, recibo())
+    expect(await janela.findByText('Comprovante: anexado.')).toBeVisible()
+    expect(janela.queryByText('O arquivo não subiu.')).not.toBeInTheDocument()
+  })
+
+  it('o anexo mostra o nome do arquivo e dá para tirar', async () => {
+    const u = userEvent.setup()
+    vi.mocked(api.darBaixaComChave).mockResolvedValue(baixaCerta)
+    const janela = await abrirPreenchida(u)
+    const campo = janela.getByLabelText<HTMLInputElement>(
+      'Comprovante (opcional)',
+    )
+    await u.upload(campo, recibo('conta errada.pdf'))
+    expect(await janela.findByText('conta errada.pdf')).toBeVisible()
+    await u.click(
+      janela.getByRole('button', { name: 'Tirar o arquivo: Comprovante' }),
+    )
+    expect(janela.queryByText('Comprovante: anexado.')).not.toBeInTheDocument()
+    expect(campo.files).toHaveLength(0)
+    expect(campo).toHaveFocus()
+    await u.click(janela.getByRole('button', { name: 'Confirmar baixa' }))
+    await waitFor(() => expect(api.darBaixaComChave).toHaveBeenCalledTimes(1))
+    expect(
+      vi.mocked(api.darBaixaComChave).mock.calls[0]![0].comprovante,
+    ).toBeUndefined()
+  })
+
+  it('ir ao Pix e voltar não apaga o que já foi preenchido; o Pix só é pedido quando a aba é aberta', async () => {
+    const u = userEvent.setup()
+    const janela = await abrirPreenchida(u)
+    const valor = janela.getByLabelText('Valor pago (R$) *')
+    await u.clear(valor)
+    await u.type(valor, '12,34')
+    await u.upload(janela.getByLabelText('Comprovante (opcional)'), recibo())
+    await janela.findByText('recibo.pdf')
+    expect(api.obterPixTitulo).not.toHaveBeenCalled()
+
+    await u.click(janela.getByRole('tab', { name: 'Pix' }))
+    await janela.findByRole('button', { name: 'Copiar código Pix' })
+    expect(janela.getAllByRole('tabpanel')).toHaveLength(1)
+    await u.click(janela.getByRole('tab', { name: 'Dar baixa' }))
+    expect(janela.getByLabelText('Valor pago (R$) *')).toHaveValue('12,34')
+    expect(janela.getByLabelText('Forma de pagamento *')).toHaveValue('Pix')
+    expect(janela.getByLabelText('Conta que recebeu *')).toHaveValue('3')
+    expect(janela.getByText('recibo.pdf')).toBeVisible()
+  })
+})
+
 describe('pagou a mais', () => {
   it('num título de associado, a sobra vira crédito: a janela pede a conta de adiantamento', async () => {
     const u = userEvent.setup()
@@ -1150,6 +1283,37 @@ describe('o novo título', () => {
         selector: '[role="status"]',
       }),
     ).toHaveTextContent('lançada 12 dias depois do pagamento')
+  })
+
+  it('na saída já paga, o botão espera a nota fiscal e o comprovante terminarem de subir', async () => {
+    const u = userEvent.setup()
+    const terminar: (() => void)[] = []
+    vi.mocked(api.enviarComprovante).mockImplementation(
+      (arquivo) =>
+        new Promise((resolve) =>
+          terminar.push(() =>
+            resolve({ comprovante: `/arquivos/${arquivo.name}` }),
+          ),
+        ),
+    )
+    desenhar('/financeiro/titulos/novo?tipo=saida')
+    await u.click(await screen.findByText('Sim, já paguei'))
+    const arquivo = (nome: string) =>
+      new File(['x'], nome, { type: 'application/pdf' })
+    await u.upload(screen.getByLabelText('Nota fiscal *'), arquivo('nota.pdf'))
+    await u.upload(
+      screen.getByLabelText('Comprovante do pagamento *'),
+      arquivo('pix.pdf'),
+    )
+    const esperando = { name: 'Espere o arquivo subir…' }
+    expect(screen.getByRole('button', esperando)).toBeDisabled()
+    terminar[0]!()
+    await screen.findByText('Nota fiscal: anexado.')
+    expect(screen.getByRole('button', esperando)).toBeDisabled()
+    terminar[1]!()
+    expect(
+      await screen.findByRole('button', { name: 'Registrar saída' }),
+    ).toBeEnabled()
   })
 
   it('se o servidor diz que o envio já chegou (409), vai para o título que o primeiro envio criou', async () => {

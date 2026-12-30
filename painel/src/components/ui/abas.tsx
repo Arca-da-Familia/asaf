@@ -1,4 +1,10 @@
-import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 
 import { cn } from '@/lib/utils'
 
@@ -26,13 +32,25 @@ export function Abas({
   /** nome da fileira para o leitor de tela */
   rotulo: string
   /** v9.3o: todas as abas ficam montadas (cada uma já carrega o seu dado ao abrir a tela) e só a escolhida aparece — para telas cujas partes
-   * trabalham juntas (os relatórios do Financeiro) */
-  manterMontado?: boolean
+   * trabalham juntas (os relatórios do Financeiro). `'visitadas'`: só as que a pessoa já abriu ficam (o que ela preencheu numa não se perde ao
+   * olhar a outra, e nada carrega antes da hora) */
+  manterMontado?: boolean | 'visitadas'
 }) {
   const id = useId()
   const fileira = useRef<HTMLDivElement>(null)
   const escolhida = abas.find((a) => a.chave === atual) ?? abas[0]
+  const [visitadas, setVisitadas] = useState<readonly string[]>([])
   if (!escolhida) return null
+  if (!visitadas.includes(escolhida.chave))
+    setVisitadas([...visitadas, escolhida.chave])
+  const montadas =
+    manterMontado === true
+      ? abas
+      : abas.filter(
+          (a) =>
+            a === escolhida ||
+            (manterMontado === 'visitadas' && visitadas.includes(a.chave)),
+        )
 
   function teclado(e: KeyboardEvent<HTMLButtonElement>, indice: number) {
     let destino: number | null = null
@@ -84,7 +102,7 @@ export function Abas({
           )
         })}
       </div>
-      {(manterMontado ? abas : [escolhida]).map((a) => (
+      {montadas.map((a) => (
         <div
           key={a.chave}
           role="tabpanel"
