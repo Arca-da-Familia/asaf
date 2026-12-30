@@ -27,7 +27,7 @@ from decimal import Decimal
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import func
+from sqlalchemy import extract, func
 from sqlalchemy.orm import Session
 
 from app.models.financeiro import CentroDeCusto, ContaFinanceira, LancamentoContabil, PartidaContabil, PlanoDeContas, TituloFinanceiro
@@ -127,7 +127,6 @@ def painel(
     if quantos > MAXIMO_DE_MESES:
         raise HTTPException(status_code=400, detail=f"O período pode ter no máximo {MAXIMO_DE_MESES} meses.")
     meses = [_texto_do_mes(*_somar_meses(ano_de, mes_de, i)) for i in range(quantos)]
-    inicio = datetime(ano_de, mes_de, 1)
     fim_exclusivo = datetime(*_somar_meses(ano_ate, mes_ate, 1), 1)
 
     contas = {c.id_conta: c for c in db.query(PlanoDeContas).all()}
@@ -143,14 +142,21 @@ def painel(
     contas_de_dinheiro = {conta_escolhida.id_conta} if conta_escolhida else {f.id_conta for f in financeiras}
 
     data_referencia = func.coalesce(LancamentoContabil.data_competencia, LancamentoContabil.data_lancamento)
-    partidas = (
-        db.query(PartidaContabil.id_lancamento, PartidaContabil.id_conta, PartidaContabil.tipo_partida, PartidaContabil.valor,
-                 PartidaContabil.id_centro_custo, data_referencia)
+    chaves = (PartidaContabil.id_conta, PartidaContabil.tipo_partida, PartidaContabil.id_centro_custo, extract("year", data_referencia), extract("month", data_referencia))
+    # o banco soma por conta, destinação e mês: trazer partida por partida levava quase 1 segundo a cada 5 mil lançamentos, e o razão só cresce
+    consulta = (
+        db.query(*chaves, func.sum(PartidaContabil.valor))
         .join(LancamentoContabil, LancamentoContabil.id_lancamento == PartidaContabil.id_lancamento)
         .filter(data_referencia < fim_exclusivo)
-        .all()
+        .group_by(*chaves)
     )
-    lancamentos_da_conta = {p[0] for p in partidas if p[1] == conta_escolhida.id_conta} if conta_escolhida else None
+    if conta_escolhida:
+        # só os lançamentos que passaram pela conta (as partidas da própria conta estão todas neles)
+        consulta = consulta.filter(PartidaContabil.id_lancamento.in_(
+            db.query(PartidaContabil.id_lancamento).filter(PartidaContabil.id_conta == conta_escolhida.id_conta)
+        ))
+    if id_centro_custo is not None:
+        consulta = consulta.filter(PartidaContabil.id_centro_custo == id_centro_custo)
 
     saldo_antes = ZERO
     variacao_no_mes: dict[str, Decimal] = defaultdict(lambda: ZERO)
@@ -159,12 +165,10 @@ def painel(
     receitas_por_conta: dict[int, Decimal] = defaultdict(lambda: ZERO)
     despesas_por_conta: dict[int, Decimal] = defaultdict(lambda: ZERO)
     por_centro: dict[int, dict] = {}
-    for id_lancamento, id_conta, tipo_partida, valor, id_centro, data_ref in partidas:
-        if id_centro_custo is not None and id_centro != id_centro_custo:
-            continue
+    for id_conta, tipo_partida, id_centro, ano_ref, mes_ref, valor in consulta:
         valor = Decimal(valor)
-        no_periodo = data_ref >= inicio
-        mes = _texto_do_mes(data_ref.year, data_ref.month)
+        no_periodo = (ano_ref, mes_ref) >= (ano_de, mes_de)
+        mes = _texto_do_mes(int(ano_ref), int(mes_ref))
         if id_conta in contas_de_dinheiro:
             movimento = valor if tipo_partida == DEBITO else -valor
             if no_periodo:
@@ -174,8 +178,6 @@ def painel(
             continue
         conta = contas.get(id_conta)
         if conta is None or conta.tipo not in ("Receita", "Despesa"):
-            continue
-        if lancamentos_da_conta is not None and id_lancamento not in lancamentos_da_conta:
             continue
         receita = conta.tipo == "Receita"
         natural = (-valor if tipo_partida == DEBITO else valor) if receita else (valor if tipo_partida == DEBITO else -valor)
