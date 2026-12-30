@@ -17,7 +17,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
 from app import textos_de_privacidade as tp
-from app.models.privacidade import INVALIDADO, REVOGADO, SUBSTITUIDO, Consentimento
+from app.models.privacidade import CONSENTIMENTO_SUBSTITUIDO, INVALIDADO, REVOGADO, Consentimento
 from app.services import consentimentos
 from tests.test_beneficiarios import _associado_do_token, _criar_beneficiario, _criar_projeto, _registrar_consentimento, _vincular
 from tests.test_conselho_fiscal import _criar_associado, _headers
@@ -169,7 +169,7 @@ def test_registrar_de_novo_substitui_e_revogar_fecha_o_que_e_novo(client, db, au
     assert _atender(client, auth_headers, id_vinculo).status_code == 200
     assert _registrar_consentimento(client, auth_headers, id_beneficiario, assinado_em="2026-10-28").status_code == 200
     anterior, novo = _consentimentos_do(db, id_beneficiario)
-    assert anterior.encerramento == SUBSTITUIDO and "Substituído" in anterior.motivo_encerramento and novo.encerrado_em is None
+    assert anterior.encerramento == CONSENTIMENTO_SUBSTITUIDO and "Substituído" in anterior.motivo_encerramento and novo.encerrado_em is None
     assert consentimentos.para_o_painel(anterior)["encerramento_rotulo"] == "Encerrado: substituído por um termo registrado depois"
 
     r = client.post(f"/api/beneficiarios/{id_beneficiario}/consentimento/revogar", json={"motivo": "A mãe pediu na reunião."}, headers=auth_headers)
