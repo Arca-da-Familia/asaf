@@ -656,6 +656,7 @@ def registrar_entrada(dados: EntradaRegistrar, request: Request, db: Session = D
     """O "Já foi recebido? Sim" do Novo título: o Pix que já caiu, o dinheiro que já está no caixa. Se qualquer parte for recusada (exercício fechado,
     conta errada, comprovante que falta quando o tipo da conta exige), nada é gravado."""
     with titulos_service.envio_unico(db, usuario, dados.chave_idempotencia):
+        titulos_service.exigir_que_ja_aconteceu(db, dados.data_recebimento, "A data do recebimento")
         conta = db.query(PlanoDeContas).filter(PlanoDeContas.id_conta == dados.id_conta_contabil).first()
         if not conta:
             raise HTTPException(status_code=404, detail="Categoria (conta contábil) não encontrada.")
@@ -844,6 +845,8 @@ def registrar_saida(dados: SaidaRegistrarComChave, request: Request, db: Session
     # v9.6d: uma transação só (app/services/titulos.py::lancar_e_baixar). Se a baixa for recusada, nada fica gravado (antes, o título era gravado e
     # apagado logo depois); com a chave de envio, o mesmo envio que chega duas vezes não lança duas vezes. Mesmas respostas de antes.
     with titulos_service.envio_unico(db, usuario, dados.chave_idempotencia):
+        titulos_service.exigir_que_ja_aconteceu(db, dados.data_despesa, "A data da despesa")
+        titulos_service.exigir_que_ja_aconteceu(db, dados.data_pagamento, "A data do pagamento")
         conta = db.query(PlanoDeContas).filter(PlanoDeContas.id_conta == dados.id_conta_contabil).first()
         if not conta:
             raise HTTPException(status_code=404, detail="Categoria (conta contábil) não encontrada.")
@@ -899,6 +902,8 @@ def baixar_titulo(dados: BaixarTituloComChave, request: Request, db: Session = D
     # v9.6d: a regra da baixa mora em app/services/titulos.py::aplicar_baixa (a mesma de quem lança e dá a baixa de uma vez); a entrada da Auditoria
     # grava na mesma transação do lançamento; com a chave de envio, a mesma baixa que chega duas vezes não paga em dobro. Mesmas respostas de antes.
     with titulos_service.baixa_unica(db, usuario, dados.chave_idempotencia):
+        # a data antes do exercício: para o ano que vem, a recusa é "no futuro", e não "abra o exercício"
+        titulos_service.exigir_que_ja_aconteceu(db, dados.data_competencia)
         contabilidade.exigir_exercicio_aberto(db, dados.data_competencia)
         titulo = titulos_service.titulo_travado(db, dados.id_titulo)
         if not titulo:

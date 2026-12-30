@@ -76,10 +76,22 @@ def exigir_titulo_em_aberto(titulo: TituloFinanceiro) -> None:
         raise HTTPException(status_code=400, detail="Este título foi cancelado e não recebe pagamento. Se o dinheiro entrou mesmo, lance um título novo e dê a baixa nele.")
 
 
+def exigir_que_ja_aconteceu(db: Session, data: Optional[date], o_que: str = "A data da baixa") -> None:
+    """O sistema só registra o que já aconteceu: nada de data depois de hoje, pelo dia de Belém (às 22h o servidor, em UTC, já está em amanhã). Com fuso,
+    a data é lida no relógio de Belém, como em `contabilidade.data_de_competencia`; sem data é hoje."""
+    if data is None:
+        return
+    dia = contabilidade.data_de_competencia(db, data).date() if isinstance(data, datetime) else data
+    hoje = contabilidade.data_de_competencia(db).date()
+    if dia > hoje:
+        raise HTTPException(status_code=400, detail=f"{o_que} não pode estar no futuro (hoje é {hoje:%d/%m/%Y}): o sistema só registra o que já aconteceu.")
+
+
 def aplicar_baixa(db: Session, *, titulo: TituloFinanceiro, dados: BaixarTitulo, id_usuario: Optional[int]) -> ResultadoDaBaixa:
     """Dá a baixa (total ou parcial) de `titulo`: muda o saldo, cria o lançamento em partida dobrada e, se pagou a mais, o crédito do associado. Recusa
-    com a mesma mensagem de sempre (título pago, renegociado, cancelado, conta errada, comprovante que falta). O exercício é o do ano da data da baixa
+    com a mesma mensagem de sempre (data no futuro, título pago, renegociado, cancelado, conta errada, comprovante que falta). O exercício é o do ano da data da baixa
     (`contabilidade.criar_lancamento`). Não confirma a transação."""
+    exigir_que_ja_aconteceu(db, dados.data_competencia)
     exigir_titulo_em_aberto(titulo)
     excedente = Decimal("0")
     conta_adiantamento = None

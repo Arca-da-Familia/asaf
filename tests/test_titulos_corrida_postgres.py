@@ -2,7 +2,6 @@
 ASAF_TESTE_DATABASE_URL): a trava entre as réplicas é do banco, e o SQLite não a tem."""
 import contextlib
 import uuid
-from datetime import date
 
 import pytest
 
@@ -11,6 +10,7 @@ from app.models.financeiro import LancamentoContabil, TituloFinanceiro
 from app.services import titulos as titulos_service
 from tests.test_antifraude import _criar_conta
 from tests.test_razao_corrida_postgres import _enviar, _juntos
+from tests.test_registrar_saida import _hoje
 
 pytestmark = [
     pytest.mark.skipif(engine.dialect.name != "postgresql", reason="a trava entre réplicas só existe no Postgres"),
@@ -38,7 +38,7 @@ def _uma_vale_e_as_outras_apontam_para_ela(respostas) -> dict:
 @pytest.mark.parametrize("ja_recebido", [False, True])
 def test_o_mesmo_titulo_mandado_ao_mesmo_tempo_grava_um_so(client, auth_headers, db, contas, ja_recebido):
     banco, receita = contas
-    hoje = date.today().isoformat()
+    hoje = _hoje().isoformat()
     for _ in range(5):
         corpo = {
             "id_conta_contabil": receita, "descricao": f"Corrida {uuid.uuid4().hex[:10]}", "data_vencimento": hoje, "chave_idempotencia": str(uuid.uuid4()),

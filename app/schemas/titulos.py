@@ -109,7 +109,8 @@ class EntradaRegistrar(ComChaveDeEnvio):
     @field_validator("data_recebimento")
     @classmethod
     def validar_que_ja_aconteceu(cls, v):
-        # a entrada "já aconteceu": data no futuro é engano (um dia de folga para o fuso do servidor), a mesma regra da saída registrada
+        # a entrada "já aconteceu": data no futuro é engano. Aqui há um dia de folga para o fuso do servidor; o dia certo, o de Belém, quem confere é a
+        # rota (`titulos_service.exigir_que_ja_aconteceu`), como na saída registrada
         if v > date.today() + timedelta(days=1):
             raise ValueError("A data do recebimento não pode estar no futuro: o sistema só registra o que já aconteceu.")
         return v
