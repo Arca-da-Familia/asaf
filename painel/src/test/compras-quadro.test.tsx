@@ -9,7 +9,7 @@ import {
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { axe } from 'jest-axe'
-import { MemoryRouter, useLocation } from 'react-router'
+import { Link, MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as api from '@/lib/api'
@@ -130,6 +130,7 @@ function desenhar(inicio = '/financeiro/compras') {
     <QueryClientProvider client={cliente}>
       <MemoryRouter initialEntries={[inicio]}>
         <Espia />
+        <Link to="/financeiro/compras">Compras pelo menu</Link>
         <ComprasPage />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -411,6 +412,19 @@ describe('Compras no computador: o quadro por etapa do mês', () => {
     await waitFor(() => expect(chave).toBeChecked())
     expect(Object.fromEntries(noEndereco())).toEqual({ minha: '1' })
     expect(ultimosFiltros()).toEqual([MES, { so_minha_assinatura: true }])
+  })
+
+  it('o endereço que chega de fora (o menu) vale para a escolha seguinte: os filtros de antes não voltam', async () => {
+    const u = userEvent.setup()
+    desenhar('/financeiro/compras?quem=1')
+    await coluna('Aprovadas')
+    await u.click(screen.getByRole('switch', { name: 'Só a minha assinatura' }))
+    await u.click(screen.getByRole('link', { name: 'Compras pelo menu' }))
+    await waitFor(() => expect(noEndereco().size).toBe(0))
+    await u.click(screen.getByRole('switch', { name: 'Só a minha assinatura' }))
+    await waitFor(() =>
+      expect(Object.fromEntries(noEndereco())).toEqual({ minha: '1' }),
+    )
   })
 
   it('o link com os filtros abre a tela já filtrada; valor estranho no endereço é ignorado', async () => {

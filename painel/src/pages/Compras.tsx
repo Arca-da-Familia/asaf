@@ -23,7 +23,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useSearchParams } from 'react-router'
+import { useNavigationType, useSearchParams } from 'react-router'
 import { z } from 'zod'
 
 import { CAMPO, Rotulado } from '@/components/compras/campos'
@@ -474,11 +474,13 @@ export function ComprasPage() {
   const [busca, setBusca] = useState(endereco.get('busca') ?? '')
   const buscaEspera = useDebounce(busca.trim())
 
-  // o endereço da tela só muda no redesenho: duas escolhas seguidas partiriam do mesmo endereço, e a segunda apagaria a primeira
+  // o endereço da tela só muda no redesenho: duas escolhas seguidas partiriam do mesmo endereço, e a segunda apagaria a primeira. As escolhas daqui são
+  // sempre REPLACE; só o que vem de fora (voltar, avançar, o link do menu) entra pelo redesenho, que chega atrasado e desfaria a escolha mais nova
   const enderecoMaisNovo = useRef(endereco)
+  const chegada = useNavigationType()
   useEffect(() => {
-    enderecoMaisNovo.current = endereco
-  }, [endereco])
+    if (chegada !== 'REPLACE') enderecoMaisNovo.current = endereco
+  }, [chegada, endereco])
   function mudar(chave: string, valor: string) {
     const novo = new URLSearchParams(enderecoMaisNovo.current)
     if (valor) novo.set(chave, valor)
