@@ -168,6 +168,7 @@ function FormularioAlcada({
           <label className="flex min-h-11 items-center gap-2 text-sm sm:col-span-2 sm:min-h-9">
             <input
               type="checkbox"
+              className="shrink-0"
               {...form.register('exige_dupla_assinatura')}
             />
             Exige dupla assinatura (duas aprovações de pessoas diferentes)
