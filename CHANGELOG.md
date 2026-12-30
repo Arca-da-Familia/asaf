@@ -2,6 +2,16 @@
 
 Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão está no `PLANO_PROJETO.md`.
 
+## v9.6d, ainda não publicada: Títulos do Financeiro
+
+- Entradas, Saídas e Todos ficam numa tela só, mês a mês, com as setas; "Todo o período" mostra todos os meses.
+- Cada título tem a sua página: de onde ele veio, as baixas, a nota fiscal e a situação na Auditoria do Conselho Fiscal.
+- No celular, cada título é um cartão com "Dar baixa"; procurar e filtrar ficam depois da lista.
+- A baixa abre numa janela (no celular, numa tela própria) com o Pix e o crédito do associado ao lado.
+- No novo título, quem já recebeu ou já pagou lança e dá a baixa de uma vez.
+- O mesmo envio repetido, por queda da internet ou clique duplo, não lança nem baixa duas vezes.
+- Título cancelado ou renegociado não aceita baixa.
+
 ## v9.6t, ainda não publicada: cargos e mandatos
 
 - Só o Presidente e o 1º Secretário em exercício registram e encerram mandatos (o 2º Secretário, quando não há 1º), e ninguém registra o próprio.

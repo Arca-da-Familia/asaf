@@ -2664,6 +2664,13 @@ Antes de seguir adiante: aplicar o checklist padrão da seção 4.1 e conferir e
       escolhida ainda não tem acesso, com a ordem certa; o RUNBOOK (seção 12) traz o passo a passo da primeira carga; no último dia do mandato, a
       recusa do interino sem data diz o que informar; o robô v9.6t-01 repõe a foto da Presidente de teste.
       **Homologação**: pendente. **Produção**: pendente (antes, ler os mandatos e as contas com cargo que já existem e seguir a seção 12 do RUNBOOK).
+- [ ] v9.6d — TÍTULOS DO FINANCEIRO **[CONSTRUÍDA, falta a homologação e a produção — Entradas, Saídas e Todos na mesma tela, por mês; o título,
+      o novo título e, no celular, a baixa em páginas próprias; no computador, a baixa numa janela com Pix e crédito. Criar e dar baixa é uma
+      operação só, com uma chave por envio: o mesmo pedido repetido não lança duas vezes. Título pago, renegociado ou cancelado não aceita
+      baixa, também no servidor. Escolhas da rodada 7. Sem migração.]**
+      **Correções do portão (23 e 30/12/2026)**: no celular, os cartões vêm logo depois do mês, e procurar e filtrar ficam recolhidos no fim;
+      no tema escuro, o anexo e o calendário seguem o tema; os robôs que passam pela tela antiga de Títulos foram adaptados.
+      **Homologação**: pendente. **Produção**: pendente (depois de dinheiro e cobrança, rotinas, eventos e v9.6t).
 - [ ] Etapa 3 · módulo a módulo: cada módulo numa rodada própria de escolha, com todas as telas dele. As escolhas da rodada 2 estão guardadas
       no artefato para quando cada módulo chegar: Financeiro (notebook "saldo em destaque e botões de ação", celular "saldo verde e atalhos"),
       Associados (tabela com abas; cartões no celular), Ficha (cabeçalho, abas e três colunas; abas no alto no celular), Formulário (passo a
