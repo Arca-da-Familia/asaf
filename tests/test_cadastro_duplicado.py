@@ -33,10 +33,9 @@ def test_cadastro_com_nome_e_telefone_iguais_e_bloqueado_mesmo_sem_forcar(client
 def test_cadastro_direto_sem_login_e_recusado_e_forcar_exige_a_permissao_do_presidente(client, auth_headers, db):
     """Achado AO VIVO (v5.4c, 2026-10-05): o cadastro direto aceitava QUALQUER pessoa na internet, sem login. Agora: sem login é recusado
     (a porta pública é a proposta de filiação); e quem tem a permissão de cadastrar mas NÃO a de forçar continua barrado em duplicado."""
-    from datetime import date, timedelta
-
     from app.models.core import Usuario
     from app.security import criar_access_token
+    from tests.apoio_mandatos import dar_posse_direto
     from tests.test_mandatos import _criar_associado_nivel_associado
 
     anonimo = client.post("/associados-master/", json=_payload_associado())
@@ -46,12 +45,7 @@ def test_cadastro_direto_sem_login_e_recusado_e_forcar_exige_a_permissao_do_pres
 
     client.post("/associados-master/", json=_payload_associado(), headers=cabecalho_admin(client))
     vice = _criar_associado_nivel_associado(db, nome="Vice Secretario Sem Poder De Forcar")
-    r = client.post(
-        "/api/mandatos/", headers=auth_headers,
-        json={"id_associado": vice.id_associado, "orgao_codigo": "DIRETORIA_EXECUTIVA", "cargo_codigo": "VICE_SECRETARIO",
-              "data_inicio": str(date.today() - timedelta(days=1)), "data_fim_previsto": str(date.today() + timedelta(days=365))},
-    )
-    assert r.status_code == 200, r.text
+    dar_posse_direto(db, vice.id_associado, "VICE_SECRETARIO")
     db.expire_all()
     usuario = db.query(Usuario).filter(Usuario.id_usuario == vice.id_usuario).first()
     como_vice = {"Authorization": f"Bearer {criar_access_token(usuario)}"}

@@ -106,7 +106,7 @@ def test_autochamada_de_quem_saiu_reabre_a_presenca_e_a_auditoria_diz_que_foi_re
     assert r.json()["id_credenciamento"] == id_credenciamento
     linhas = [c for c in client.get(f"/api/assembleias/{id_assembleia}/credenciamentos", headers=auth_headers).json() if c["id_associado"] == associado.id_associado]
     assert len(linhas) == 1 and linhas[0]["hora_saida"] is None
-    volta = db.query(AuditLog).filter(AuditLog.tabela_afetada == "credenciamentos_assembleia", AuditLog.acao == "AUTOCHAMADA", AuditLog.id_registro_afetado == id_credenciamento).all()
+    volta = db.query(AuditLog).filter(AuditLog.tabela_afetada == "credenciamentos_assembleia", AuditLog.acao == "AUTOCHAMADA", AuditLog.id_registro_afetado == id_credenciamento).order_by(AuditLog.id_log).all()
     assert len(volta) == 2
     assert "reentrada" in str(volta[-1].dados_depois)
 

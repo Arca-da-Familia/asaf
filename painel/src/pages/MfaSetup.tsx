@@ -76,8 +76,8 @@ export function MfaSetup() {
         Ativação obrigatória de MFA
       </h1>
       <p className="text-[15px] text-muted-foreground">
-        Seu nível de acesso exige autenticação em duas etapas. Escaneie o QR
-        code com o app autenticador e informe o código gerado.
+        Seu nível de acesso ou seu cargo exige autenticação em duas etapas.
+        Escaneie o QR code com o app autenticador e informe o código gerado.
       </p>
 
       {erro && (

@@ -144,6 +144,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       '"Novo título" lança uma conta a pagar ou a receber; termine em "Registrar título".',
       'Num título em aberto, "Baixar" pede valor pago, forma de pagamento e conta de contrapartida (caixa ou banco); termine em "Confirmar baixa".',
       'Em títulos a receber, "Ver Pix" mostra o código para pagar e "Aplicar crédito" usa um crédito do associado.',
+      'A cobrança de um evento traz o número da inscrição. Quem desiste pelo link, depois de pagar, gera a devolução a pagar, na parte que a regra do evento manda.',
     ],
     atencao:
       'Se o valor pago passar do saldo, a sobra vira crédito do associado e a tela pede a conta onde registrá-la.',
@@ -190,7 +191,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'Em "Fechamento mensal", informe o mês, a conta financeira e o "Saldo do extrato (R$)" e clique em "Fechar mês".',
     ],
     atencao:
-      'Se o saldo do extrato não bater com o saldo calculado pelo sistema, o fechamento é recusado.',
+      'Se o saldo do extrato não bater com o saldo calculado pelo sistema, o fechamento é recusado. Feche só o mês que já acabou: fechado, a conta não recebe mais lançamento com data até o fim dele.',
   },
   '/financeiro/gerar-cobrancas': {
     paraQue:
@@ -290,11 +291,13 @@ export const AJUDA: Record<string, AjudaDaTela> = {
     passos: [
       '"Mandatos vencendo" mostra os mandatos que terminam no prazo escolhido (de 30 a 365 dias).',
       'Para dar posse, use "Registrar mandato" com associado, órgão, cargo e "Data de início"; "Data de fim previsto (opcional)" em branco usa a duração padrão do mandato.',
+      'Na primeira vez, com nenhum cargo registrado, siga a ordem: os Vice-Presidentes, os Tesoureiros e o Conselho Fiscal; por último o 1º Secretário, já com acesso ao sistema, que registra o Presidente e o 2º Secretário.',
       '"Encerrar mandato" pede o motivo (Renúncia, Destituição ou Impedimento temporário) e "Confirmar encerramento".',
+      'O mandato do Presidente só se encerra com quem assume no mesmo ato: um Vice-Presidente, interinamente, ou o novo Presidente eleito.',
       '"Declarar conflito" registra um conflito de interesse; "Encerrar" o encerra.',
     ],
     atencao:
-      'Quem fica sem nenhum mandato tem a foto do site apagada; se voltar a ter mandato, é preciso enviar a foto de novo.',
+      'Só o Presidente e o 1º Secretário em exercício registram e encerram mandatos (o 2º Secretário, quando não há 1º em exercício), e ninguém registra o próprio. Quem fica sem nenhum mandato tem a foto do site apagada; se voltar a ter mandato, é preciso enviar a foto de novo.',
   },
   '/projetos': {
     paraQue:
@@ -316,7 +319,11 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'Clique num evento para abri-lo; com a lista grande, use "Procurar evento" (título ou número).',
       'O evento aberto tem as abas "Programação", "Inscritos", "Cobrança" e "Presença e certificado"; "Editar evento" corrige os dados.',
       'Em "Presença e certificado", "Gerar link da portaria" cria o link de check-in, que abre no celular sem entrar no painel.',
+      'Em "Cobrança", "Conceder isenção" vale também para quem já está inscrito e ainda não pagou: a cobrança muda na hora, e a tela diz o valor novo.',
+      '"Criar nova edição" leva a cobrança, os preços por categoria e a regra de devolução, sem a promoção: confira o preço antes de divulgar.',
     ],
+    atencao:
+      'Cancelar a inscrição de quem não pagou encerra a cobrança. Quem já pagou aparece com um aviso e o valor: a devolução é tratada com a tesouraria.',
   },
   '/comunicacao': {
     paraQue:

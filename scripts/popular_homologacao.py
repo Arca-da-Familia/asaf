@@ -180,13 +180,21 @@ def popular(client, db, admin_headers: dict | None = None, admin_senha: str | No
     roteiro.area("Associados", associados)
 
     # ---------------------------------------------------------------------------------------- mandatos (cargo -> permissões)
-    def mandatos():
-        for i, (orgao, cargo) in enumerate(CARGOS):
-            _ok(client.post("/api/mandatos/", headers=admin_headers, json={
+    # v9.6t: o administrador de teste não tem cargo, então só faz a primeira carga (até haver quem registre: o 1º Secretário, por último). O Presidente
+    # e o 2º Secretário tomam posse depois, registrados pelo 1º Secretário, como manda a regra.
+    PELO_SECRETARIO = [0, 4]
+
+    def dar_posse(indices, headers):
+        for i in indices:
+            orgao, cargo = CARGOS[i]
+            _ok(client.post("/api/mandatos/", headers=headers, json={
                 "id_associado": ids_associados[i], "orgao_codigo": orgao, "cargo_codigo": cargo,
                 "data_inicio": "2026-01-15", "ato_origem": "Ata de posse de teste (inventada)",
             }))
-        return "10 mandatos (7 da Diretoria Executiva + 3 do Conselho Fiscal)"
+
+    def mandatos():
+        dar_posse([i for i in range(len(CARGOS)) if i not in (*PELO_SECRETARIO, 3)] + [3], admin_headers)
+        return "8 mandatos da primeira carga (5 da Diretoria Executiva + 3 do Conselho Fiscal)"
 
     if ids_associados:
         roteiro.area("Mandatos da Diretoria e do Conselho Fiscal", mandatos)
@@ -221,15 +229,22 @@ def popular(client, db, admin_headers: dict | None = None, admin_senha: str | No
     if len(ids_associados) > 5:
         roteiro.area("Logins do Secretário e do Tesoureiro", logins)
 
+    def posse_pelo_secretario():
+        dar_posse(PELO_SECRETARIO, cabecalhos["secretario"])
+        return "o Presidente e o 2º Secretário, registrados pelo 1º Secretário"
+
+    if "secretario" in cabecalhos:
+        roteiro.area("Posse do Presidente e do 2º Secretário", posse_pelo_secretario)
+
     secretario, tesoureiro = cabecalhos.get("secretario", admin_headers), cabecalhos.get("tesoureiro", admin_headers)
 
     # ---------------------------------------------------------------------------------------- plano de contas e exercício
     contas: dict[str, "PlanoDeContas"] = {}
 
     def financeiro():
-        exercicio = db.query(Exercicio).filter(Exercicio.ano == 2026).first()
-        if exercicio is None:
-            _ok(client.post("/api/exercicios/", json={"ano": 2026}, headers=admin_headers))
+        ano = contabilidade.data_de_competencia(db).year  # o de hoje: é nele que os lançamentos de teste caem
+        if db.query(Exercicio).filter(Exercicio.ano == ano).first() is None:
+            _ok(client.post("/api/exercicios/", json={"ano": ano}, headers=admin_headers))
         for chave, codigo, descricao, tipo in (
             ("caixa", "1.01.01", "Caixa e banco (teste)", "Ativo"), ("receita", "4.01.01", "Repasses de emendas (teste)", "Receita"),
             ("despesa", "5.01.01", "Despesas de projetos (teste)", "Despesa"),
@@ -335,11 +350,10 @@ def popular(client, db, admin_headers: dict | None = None, admin_senha: str | No
                               "assinado_em": _hoje_em_belem()},
                         files={"arquivo": ("oficina.jpg", imagem_jpeg("oficina de percussão", (120, 60, 140)), "image/jpeg")}))
         # livro-caixa: um recebimento e um pagamento no centro de custo exclusivo da emenda
-        exercicio = db.query(Exercicio).filter(Exercicio.ano == 2026).first()
         centro = parceria["id_centro_custo"]
-        contabilidade.criar_lancamento(db, exercicio=exercicio, historico="Repasse da 1ª parcela (teste)", tipo_origem="HOMOLOGACAO", partidas=[
+        contabilidade.criar_lancamento(db, historico="Repasse da 1ª parcela (teste)", tipo_origem="HOMOLOGACAO", partidas=[
             (contas["caixa"].id_conta, contabilidade.DEBITO, Decimal("25000"), centro), (contas["receita"].id_conta, contabilidade.CREDITO, Decimal("25000"), centro)])
-        contabilidade.criar_lancamento(db, exercicio=exercicio, historico="Pagamento de instrumentos (teste)", tipo_origem="HOMOLOGACAO", partidas=[
+        contabilidade.criar_lancamento(db, historico="Pagamento de instrumentos (teste)", tipo_origem="HOMOLOGACAO", partidas=[
             (contas["despesa"].id_conta, contabilidade.DEBITO, Decimal("4200"), centro), (contas["caixa"].id_conta, contabilidade.CREDITO, Decimal("4200"), centro)])
         db.commit()
         pendentes = _ok(client.get(f"/api/parcerias/{id_parceria}", headers=gestor)).json()["lancamentos_sem_classificacao"]

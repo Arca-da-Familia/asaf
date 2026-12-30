@@ -83,9 +83,8 @@ class IsencaoTaxaContexto(Base):
 class FechamentoEvento(Base):
     """Encerramento financeiro do evento - snapshot versionado (nunca editado; gerar de novo cria
     uma linha nova, mesmo raciocínio de `RelatorioFinalProjeto`, v3.6). `total_arrecadado`/
-    `total_custos`/`resultado` vêm de `app/services/relatorios.py::
-    receitas_e_despesas_por_centro_custo` filtrado pelo `Evento.id_centro_custo` - nenhuma soma
-    paralela que pode divergir do razão contábil real. Gerado automaticamente pela tarefa
+    `total_custos`/`resultado` são a soma das partidas do razão contábil que são do evento
+    (`app/services/fechamento_evento.py::_partidas_do_evento`). Gerado automaticamente pela tarefa
     periódica (`id_usuario_geracao=None`) quando o evento encerra, ou sob demanda por quem tiver
     permissão."""
     __tablename__ = "fechamentos_evento"

@@ -52,6 +52,8 @@ function FormularioContaFinanceira({
     mutationFn: (v: z.infer<typeof contaFinanceiraCriarSchema>) =>
       criarContaFinanceira(v),
     onSuccess: async (criada) => {
+      // a consulta que saiu antes do cadastro não traz a conta nova: é largada, e a lista é pedida de novo
+      await queryClient.cancelQueries({ queryKey: ['contas-financeiras'] })
       await queryClient.invalidateQueries({ queryKey: ['contas-financeiras'] })
       aoCriar?.(criada.id_conta_financeira)
       onCancelar()
@@ -147,7 +149,7 @@ const POR_PAGINA = 10
 
 export function ContasFinanceirasPage() {
   const [mostrarForm, setMostrarForm] = useState(false)
-  const { data: contasFinanceiras } = useQuery({
+  const { data: contasFinanceiras, isError } = useQuery({
     queryKey: ['contas-financeiras'],
     queryFn: listarContasFinanceiras,
   })
@@ -263,7 +265,16 @@ export function ContasFinanceirasPage() {
               <p className="font-medium">{formatarReais(cf.saldo)}</p>
             </div>
           ))}
-          {(contasFinanceiras ?? []).length === 0 && (
+          {!contasFinanceiras && !isError && (
+            <p className="text-sm text-muted-foreground">Carregando…</p>
+          )}
+          {isError && (
+            <p role="alert" className="text-sm text-destructive">
+              Não foi possível carregar as contas financeiras. Atualize a
+              página.
+            </p>
+          )}
+          {contasFinanceiras?.length === 0 && (
             <p className="text-sm text-muted-foreground">
               Nenhuma conta financeira cadastrada.
             </p>

@@ -256,7 +256,11 @@ const PAGO: Record<ChaveTitulo, number> = {
   D: 40_000,
   E: 250_025,
 }
-const COMPETENCIA_ANTIGA = '2025-03-10'
+// 10 de março do ano em curso (do anterior, até abril): cada lançamento entra no exercício do ano da data dele, que tem de estar aberto
+const ANO_DA_COMPETENCIA =
+  Number(diaEmBelem(0).slice(0, 4)) -
+  (Number(diaEmBelem(0).slice(5, 7)) > 4 ? 0 : 1)
+const COMPETENCIA_ANTIGA = `${ANO_DA_COMPETENCIA}-03-10`
 
 // A alçada do robô: valores altos e fora do comum, para nenhuma solicitação de outro roteiro cair na faixa dela. O teto termina em múltiplo de
 // 10 centavos para o limite inferior (teto x 0,9, `PERCENTUAL_ALERTA_FRACIONAMENTO` = 10) ser um número inteiro de centavos.
@@ -471,10 +475,26 @@ const saldoAtv = (): number =>
     0,
   )
 const PERIODOS = [
-  { nome: 'tudo (2025 até amanhã)', de: '2025-01-01', ate: amanha() },
-  { nome: 'março de 2025', de: '2025-03-01', ate: '2025-03-31' },
-  { nome: 'antes do lançamento antigo', de: '2025-01-01', ate: '2025-03-09' },
-  { nome: 'depois do lançamento antigo', de: '2025-03-11', ate: amanha() },
+  {
+    nome: `tudo (${ANO_DA_COMPETENCIA} até amanhã)`,
+    de: `${ANO_DA_COMPETENCIA}-01-01`,
+    ate: amanha(),
+  },
+  {
+    nome: `março de ${ANO_DA_COMPETENCIA}`,
+    de: `${ANO_DA_COMPETENCIA}-03-01`,
+    ate: `${ANO_DA_COMPETENCIA}-03-31`,
+  },
+  {
+    nome: 'antes do lançamento antigo',
+    de: `${ANO_DA_COMPETENCIA}-01-01`,
+    ate: `${ANO_DA_COMPETENCIA}-03-09`,
+  },
+  {
+    nome: 'depois do lançamento antigo',
+    de: `${ANO_DA_COMPETENCIA}-03-11`,
+    ate: amanha(),
+  },
 ]
 
 // ------------------------------------------------------------------------------------------------------------------------------ ajudas de tela
@@ -499,6 +519,24 @@ async function secao(page: Page, titulo: string): Promise<Locator> {
     has: page.getByRole('heading', { name: titulo, exact: true }),
   })
 }
+/** Abre a Razão Contábil já procurando pelo número da rodada, que todo lançamento deste roteiro leva no histórico: a lista tem 25 por página e
+ * mostra primeiro o exercício mais novo, então os lançamentos do ano que vem empurram os de hoje para a segunda página. */
+async function abrirRazaoDaRodada(page: Page): Promise<void> {
+  await page.goto('/financeiro/razao-contabil')
+  await expect(
+    page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
+  ).toBeVisible()
+  const filtrada = page.waitForResponse(
+    (r) =>
+      r.url().includes('/api/livro-caixa/') &&
+      r.url().includes(`busca=${S}`) &&
+      r.ok(),
+  )
+  await page.getByLabel('Buscar lançamento').fill(S)
+  await filtrada
+  await expect(cartao(page, S).first()).toBeVisible()
+}
+
 /** Cartão de lista (`div.rounded-md.border`) que traz o texto. */
 const cartao = (escopo: Page | Locator, texto: string | RegExp): Locator =>
   escopo.locator('div.rounded-md.border').filter({ hasText: texto })
@@ -1530,7 +1568,7 @@ test('3. as baixas A, B e C: campos vazios, valor a mais e falta de comprovante 
   )
   await ver(page, info, 'titulo A pago')
 
-  // ---- B (a receber, R$ 1.234,56) com competência de 10/03/2025: cai no período de março de 2025
+  // ---- B (a receber, R$ 1.234,56) com a competência antiga (10 de março): cai no período de março
   await baixarComSucesso(page, 'B', COMPETENCIA_ANTIGA, false)
   const cartaoB = cartao(page, TITULOS.B.descricao)
   await expect(cartaoB).toContainText('Pago')
@@ -1602,10 +1640,7 @@ test('3. as baixas A, B e C: campos vazios, valor a mais e falta de comprovante 
   await ver(page, info, 'titulo C pago com comprovante')
 
   // ---- o razão registra: lançamento, partidas, competência e comprovante
-  await page.goto('/financeiro/razao-contabil')
-  await expect(
-    page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
-  ).toBeVisible()
+  await abrirRazaoDaRodada(page)
   const razaoB = cartao(page, doLivro('B').historico)
   await expect(razaoB).toHaveCount(1)
   await expect(razaoB).toContainText(
@@ -1950,10 +1985,7 @@ test('7. o Tesoureiro faz três estornos (motivo curto é recusado, estornar dua
     return corpo
   }
 
-  await page.goto('/financeiro/razao-contabil')
-  await expect(
-    page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
-  ).toBeVisible()
+  await abrirRazaoDaRodada(page)
 
   // ---- estorno 1 (B): motivo vazio, curto e curto depois de aparado são recusados
   const cartaoB = cartao(page, doLivro('B').historico)
@@ -1995,7 +2027,7 @@ test('7. o Tesoureiro faz três estornos (motivo curto é recusado, estornar dua
   // ---- estorno 2 (D): com outra aba ainda com o pedido aberto, que depois leva a recusa de estornar duas vezes
   const outra = await page.context().newPage()
   const vigiaOutra = vigiar(outra)
-  await outra.goto('/financeiro/razao-contabil')
+  await abrirRazaoDaRodada(outra)
   const cartaoDNaOutra = cartao(outra, doLivro('D').historico)
   await cartaoDNaOutra
     .getByRole('button', { name: 'Estornar', exact: true })
@@ -2031,10 +2063,7 @@ test('7. o Tesoureiro faz três estornos (motivo curto é recusado, estornar dua
   )
 
   // ---- estorno 3 (C): agora são 3 no mês
-  await page.goto('/financeiro/razao-contabil')
-  await expect(
-    page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
-  ).toBeVisible()
+  await abrirRazaoDaRodada(page)
   await estornar(
     'C',
     `Estorno de teste do robô ${S}: pagamento devolvido pelo fornecedor`,
@@ -2153,10 +2182,7 @@ test('8. Auditoria: cada ação do roteiro deixou um registro, as recusas não d
   await ver(page, info, 'auditoria: as tres solicitacoes de compra')
 
   // ---- o razão mostra cada lançamento do robô como o livro de referência diz (partidas em centavos, situação, estorno)
-  await page.goto('/financeiro/razao-contabil')
-  await expect(
-    page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
-  ).toBeVisible()
+  await abrirRazaoDaRodada(page)
   for (const l of livro) {
     const card = cartao(page, l.historico)
     await expect(card, `razão: lançamento ${l.rotulo}`).toHaveCount(1)
@@ -2291,9 +2317,9 @@ test('10. os alertas seguem os dados: o mês é o da gravação (não o da compe
   const vigia = vigiar(page)
   await entrar(page, 'presidente')
 
-  // ---- o mês de março de 2025 (competência da baixa B) e o mês seguinte ao de hoje não têm nenhum alerta do robô: vale o dia em que foi gravado
+  // ---- o mês de março (competência da baixa B) e o mês seguinte ao de hoje não têm nenhum alerta do robô: vale o dia em que foi gravado
   for (const mes of [
-    '2025-03',
+    COMPETENCIA_ANTIGA.slice(0, 7),
     somarDias(`${estado.mes}-15`, 40).slice(0, 7),
   ]) {
     const { lista, sec } = await lerPadroes(page, mes)
@@ -2910,7 +2936,7 @@ test('13. Balancete, Receitas x despesas (por conta e por centro de custo), Por 
   expect(extrato.saldoAtual, 'extrato: saldo atual = o que o livro diz').toBe(
     saldoAtv(),
   )
-  // a data de competência 10/03/2025 tem de aparecer como 10/03/2025 (a tela de Razão a mostra assim)
+  // a data de competência (10 de março) tem de aparecer como 10/03 (a tela de Razão a mostra assim)
   const antigo = extrato.movimentos.find(
     (m) => m.tipo === 'Debito' && m.valor === TITULOS.B.valor,
   )
