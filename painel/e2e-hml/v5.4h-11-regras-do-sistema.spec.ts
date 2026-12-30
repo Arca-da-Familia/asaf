@@ -140,6 +140,56 @@ test('mudar o limite grava, continua gravado ao recarregar e vale no servidor; v
   expect(vigia.problemas()).toEqual([])
 })
 
+test('o percentual padrão de devolução dos eventos só aceita de 0 a 100, com vírgula ou ponto', async ({
+  page,
+}, info) => {
+  const vigia = vigiar(page)
+  const token = await capturarToken(page)
+  await entrar(page, 'presidente')
+  await abrirRegras(page)
+  const regra = page.locator(
+    'li[data-chave="PERCENTUAL_REEMBOLSO_CANCELAMENTO_PADRAO"]',
+  )
+  const campo = regra.getByRole('spinbutton')
+  await expect(campo).toBeVisible()
+  const antes = await campo.inputValue()
+  const gravar = (valor: string) =>
+    page.request.fetch(
+      `${API_HML}/api/configuracoes/PERCENTUAL_REEMBOLSO_CANCELAMENTO_PADRAO`,
+      {
+        method: 'PUT',
+        headers: { Authorization: token(), 'Content-Type': 'application/json' },
+        data: JSON.stringify({ valor }),
+      },
+    )
+
+  // acima de 100, pela tela: a recusa diz o que é aceito
+  await campo.fill('150')
+  await regra.getByRole('button', { name: 'Salvar' }).click()
+  await expect(regra.getByRole('alert')).toContainText('de 0 a 100')
+  await ver(page, info, 'percentual-acima-de-100-recusado')
+  const negativo = await gravar('-1')
+  expect(negativo.status()).toBe(422)
+  expect(await negativo.text()).toContain('de 0 a 100')
+  await page.reload()
+  await expect(campo).toHaveValue(antes)
+
+  // com vírgula (como numa planilha importada): fica gravado de um jeito só
+  const comVirgula = await gravar('50,5')
+  expect(comVirgula.status(), await comVirgula.text()).toBe(200)
+  alteracoes += 1
+  await page.reload()
+  await expect(campo).toHaveValue('50.5')
+  await ver(page, info, 'percentual-com-virgula-gravado')
+
+  const devolta = await gravar(antes)
+  expect(devolta.status(), await devolta.text()).toBe(200)
+  alteracoes += 1
+  await page.reload()
+  await expect(campo).toHaveValue(antes)
+  expect(vigia.problemas()).toEqual([])
+})
+
 test('cada mudança fica na Auditoria e o Secretário é barrado', async ({
   page,
 }, info) => {

@@ -234,7 +234,7 @@ def povoar(client, db, escrever=print) -> dict:
         roteiro.area("Mensalidades (histórico pago e vencidas)", mensalidades)
 
     def cobranca_do_mes():
-        # o plano novo só tem valor a partir de hoje: o mês corrente (dia 1) ainda não tem valor vigente; a cobrança em lote é a do PRÓXIMO mês
+        # a cobrança em lote é a do PRÓXIMO mês: vence mais adiante e aparece em aberto, ao lado do histórico pago dos meses anteriores
         competencia = (hoje.replace(day=1) + timedelta(days=32)).strftime("%Y-%m")
         ok(client.post("/api/contribuicoes/gerar-cobrancas/", headers=adm, json={"competencia": competencia, "confirmar": True}))
         return f"cobrança em lote da competência {competencia}"
@@ -395,7 +395,28 @@ def povoar(client, db, escrever=print) -> dict:
                 }))
             else:
                 ok(client.post(f"/api/eventos/{id_evento}/status", headers=adm, json={"status": situacao, "motivo": motivo}))
-        return f"3 projetos com cronograma e 7 eventos (3 de pé, 1 cancelado, 1 adiado, 1 remarcado e 1 realizado) com {total} inscrições"
+        # um evento PAGO, com uma pessoa em cada situação do dinheiro: 2 pagaram, 1 deve, 1 desistiu fora do prazo (devolução de metade a pagar), 1 com isenção de metade
+        inicio = (hoje + timedelta(days=18)).replace(hour=19, minute=30, second=0, microsecond=0)
+        id_pago = ok(client.post("/api/eventos/", headers=adm, json={
+            "titulo": "Jantar beneficente de teste", "categoria": "PALESTRA", "visibilidade": "Pública", "vagas": 20, "data_hora_inicio": inicio.strftime(ISO),
+            "data_hora_fim": (inicio + timedelta(hours=3)).strftime(ISO),
+        })).json()["id_evento"]
+        contas["eventos"] = conta("4.04.01", "Inscrições de eventos (teste)", "Receita")
+        ok(client.put(f"/api/eventos/{id_pago}/cobranca-config", headers=adm, json={"valor_base": 80, "id_conta_contabil_receita": contas["eventos"]}))
+        ok(client.put(f"/api/eventos/{id_pago}/reembolso-config", headers=adm, json={"prazo_cancelamento_horas": 30 * 24, "percentual_reembolso_cancelamento": 50}))
+        feitas = [ok(client.post(f"/api/publico/eventos/{id_pago}/inscrever-se", headers={"X-Forwarded-For": f"203.0.113.{uuid.uuid4().hex}"}, json={
+            "nome_completo": f"Convidado {p + 1} do jantar de Teste", "cpf": ph.cpf_valido(777009000 + p * 31), "email": f"convidado{p}@{ph.SUFIXO_EMAIL}",
+            "telefone": f"9196900{p:04d}", "consentimento_lgpd": True, "versao_texto_consentimento": aviso_do_evento,
+        })).json() for p in range(5)]
+        inscritos_no_painel = {i["id_inscricao"]: i for i in ok(client.get(f"/api/inscricoes/?contexto_tipo=Evento&id_contexto={id_pago}", headers=adm)).json()}
+        for p in (0, 1, 3):
+            pagar(inscritos_no_painel[feitas[p]["id_inscricao"]]["id_titulo_cobranca"], 80)
+        ok(client.post(f"/api/publico/inscricoes/{feitas[3]['token_cancelamento']}/cancelar", headers={"X-Forwarded-For": f"203.0.113.{uuid.uuid4().hex}"}))
+        ok(client.post(f"/api/eventos/{id_pago}/isencoes", headers=adm, json={
+            "id_pessoa": inscritos_no_painel[feitas[4]["id_inscricao"]]["id_pessoa"], "motivo": "OUTRO", "percentual_isencao": 50,
+        }))
+        total += len(feitas)
+        return f"3 projetos com cronograma e 8 eventos (4 de pé, um deles pago, 1 cancelado, 1 adiado, 1 remarcado e 1 realizado) com {total} inscrições"
 
     roteiro.area("Projetos e eventos", projetos_e_eventos)
 

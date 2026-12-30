@@ -253,6 +253,10 @@ class CupomDescontoCriar(BaseModel):
     data_vigencia_fim: Optional[datetime] = None
 
 
+class CupomSituacao(BaseModel):
+    ativo: bool
+
+
 class IsencaoTaxaCriar(BaseModel):
     id_pessoa: int
     motivo: str

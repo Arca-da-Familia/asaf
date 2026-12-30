@@ -47,10 +47,10 @@ def _isolar_diretoria(db) -> None:
     """Expira todo mandato de Diretoria Executiva ainda vigente de OUTROS testes/arquivos
     (mesmo banco cumulativo da sessão de teste) - sem isso, `diretores_aptos` cresce a cada
     teste e o quórum de maioria fica imprevisível (achado real ao escrever esta suíte)."""
-    ontem = datetime.utcnow() - timedelta(days=1)
+    ja_acabou = datetime.utcnow() - timedelta(days=2)  # o último dia conta inteiro
     for m in db.query(Mandato).filter(Mandato.orgao_codigo == "DIRETORIA_EXECUTIVA").all():
         if m.vigente():
-            m.data_fim_previsto = ontem
+            m.data_fim_previsto = ja_acabou
     db.commit()
 
 

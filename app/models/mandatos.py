@@ -8,13 +8,17 @@ pode falhar em silêncio - mesma decisão já tomada para período de experiênc
 associado (v1.2/v1.4). A concessão de permissão pelo cargo funciona pelo mesmo princípio:
 `OpcaoCatalogo.metadados["permissoes"]` do cargo (v2.1, seed em `seed_catalogos`) é somada, em
 tempo real, às permissões do nível de acesso por `app.security.usuario_tem_permissao` - nunca um
-valor gravado que alguém precisa lembrar de atualizar."""
+valor gravado que alguém precisa lembrar de atualizar.
+
+O mandato vale do começo do primeiro dia até o fim do último, no horário de Belém. `data_inicio` e `data_fim_previsto` guardam o DIA (a
+meia-noite é só o jeito de gravar): quem compara com a hora usa `vigente` e `comeca_em`, nunca as duas colunas direto."""
 from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String
 
 from app.database import Base
+from app.services.fuso import comeco_do_dia_em_belem, hoje_em_belem
 
 RENUNCIA = "Renúncia"
 DESTITUICAO = "Destituição"
@@ -28,8 +32,8 @@ class Mandato(Base):
     id_associado = Column(Integer, ForeignKey("associados.id_associado"), nullable=False, index=True)
     orgao_codigo = Column(String(50), nullable=False, index=True)
     cargo_codigo = Column(String(50), nullable=False, index=True)
-    data_inicio = Column(DateTime, nullable=False)
-    data_fim_previsto = Column(DateTime, nullable=False)
+    data_inicio = Column(DateTime, nullable=False)  # o primeiro dia (só o dia vale)
+    data_fim_previsto = Column(DateTime, nullable=False)  # o último dia, inteiro (só o dia vale)
     # Só preenchido em encerramento antecipado (vacância) - vencimento natural no
     # `data_fim_previsto` nunca grava nada, é calculado na leitura (ver `vigente`).
     data_fim_efetivo = Column(DateTime, nullable=True)
@@ -43,7 +47,12 @@ class Mandato(Base):
         momento = em or datetime.utcnow()
         if self.data_fim_efetivo is not None and momento >= self.data_fim_efetivo:
             return False
-        return self.data_inicio <= momento <= self.data_fim_previsto
+        return self.data_inicio.date() <= hoje_em_belem(momento) <= self.data_fim_previsto.date()
+
+    @property
+    def comeca_em(self) -> datetime:
+        """O instante (UTC) em que o mandato passa a valer: a meia-noite de Belém do primeiro dia."""
+        return comeco_do_dia_em_belem(self.data_inicio.date())
 
 
 class FotoDaDiretoria(Base):

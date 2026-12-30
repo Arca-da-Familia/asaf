@@ -129,7 +129,7 @@ def vinculos_vivos(db: Session, id_pessoa: int, agora: datetime) -> list[str]:
             motivos.append(f"o desligamento só vale a partir de {dia_em_belem(x.data_desligamento)}")
     ids_associado = [x.id_associado for x in associados]
     if ids_associado:
-        if any(m.vigente(agora) or m.data_inicio > agora for m in db.query(Mandato).filter(Mandato.id_associado.in_(ids_associado))
+        if any(m.vigente(agora) or m.comeca_em > agora for m in db.query(Mandato).filter(Mandato.id_associado.in_(ids_associado))
                if m.data_fim_efetivo is None or m.data_fim_efetivo > agora):
             motivos.append("tem mandato vigente (ou que vai começar) na Diretoria ou no Conselho Fiscal")
         if db.query(TituloFinanceiro.id_titulo).filter(TituloFinanceiro.id_associado.in_(ids_associado), TituloFinanceiro.status == "Aberto").first():

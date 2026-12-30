@@ -16,6 +16,7 @@ from app.models.mandatos import FotoDaDiretoria, Mandato
 from app.services import armazenamento
 from app.services import fotos_da_diretoria as servico
 from tests.test_foto_da_diretoria import _enviar, _jpeg, _linha_publica, _novo_dirigente
+from tests.apoio_mandatos import cabecalho_de_quem_registra
 from tests.test_publico import _dar_posse
 
 
@@ -24,7 +25,7 @@ def _foto(db, dirigente) -> FotoDaDiretoria | None:
     return db.query(FotoDaDiretoria).filter(FotoDaDiretoria.id_pessoa == dirigente.id_pessoa).first()
 
 
-def _com_foto(client, auth_headers, db, cargo="PRESIDENTE"):
+def _com_foto(client, auth_headers, db, cargo="TESOUREIRO"):
     dirigente, id_mandato = _novo_dirigente(db, cargo=cargo, client=client, auth_headers=auth_headers)
     assert _enviar(client, auth_headers, dirigente.id_associado, _jpeg()).status_code == 201
     foto = _foto(db, dirigente)
@@ -47,9 +48,9 @@ def _auditorias(db, acao, id_foto, desde=0):
 def test_encerrar_o_mandato_apaga_a_foto_na_hora(client, auth_headers, db):
     dirigente, id_mandato, id_foto, arquivo = _com_foto(client, auth_headers, db)
     assert armazenamento.obter().ler(servico.PASTA_DAS_FOTOS, arquivo) is not None
-    desde = _ultimo_log(db)
+    registra, desde = cabecalho_de_quem_registra(db), _ultimo_log(db)
 
-    r = client.post(f"/api/mandatos/{id_mandato}/encerrar", headers=auth_headers, json={"motivo": "Renúncia"})
+    r = client.post(f"/api/mandatos/{id_mandato}/encerrar", headers=registra, json={"motivo": "Renúncia"})
     assert r.status_code == 200, r.text
     assert r.json()["foto_apagada"] is True
 
@@ -63,15 +64,16 @@ def test_encerrar_o_mandato_apaga_a_foto_na_hora(client, auth_headers, db):
 
 
 def test_encerrar_um_mandato_nao_apaga_a_foto_de_quem_tem_outro_vigente(client, auth_headers, db):
-    dirigente, id_mandato, id_foto, arquivo = _com_foto(client, auth_headers, db, cargo="PRESIDENTE")
-    id_outro = _dar_posse(client, auth_headers, dirigente, "DIRETORIA_EXECUTIVA", "SECRETARIO")
-    r = client.post(f"/api/mandatos/{id_mandato}/encerrar", headers=auth_headers, json={"motivo": "Renúncia"})
+    dirigente, id_mandato, id_foto, arquivo = _com_foto(client, auth_headers, db)
+    id_outro = _dar_posse(client, auth_headers, dirigente, "DIRETORIA_EXECUTIVA", "VICE_TESOUREIRO")
+    registra = cabecalho_de_quem_registra(db)
+    r = client.post(f"/api/mandatos/{id_mandato}/encerrar", headers=registra, json={"motivo": "Renúncia"})
     assert r.status_code == 200, r.text
     assert r.json()["foto_apagada"] is False
     assert _foto(db, dirigente) is not None and armazenamento.obter().ler(servico.PASTA_DAS_FOTOS, arquivo) is not None
     assert _linha_publica(client, dirigente.nome_completo)["foto"] is not None
     # o último mandato encerrado leva a foto
-    assert client.post(f"/api/mandatos/{id_outro}/encerrar", headers=auth_headers, json={"motivo": "Renúncia"}).json()["foto_apagada"] is True
+    assert client.post(f"/api/mandatos/{id_outro}/encerrar", headers=registra, json={"motivo": "Renúncia"}).json()["foto_apagada"] is True
     assert _foto(db, dirigente) is None
 
 
@@ -82,7 +84,7 @@ def test_a_rotina_apanha_o_vencimento_natural_do_mandato(client, auth_headers, d
     assert _foto(db, dirigente) is not None
 
     mandato = db.query(Mandato).filter(Mandato.id_mandato == id_mandato).one()
-    mandato.data_fim_previsto = datetime.utcnow() - timedelta(days=1)  # o mandato venceu sozinho, sem clique de ninguém
+    mandato.data_fim_previsto = datetime.utcnow() - timedelta(days=2)  # o mandato venceu sozinho, sem clique de ninguém
     db.commit()
     assert servico.apagar_fotos_sem_mandato(db)[0] >= 1
     assert _foto(db, dirigente) is None
@@ -122,7 +124,7 @@ def test_quem_vai_tomar_posse_mantem_a_foto_e_quem_nunca_teve_mandato_tem_24_hor
 def test_se_o_armazenamento_falha_a_foto_continua_cadastrada_e_a_proxima_rodada_apaga(client, auth_headers, db, monkeypatch):
     dirigente, id_mandato, id_foto, arquivo = _com_foto(client, auth_headers, db)
     mandato = db.query(Mandato).filter(Mandato.id_mandato == id_mandato).one()
-    mandato.data_fim_previsto = datetime.utcnow() - timedelta(days=1)
+    mandato.data_fim_previsto = datetime.utcnow() - timedelta(days=2)
     db.commit()
 
     original = servico.remover_arquivo

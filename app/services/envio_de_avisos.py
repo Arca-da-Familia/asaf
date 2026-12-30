@@ -45,6 +45,7 @@ _STATUS = re.compile(r"\b([245]\.\d{1,3}\.\d{1,3})\b")
 
 # o tipo de cada erro do servidor de e-mail
 LIMITE, DEFINITIVA, ENDERECO_INEXISTENTE, PASSAGEIRA, CONEXAO, REMETENTE = "limite", "definitiva", "endereco_inexistente", "passageira", "conexao", "remetente"
+LOGIN = "login"  # o servidor recusou a entrada na conta de e-mail (senha recusada, tentativas demais): nenhuma mensagem sairia
 PAUSA = "pausa"  # o servidor pediu para esperar no REMETENTE (4xx): ninguém tem culpa; para a rodada sem alarme
 
 
@@ -68,10 +69,12 @@ def _codigo_e_texto(erro: Exception) -> tuple[Optional[int], str]:
 
 def classificar(erro: Exception) -> str:
     """O que fazer com o erro de UMA mensagem: 'limite' (a conta chegou ao limite do dia: parar), 'remetente' (o servidor recusou o REMETENTE: configuração, parar),
-    'conexao' (a conexão caiu ou o servidor a fechou com 421: parar), 'endereco_inexistente' / 'definitiva' (recusa de vez desta pessoa) ou 'passageira' (tentar de novo depois)."""
+    'login' (o servidor recusou a entrada na conta: parar), 'conexao' (a conexão não abriu, caiu ou o servidor a fechou com 421: parar), 'endereco_inexistente' / 'definitiva' (recusa de vez desta pessoa) ou 'passageira' (tentar de novo depois)."""
     codigo, texto = _codigo_e_texto(erro)
     if "5.4.5" in texto or "sending limit" in texto.lower():
         return LIMITE
+    if isinstance(erro, smtplib.SMTPAuthenticationError):
+        return LOGIN
     if codigo == 421 or isinstance(erro, smtplib.SMTPServerDisconnected):
         return CONEXAO
     if codigo is None:
@@ -79,6 +82,8 @@ def classificar(erro: Exception) -> str:
         return CONEXAO
     if isinstance(erro, smtplib.SMTPSenderRefused):
         return REMETENTE if 500 <= codigo < 600 else PAUSA
+    if not isinstance(erro, (smtplib.SMTPRecipientsRefused, smtplib.SMTPDataError)):
+        return CONEXAO  # a recusa veio antes da mensagem (ao conectar ou ao ligar a cifra): vale para todas, não para uma pessoa
     if 500 <= codigo < 600:
         status = _STATUS.search(texto)
         return ENDERECO_INEXISTENTE if status and status.group(1).startswith("5.1.") else DEFINITIVA
@@ -95,6 +100,7 @@ def motivo_legivel(erro: Exception, tipo: str) -> str:
         DEFINITIVA: "O servidor recusou a mensagem",
         PASSAGEIRA: "O servidor pediu para tentar mais tarde",
         CONEXAO: "A conexão com o servidor de e-mail caiu durante o envio",
+        LOGIN: "O servidor de e-mail recusou a entrada na conta (senha recusada ou tentativas demais)",
     }
     return _ENDERECO.sub("(endereço)", frases.get(tipo, "Falha no envio") + sufixo)[:300]
 

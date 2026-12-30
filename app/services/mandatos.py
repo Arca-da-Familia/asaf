@@ -1,18 +1,90 @@
 """v2.1 - leitura de mandatos vigentes e das permissões que eles concedem. Nada aqui é
 persistido/recalculado por job: cada função consulta o estado atual e responde na hora (mesmo
 princípio de app/services/categoria_associado.py para o período de experiência/licença)."""
-from datetime import datetime, timedelta
+from datetime import date, datetime
 from typing import Optional
 
 from sqlalchemy.orm import Session
 
-from sqlalchemy import func
-
-from app.models.core import Catalogo, OpcaoCatalogo
+from app.models.associados import Associado
+from app.models.core import Catalogo, OpcaoCatalogo, Usuario
 from app.models.mandatos import Mandato
 from app.services.estatuto import obter_regra_vigente
+from app.services.fuso import hoje_em_belem
 
 ORGAO_CONSELHO_FISCAL = "CONSELHO_FISCAL"
+ORGAO_DIRETORIA = "DIRETORIA_EXECUTIVA"
+PRESIDENTE = "PRESIDENTE"
+VICE_PRESIDENTES = ("VICE_PRESIDENTE", "VICE_PRESIDENTE_2")
+PRIMEIRO_SECRETARIO, SEGUNDO_SECRETARIO = "SECRETARIO", "VICE_SECRETARIO"
+REGISTRADORES = (PRESIDENTE, PRIMEIRO_SECRETARIO, SEGUNDO_SECRETARIO)
+REGISTRAR_MANDATOS = "registrar_mandatos"  # calculada (ver `pode_registrar_mandatos`): não existe na tabela de permissões
+
+
+def em_exercicio_na_diretoria(db: Session, *cargos: str, em: Optional[datetime] = None) -> list[Mandato]:
+    """Os mandatos vigentes (agora, ou no instante `em`) destes cargos da Diretoria Executiva."""
+    return [m for m in db.query(Mandato).filter(Mandato.orgao_codigo == ORGAO_DIRETORIA, Mandato.cargo_codigo.in_(cargos)).all() if m.vigente(em)]
+
+
+def quem_registra_mandatos(db: Session, em: Optional[datetime] = None) -> list[Mandato]:
+    """Os mandatos de quem registra: o Presidente e o 1º Secretário em exercício; o 2º Secretário, só quando não há 1º."""
+    em_exercicio = em_exercicio_na_diretoria(db, *REGISTRADORES, em=em)
+    if any(m.cargo_codigo == PRIMEIRO_SECRETARIO for m in em_exercicio):
+        em_exercicio = [m for m in em_exercicio if m.cargo_codigo != SEGUNDO_SECRETARIO]
+    return em_exercicio
+
+
+def so_registra_quem_nao_tem_acesso(db: Session, em: Optional[datetime] = None) -> bool:
+    """Há quem registre mandatos pelo cargo, mas ninguém deles tem conta ativa no sistema? (o segundo passo por cadastrar não conta: a pessoa
+    entra e o cadastra)"""
+    ids = {m.id_associado for m in quem_registra_mandatos(db, em)}
+    return bool(ids) and db.query(Usuario.id_usuario).join(Associado, Associado.id_usuario == Usuario.id_usuario).filter(
+        Associado.id_associado.in_(ids), Usuario.ativo.is_(True),
+    ).first() is None
+
+
+def primeira_carga(db: Session) -> bool:
+    """Ainda não houve Presidente nem Secretário em exercício desde que o sistema existe? O mandato antigo, já vencido quando foi cadastrado
+    (histórico), e o que ainda vai começar não contam."""
+    hoje = hoje_em_belem()
+    return not any(
+        m.data_inicio.date() <= hoje and (m.criado_em is None or m.data_fim_previsto.date() >= hoje_em_belem(m.criado_em))
+        for m in db.query(Mandato).filter(Mandato.orgao_codigo == ORGAO_DIRETORIA, Mandato.cargo_codigo.in_(REGISTRADORES)).all()
+    )
+
+
+def pode_registrar_mandatos(db: Session, usuario: Usuario) -> bool:
+    """v9.6t (decisão do Presidente, 25/11/2026) - quem registra e encerra mandato de QUALQUER cargo: o Presidente e o 1º Secretário em exercício;
+    o 2º Secretário só quando não há 1º em exercício (Estatuto, art. 22, parágrafo único). A permissão `governanca` sozinha não basta.
+
+    A primeira carga: até o primeiro Presidente ou Secretário entrar em exercício, quem gerencia os acessos registra. Não é "nenhum mandato no
+    sistema": a carga pode começar por qualquer cargo sem trancar a associação. Depois disso ela não volta (o que fazer se TODOS os mandatos
+    vencerem sem eleição não está decidido: pergunta ao Presidente, 23/12/2026)."""
+    from app.security import usuario_tem_permissao  # import local: app.security importa este módulo
+
+    if getattr(usuario, "id_nivel_impersonado", None):
+        return False  # "ver como" só lê
+    em_exercicio = quem_registra_mandatos(db)
+    if not em_exercicio:
+        return primeira_carga(db) and usuario_tem_permissao(db, usuario, "gerenciar_acesso")
+    return db.query(Associado.id_associado).filter(
+        Associado.id_usuario == usuario.id_usuario, Associado.id_associado.in_({m.id_associado for m in em_exercicio}),
+    ).first() is not None
+
+
+def e_a_propria_pessoa(db: Session, usuario: Usuario, id_associado: int) -> bool:
+    """O associado é a mesma PESSOA de quem está operando? (pela pessoa, não pelo número do cadastro)"""
+    id_pessoa = db.query(Associado.id_pessoa).filter(Associado.id_associado == id_associado).scalar()
+    return id_pessoa is not None and db.query(Associado.id_associado).filter(
+        Associado.id_usuario == usuario.id_usuario, Associado.id_pessoa == id_pessoa,
+    ).first() is not None
+
+
+def esperar_a_vez_nos_mandatos(db: Session) -> None:
+    """Quem registra ou encerra mandato entra numa fila (trava uma linha do banco até o fim da transação): duas pessoas ao mesmo tempo não dão posse
+    a dois titulares nem encerram duas vezes. O que esta sessão já tinha lido é relido depois da espera."""
+    db.query(Catalogo.id_catalogo).filter(Catalogo.chave == "titulo_cargo").with_for_update().first()
+    db.expire_all()
 
 
 def vagas_do_cargo(db: Session, orgao_codigo: str, cargo_codigo: str) -> int:
@@ -24,36 +96,29 @@ def vagas_do_cargo(db: Session, orgao_codigo: str, cargo_codigo: str) -> int:
 
 
 def mandatos_que_ocupam_a_vaga(
-    db: Session, orgao_codigo: str, cargo_codigo: str, inicio: datetime, fim: datetime, agora: Optional[datetime] = None,
+    db: Session, orgao_codigo: str, cargo_codigo: str, inicio: date, fim: date, agora: Optional[datetime] = None,
 ) -> list[Mandato]:
-    """Mandatos do mesmo órgão e cargo cujo período se sobrepõe ao pedido [inicio, fim). Um mandato encerrado antes do prazo deixa de ocupar
-    a vaga no instante do encerramento; por isso um mandato que já começou (início hoje ou antes) conta a partir de AGORA, e a posse de
-    quem substitui no mesmo dia de uma vacância passa."""
+    """Mandatos do mesmo órgão e cargo que têm algum dia em comum com o pedido (de `inicio` a `fim`, os dois inteiros). Um mandato encerrado
+    antes do prazo deixa de ocupar a vaga no instante do encerramento; por isso um mandato que já começou (início hoje ou antes) conta a partir
+    de AGORA, e a posse de quem substitui no mesmo dia de uma vacância passa."""
     momento = agora or datetime.utcnow()
-    comeca_em = inicio if fim <= momento else max(inicio, momento)
-    fim_da_ocupacao = func.coalesce(Mandato.data_fim_efetivo, Mandato.data_fim_previsto)
-    return (
-        db.query(Mandato)
-        .filter(
-            Mandato.orgao_codigo == orgao_codigo, Mandato.cargo_codigo == cargo_codigo,
-            Mandato.data_inicio < fim, fim_da_ocupacao > comeca_em,
-        )
-        .all()
-    )
+    hoje = hoje_em_belem(momento)
+    em_curso = inicio <= hoje <= fim
+    comeca = hoje if em_curso else inicio
+
+    def ainda_ocupa(m: Mandato) -> bool:
+        if m.data_fim_efetivo is None:
+            return True
+        return m.data_fim_efetivo > momento if em_curso else hoje_em_belem(m.data_fim_efetivo) >= inicio
+
+    return [
+        m for m in db.query(Mandato).filter(Mandato.orgao_codigo == orgao_codigo, Mandato.cargo_codigo == cargo_codigo).all()
+        if m.data_inicio.date() <= fim and m.data_fim_previsto.date() >= comeca and ainda_ocupa(m)
+    ]
 
 
 def mandatos_vigentes_do_associado(db: Session, id_associado: int, em: Optional[datetime] = None) -> list[Mandato]:
-    momento = em or datetime.utcnow()
-    candidatos = (
-        db.query(Mandato)
-        .filter(
-            Mandato.id_associado == id_associado,
-            Mandato.data_inicio <= momento,
-            Mandato.data_fim_previsto >= momento,
-        )
-        .all()
-    )
-    return [m for m in candidatos if m.vigente(momento)]
+    return [m for m in db.query(Mandato).filter(Mandato.id_associado == id_associado).all() if m.vigente(em)]
 
 
 def permissoes_por_mandatos_vigentes(db: Session, id_associado: int, em: Optional[datetime] = None) -> set[str]:
@@ -81,24 +146,12 @@ def permissoes_por_mandatos_vigentes(db: Session, id_associado: int, em: Optiona
     return permissoes
 
 
-def mandatos_vencendo(db: Session, dias: int = 90) -> list[dict]:
+def mandatos_vencendo(db: Session, dias: int = 90, agora: Optional[datetime] = None) -> list[dict]:
     """Alerta de mandato vencendo (90/30/7 dias) - calculado sob demanda na leitura, nunca por
     job/cron que pode falhar em silêncio. Só considera mandato hoje vigente (encerramento
-    antecipado já resolvido não "vence" de novo)."""
-    agora = datetime.utcnow()
-    limite = agora + timedelta(days=dias)
-    candidatos = (
-        db.query(Mandato)
-        .filter(
-            Mandato.data_fim_efetivo.is_(None),
-            Mandato.data_inicio <= agora,
-            Mandato.data_fim_previsto >= agora,
-            Mandato.data_fim_previsto <= limite,
-        )
-        .order_by(Mandato.data_fim_previsto)
-        .all()
-    )
-    return [
-        {"mandato": m, "dias_restantes": (m.data_fim_previsto - agora).days}
-        for m in candidatos
-    ]
+    antecipado já resolvido não "vence" de novo). No último dia faltam 0 dias."""
+    agora = agora or datetime.utcnow()
+    hoje = hoje_em_belem(agora)
+    candidatos = db.query(Mandato).filter(Mandato.data_fim_efetivo.is_(None)).order_by(Mandato.data_fim_previsto).all()
+    vencendo = [{"mandato": m, "dias_restantes": (m.data_fim_previsto.date() - hoje).days} for m in candidatos if m.vigente(agora)]
+    return [v for v in vencendo if v["dias_restantes"] <= dias]
