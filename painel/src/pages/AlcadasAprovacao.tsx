@@ -28,7 +28,7 @@ import {
   type DelegacaoAprovacao,
 } from '@/lib/api'
 import { ehCelular } from '@/lib/celular'
-import { formatarData, formatarDia, paraInstante } from '@/lib/datas'
+import { formatarDia, paraInstante } from '@/lib/datas'
 import { usePaginaLocal } from '@/lib/pagina-local'
 import { useRotuloDoCatalogo } from '@/lib/rotulo-do-catalogo'
 import {
@@ -352,9 +352,15 @@ function Situacao({ delegacao: d }: { delegacao: DelegacaoAprovacao }) {
   return <Selo tom="bg-verde-tinta text-verde-texto">Vigente</Selo>
 }
 
-// as delegações antigas guardavam só o dia (meia-noite); as de agora guardam o instante em que ele termina em Belém
+// as delegações antigas guardavam só o dia (meia-noite); as de agora guardam o instante em que ele termina em Belém, e o dia mostrado é sempre o de lá,
+// mesmo num aparelho com outro fuso
+const diaEmBelem = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Belem',
+})
 const dia = (valor: string) =>
-  /T00:00:00(\.0+)?$/.test(valor) ? formatarDia(valor) : formatarData(valor)
+  /T00:00:00(\.0+)?$/.test(valor)
+    ? formatarDia(valor)
+    : diaEmBelem.format(paraInstante(valor))
 
 type Janela =
   { tipo: 'alcada'; alcada?: AlcadaAprovacao } | { tipo: 'delegacao' } | null
