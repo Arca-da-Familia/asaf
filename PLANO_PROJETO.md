@@ -2673,6 +2673,9 @@ Antes de seguir adiante: aplicar o checklist padrão da seção 4.1 e conferir e
       aprovação; "Paga" é lida do título gerado, então o estorno desfaz sozinho; `PUT /api/alcadas-aprovacao/{id}` edita a faixa, com o antes e
       o depois na Auditoria; a delegação vale até o fim do último dia. Aprovar uma compra só gera o título a pagar: o pagamento e a dupla
       assinatura dele acontecem no banco, e a saída continua sendo só o registro.
+      **Robô**: `painel/e2e-hml/v9.6f-01-compras-e-alcadas.spec.ts` (o quadro com os filtros, a faixa amarela e "Arquivadas" no computador; a
+      faixa de alçada, o pedido até a segunda assinatura e a delegação que termina hoje no celular; a Auditoria em cada história). Falta rodá-lo na
+      homologação.
       **Homologação**: pendente. **Produção**: pendente.
 - [ ] Etapa 3 · módulo a módulo: cada módulo numa rodada própria de escolha, com todas as telas dele. As escolhas da rodada 2 estão guardadas
       no artefato para quando cada módulo chegar: Financeiro (notebook "saldo em destaque e botões de ação", celular "saldo verde e atalhos"),
