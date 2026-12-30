@@ -128,8 +128,7 @@ export function Anexo({
             }}
             className="min-h-11 px-1 font-bold text-primary underline sm:min-h-6"
           >
-            Tirar{' '}
-            <span className="sr-only">o arquivo: {nomeDoCampo}</span>
+            Tirar <span className="sr-only">o arquivo: {nomeDoCampo}</span>
           </button>
         </div>
       )}
