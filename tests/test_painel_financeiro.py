@@ -13,6 +13,7 @@ num centro de custo criados aqui; o que está em atraso (que é de hoje) é medi
 import uuid
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from typing import Optional
 
 from app.models.financeiro import (
     CentroDeCusto, ContaFinanceira, Exercicio, LancamentoContabil, PartidaContabil, PlanoDeContas, PlanoDeContribuicao, TituloFinanceiro,
@@ -61,11 +62,13 @@ def _exercicio(db, ano: int) -> int:
     return exercicio.id_exercicio
 
 
-def _lancamento(db, quando: datetime, *partidas, historico="Lançamento do painel"):
-    """`partidas`: (conta, "Debito" | "Credito", valor, centro de custo ou None)."""
+def _lancamento(db, quando: Optional[datetime], *partidas, historico="Lançamento do painel", no_dia: Optional[datetime] = None, titulo=None, origem="TESTE_PAINEL"):
+    """`partidas`: (conta, "Debito" | "Credito", valor, centro de custo ou None). `quando`: a data a que o lançamento se refere; `no_dia`: o dia em que
+    o dinheiro entrou ou saiu, quando é outro."""
+    no_dia = no_dia or quando
     lancamento = LancamentoContabil(
-        id_exercicio=_exercicio(db, quando.year), numero_sequencial=900000 + uuid.uuid4().int % 99999, historico=historico, tipo_origem="TESTE_PAINEL",
-        data_lancamento=quando, data_competencia=quando,
+        id_exercicio=_exercicio(db, (quando or no_dia).year), numero_sequencial=900000 + uuid.uuid4().int % 99999, historico=historico, tipo_origem=origem,
+        data_lancamento=no_dia, data_competencia=quando, id_titulo=titulo.id_titulo if titulo else None,
     )
     db.add(lancamento)
     db.flush()
@@ -195,6 +198,68 @@ def test_mais_de_seis_categorias_vira_as_cinco_maiores_e_outras(client, auth_hea
     assert categorias == [(d.descricao_conta, Decimal(v)) for d, v in zip(despesas[:5], valores[:5])] + [("Outras despesas", Decimal("30"))]
     assert _d(corpo["numeros"]["saiu"]) == Decimal("2530")
     assert sum(v for _, v in categorias) == Decimal("2530")
+
+
+def test_seis_categorias_aparecem_todas_pelo_nome(client, auth_headers, db, exercicio_financeiro_aberto):
+    """O resto só junta contas quando são mais de seis: com seis, "Outras despesas" esconderia uma conta só."""
+    conta_banco, banco = _financeira(db, "Banco das seis categorias")
+    despesas = [_conta(db, "Despesa", f"Sexta {i} do painel") for i in range(6)]
+    for i, despesa in enumerate(despesas):
+        _lancamento(db, datetime(2067, 6, 10), (despesa, "Debito", str(600 - i), None), (conta_banco, "Credito", str(600 - i), None))
+    db.commit()
+    corpo = _painel(client, auth_headers, de="2067-06", ate="2067-06", id_conta_financeira=banco.id_conta_financeira)
+    assert [c["nome"] for c in corpo["despesas_por_categoria"]] == [d.descricao_conta for d in despesas]
+
+
+def test_o_valor_conta_no_mes_a_que_se_refere_e_nao_no_dia_do_dinheiro(client, auth_headers, db, exercicio_financeiro_aberto):
+    conta_banco, banco = _financeira(db, "Banco do mês de referência")
+    mensalidades = _conta(db, "Receita", "Mensalidades do mês de referência")
+    # a mensalidade de julho, paga em setembro
+    _lancamento(db, datetime(2067, 7, 1), (conta_banco, "Debito", "70", None), (mensalidades, "Credito", "70", None), no_dia=datetime(2067, 9, 5))
+    # o lançamento antigo, sem a data de referência: vale o dia dele
+    _lancamento(db, None, (conta_banco, "Debito", "5", None), (mensalidades, "Credito", "5", None), no_dia=datetime(2067, 8, 5))
+    db.commit()
+    corpo = _painel(client, auth_headers, de="2067-07", ate="2067-09", id_conta_financeira=banco.id_conta_financeira)
+    assert [(m["mes"], _d(m["entradas"]), _d(m["saldo_no_fim"])) for m in corpo["por_mes"]] == [
+        ("2067-07", Decimal("70"), Decimal("70")), ("2067-08", Decimal("5"), Decimal("75")), ("2067-09", Decimal("0"), Decimal("75")),
+    ]
+
+
+def test_contas_e_projetos_de_mesmo_nome_nao_se_confundem(client, auth_headers, db, exercicio_financeiro_aberto):
+    conta_banco, banco = _financeira(db, "Banco dos nomes")
+    outro_banco, outro = _financeira(db, "Banco dos nomes")
+    outro_banco.descricao_conta = conta_banco.descricao_conta
+    iguais = [_conta(db, "Despesa", "Material") for _ in range(2)]
+    iguais[1].descricao_conta = iguais[0].descricao_conta
+    # uma conta do plano com o nome que o resto usa
+    outras = _conta(db, "Despesa", "Outras")
+    outras.descricao_conta = "Outras despesas"
+    demais = [_conta(db, "Despesa", f"Demais {i}") for i in range(4)]
+    for i, despesa in enumerate([*iguais, outras, *demais]):
+        _lancamento(db, datetime(2067, 10, 10), (despesa, "Debito", str(100 - i), None), (conta_banco, "Credito", str(100 - i), None))
+    projetos = [ProjetoEvento(nome_projeto="Projeto de nome repetido do painel") for _ in range(2)]
+    db.add_all(projetos)
+    db.flush()
+    centros = [CentroDeCusto(codigo=f"CCN{uuid.uuid4().hex[:6]}", nome="Centro de nome repetido do painel", id_projeto=p.id_projeto, ativo=True) for p in projetos]
+    db.add_all(centros)
+    db.flush()
+    doacoes = _conta(db, "Receita", "Doações dos nomes")
+    for i, centro in enumerate(centros):
+        _lancamento(db, datetime(2067, 10, 12), (conta_banco, "Debito", str(20 - i), centro), (doacoes, "Credito", str(20 - i), centro))
+    db.commit()
+
+    corpo = _painel(client, auth_headers, de="2067-10", ate="2067-10", id_conta_financeira=banco.id_conta_financeira)
+    assert [c["nome"] for c in corpo["despesas_por_categoria"]] == [
+        f"{iguais[0].descricao_conta} ({iguais[0].codigo_contabil})", f"{iguais[1].descricao_conta} ({iguais[1].codigo_contabil})",
+        f"Outras despesas ({outras.codigo_contabil})", demais[0].descricao_conta, demais[1].descricao_conta, "Outras despesas",
+    ]
+    assert [p["nome"] for p in corpo["projetos"]] == [f"Projeto de nome repetido do painel (nº {p.id_projeto})" for p in projetos]
+    # nas listas de escolha também: sem isso, a pessoa não sabe qual das duas escolheu
+    contas = {c["id"]: c["nome"] for c in corpo["filtros_disponiveis"]["contas_financeiras"]}
+    assert contas[banco.id_conta_financeira] == f"{conta_banco.descricao_conta} ({conta_banco.codigo_contabil})"
+    assert contas[outro.id_conta_financeira] == f"{conta_banco.descricao_conta} ({outro_banco.codigo_contabil})"
+    destinacoes = {c["id"]: c["nome"] for c in corpo["filtros_disponiveis"]["centros_de_custo"]}
+    assert [destinacoes[c.id_centro_custo] for c in centros] == [f"{c.nome} ({c.codigo})" for c in centros]
 
 
 def test_o_que_esta_em_atraso_e_o_de_hoje_por_faixa_e_sem_nome(client, auth_headers, db):

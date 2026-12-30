@@ -12,6 +12,7 @@ lançamento, ou a data do lançamento quando ela falta; o estorno entra com o si
 - "saldo": o saldo das contas financeiras (banco, poupança, caixa) no fim do último mês do período; "saldo no fim do mês" é o mesmo, mês a mês.
 - "despesas por categoria" e "receitas por origem": cada conta do plano de contas, da maior para a menor; passando de seis, as cinco maiores e o resto
   somado em "Outras despesas" / "Outras receitas".
+  Duas contas de mesmo nome (e a conta chamada como o resto) levam o código do plano de contas ao lado do nome.
 - "projetos": os centros de custo ligados a um projeto; entradas e saídas no período e o saldo (o que entrou menos o que saiu, desde o começo até o fim
   do período).
 - "em atraso": HOJE (no dia de Belém), não depende do período nem dos filtros: as mensalidades (título A Receber de um plano de contribuição) ainda
@@ -19,11 +20,13 @@ lançamento, ou a data do lançamento quando ela falta; o estorno entra com o si
   em atraso mais antiga dele: os meses começados desde o vencimento (vencida há 10 dias = 1 mês; há 40 dias = 2 meses).
 
 Os filtros: `de` e `ate` (meses AAAA-MM; sem eles, os últimos 6 meses até o mês de hoje), a conta financeira (o saldo é só dela; receitas e despesas,
-só as dos lançamentos que passaram por ela) e o centro de custo, a "destinação" (só as partidas com aquele centro de custo)."""
+só as dos lançamentos que passaram por ela, mais a receita, mês a mês, dos títulos de vários meses pagos nela) e o centro de custo, a "destinação" (só as
+partidas com aquele centro de custo)."""
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, datetime
 from decimal import Decimal
+from itertools import chain
 from typing import Optional
 
 from fastapi import HTTPException
@@ -34,6 +37,7 @@ from app.models.financeiro import CentroDeCusto, ContaFinanceira, LancamentoCont
 from app.models.projetos import ProjetoEvento
 from app.services.contabilidade import DEBITO
 from app.services.lancamento_tardio import hoje_da_associacao
+from app.services.relatorios import receita_por_periodo_da_conta
 
 MESES_PADRAO = 6
 MAXIMO_DE_MESES = 60
@@ -77,11 +81,16 @@ def _faixa(meses: int) -> str:
     return FAIXAS_DE_ATRASO[-1][0]
 
 
+def _sem_repetir(itens: list[tuple[str, str]], reservados: tuple[str, ...] = ()) -> list[str]:
+    """`itens`: (nome, código). O nome sozinho; quando dois são iguais (ou o nome já tem outro uso), o código vai ao lado: "Material (3.1.02)"."""
+    vezes = Counter(nome for nome, _ in itens)
+    return [f"{nome} ({codigo})" if vezes[nome] > 1 or nome in reservados else nome for nome, codigo in itens]
+
+
 def _maiores(valores: dict[int, Decimal], contas: dict[int, PlanoDeContas], outras: str) -> list[dict]:
-    itens = sorted(
-        ((contas[i].descricao_conta if i in contas else "Conta sem nome", v) for i, v in valores.items() if v != 0),
-        key=lambda item: (-item[1], item[0]),
-    )
+    com_valor = [(contas[i], v) for i, v in valores.items() if v != 0]
+    nomes = _sem_repetir([(conta.descricao_conta, conta.codigo_contabil) for conta, _ in com_valor], reservados=(outras,))
+    itens = sorted(zip(nomes, (v for _, v in com_valor)), key=lambda item: (-item[1], item[0]))
     if len(itens) > CATEGORIAS_NO_GRAFICO + 1:
         resto = sum((v for _, v in itens[CATEGORIAS_NO_GRAFICO:]), ZERO)
         itens = itens[:CATEGORIAS_NO_GRAFICO] + [(outras, resto)]
@@ -165,7 +174,13 @@ def painel(
     receitas_por_conta: dict[int, Decimal] = defaultdict(lambda: ZERO)
     despesas_por_conta: dict[int, Decimal] = defaultdict(lambda: ZERO)
     por_centro: dict[int, dict] = {}
-    for id_conta, tipo_partida, id_centro, ano_ref, mes_ref, valor in consulta:
+    # com a conta escolhida, a receita do semestre pago nela: o lançamento de cada mês não passa pelo banco
+    por_periodo = (
+        (id_conta, tipo, id_centro, quando.year, quando.month, valor)
+        for id_conta, tipo, valor, id_centro, quando in (receita_por_periodo_da_conta(db, conta_escolhida.id_conta, id_centro_custo) if conta_escolhida else [])
+        if quando < fim_exclusivo
+    )
+    for id_conta, tipo_partida, id_centro, ano_ref, mes_ref, valor in chain(consulta, por_periodo):
         valor = Decimal(valor)
         no_periodo = (ano_ref, mes_ref) >= (ano_de, mes_de)
         mes = _texto_do_mes(int(ano_ref), int(mes_ref))
@@ -211,6 +226,8 @@ def painel(
         alvo = por_projeto.setdefault(id_projeto, {"nome": nomes_dos_projetos.get(id_projeto) or f"Projeto {id_projeto}", "entradas": ZERO, "saidas": ZERO, "saldo": ZERO})
         for campo in ("entradas", "saidas", "saldo"):
             alvo[campo] += dados[campo]
+    for dados, nome in zip(por_projeto.values(), _sem_repetir([(p["nome"], f"nº {i}") for i, p in por_projeto.items()])):
+        dados["nome"] = nome
     projetos = sorted(
         (p for p in por_projeto.values() if p["entradas"] or p["saidas"] or p["saldo"]),
         key=lambda p: (-p["saldo"], p["nome"]),
@@ -218,8 +235,10 @@ def painel(
 
     em_atraso, atraso_por_faixa = _em_atraso(db, hoje)
 
-    def nome_da_conta(financeira: ContaFinanceira) -> str:
-        return contas[financeira.id_conta].descricao_conta if financeira.id_conta in contas else f"Conta {financeira.id_conta_financeira}"
+    para_escolher = [f for f in financeiras if f.ativo or f is conta_escolhida]
+    nomes_das_contas = _sem_repetir([(contas[f.id_conta].descricao_conta, contas[f.id_conta].codigo_contabil) for f in para_escolher])
+    destinacoes = [c for c in centros.values() if c.ativo or c.id_centro_custo == id_centro_custo]
+    nomes_das_destinacoes = _sem_repetir([(c.nome, c.codigo) for c in destinacoes])
 
     return {
         "hoje": hoje.isoformat(),
@@ -227,11 +246,11 @@ def painel(
         "filtros": {"id_conta_financeira": id_conta_financeira, "id_centro_custo": id_centro_custo},
         "filtros_disponiveis": {
             "contas_financeiras": sorted(
-                ({"id": f.id_conta_financeira, "nome": nome_da_conta(f)} for f in financeiras if f.ativo or f is conta_escolhida),
+                ({"id": f.id_conta_financeira, "nome": nome} for f, nome in zip(para_escolher, nomes_das_contas)),
                 key=lambda c: c["nome"],
             ),
             "centros_de_custo": sorted(
-                ({"id": c.id_centro_custo, "nome": c.nome} for c in centros.values() if c.ativo or c.id_centro_custo == id_centro_custo),
+                ({"id": c.id_centro_custo, "nome": nome} for c, nome in zip(destinacoes, nomes_das_destinacoes)),
                 key=lambda c: c["nome"],
             ),
         },

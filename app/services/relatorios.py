@@ -4,12 +4,12 @@ projeto) e prestação de contas do exercício, versionada, com o parecer do Con
 já emitido anexado. Todo relatório é calculado na hora contra `PartidaContabil`/`TituloFinanceiro`
 - nenhum número duplicado que possa dessincronizar do razão contábil de verdade, mesma disciplina
 de `app.services.contabilidade.saldo_conta`."""
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session
 
 from app.models.associados import Associado
@@ -17,7 +17,7 @@ from app.models.conselho_fiscal import ParecerPrestacaoContas
 from app.models.financeiro import CentroDeCusto, ContaFinanceira, LancamentoContabil, PartidaContabil, PlanoDeContas, TituloFinanceiro
 from app.models.projetos import ProjetoEvento
 from app.models.relatorios import PrestacaoDeContas
-from app.services.contabilidade import DEBITO, natureza_da_conta
+from app.services.contabilidade import CREDITO, DEBITO, natureza_da_conta
 from app.services.formato import reais
 
 DIAS_TOLERANCIA_INADIMPLENCIA_PADRAO = 30
@@ -33,12 +33,56 @@ def _data_referencia_lancamento(lancamento: LancamentoContabil) -> datetime:
     return lancamento.data_competencia or lancamento.data_lancamento
 
 
+def _depois_do_fim(data_fim: datetime) -> datetime:
+    """O primeiro instante que já não é do período: o fim vem em segundos (23:59:59) e o lançamento automático grava também a fração do segundo."""
+    return data_fim.replace(microsecond=0) + timedelta(seconds=1)
+
+
+def receita_por_periodo_da_conta(db: Session, id_conta: int, id_centro_custo: Optional[int] = None, registrados_ate: Optional[datetime] = None) -> list[tuple]:
+    """A receita dos títulos pagos de uma vez por vários meses (o semestre, o ano), que é da conta do plano de contas `id_conta` (banco ou caixa).
+
+    O pagamento passa pelo banco e fica numa conta de receita a reconhecer; a receita de cada mês sai dela depois, num lançamento que não toca no banco.
+    Com a conta escolhida, essa receita acompanha a conta que recebeu o pagamento do título (paga em duas contas, vai na proporção de cada uma). Devolve
+    as partidas no mesmo formato de `_partidas_com_data`."""
+    data_referencia = func.coalesce(LancamentoContabil.data_competencia, LancamentoContabil.data_lancamento)
+    da_conta = db.query(PartidaContabil.id_lancamento).filter(PartidaContabil.id_conta == id_conta)
+    # o que cada título recebeu, ao todo e por esta conta (o estorno fica de fora: ele desfaz a receita no mesmo lugar em que ela entrou)
+    recebido = (
+        db.query(
+            TituloFinanceiro.id_titulo,
+            func.sum(case((PartidaContabil.id_lancamento.in_(da_conta), PartidaContabil.valor), else_=0)).label("na_conta"),
+            func.sum(PartidaContabil.valor).label("ao_todo"),
+        )
+        .join(PlanoDeContas, PlanoDeContas.id_conta == TituloFinanceiro.id_conta_contabil)
+        .join(LancamentoContabil, LancamentoContabil.id_titulo == TituloFinanceiro.id_titulo)
+        .join(PartidaContabil, (PartidaContabil.id_lancamento == LancamentoContabil.id_lancamento) & (PartidaContabil.id_conta == TituloFinanceiro.id_conta_contabil))
+        .filter(PlanoDeContas.tipo == "Passivo", PartidaContabil.tipo_partida == CREDITO, LancamentoContabil.tipo_origem != "ESTORNO")
+        .group_by(TituloFinanceiro.id_titulo)
+        .subquery()
+    )
+    consulta = (
+        db.query(PartidaContabil.id_conta, PartidaContabil.tipo_partida, PartidaContabil.valor, PartidaContabil.id_centro_custo, data_referencia, recebido.c.na_conta, recebido.c.ao_todo)
+        .join(LancamentoContabil, LancamentoContabil.id_lancamento == PartidaContabil.id_lancamento)
+        .join(recebido, recebido.c.id_titulo == LancamentoContabil.id_titulo)
+        .join(PlanoDeContas, PlanoDeContas.id_conta == PartidaContabil.id_conta)
+        .filter(PlanoDeContas.tipo == "Receita", recebido.c.na_conta > 0)
+    )
+    if id_centro_custo is not None:
+        consulta = consulta.filter(PartidaContabil.id_centro_custo == id_centro_custo)
+    if registrados_ate is not None:
+        consulta = consulta.filter(or_(LancamentoContabil.registrado_em.is_(None), LancamentoContabil.registrado_em <= registrados_ate))
+    return [
+        (conta, tipo, valor if na_conta == ao_todo else (valor * Decimal(na_conta) / Decimal(ao_todo)).quantize(Decimal("0.01")), centro, data_ref)
+        for conta, tipo, valor, centro, data_ref, na_conta, ao_todo in consulta
+    ]
+
+
 def _partidas_com_data(db: Session, registrados_ate: Optional[datetime] = None, id_conta_financeira: Optional[int] = None, id_centro_custo: Optional[int] = None):
     """Todas as partidas do razão contábil, cada uma com a data de referência do lançamento
     (`data_competencia`, ou `data_lancamento` quando nula - mesma regra usada em todo o resto do
     financeiro desde a v3.1). `registrados_ate` (v6.3b): só os lançamentos registrados no sistema até aquele instante (UTC) - os anteriores à
     v6.3b, sem a hora do registro, entram sempre. `id_conta_financeira` e `id_centro_custo` (v9.6c): os mesmos filtros do painel de gráficos
-    (`app/services/painel_financeiro.py`) - só os lançamentos que passaram por aquela conta e só as partidas com aquela destinação."""
+    (`app/services/painel_financeiro.py`) - só os lançamentos que passaram por aquela conta (mais a receita de `receita_por_periodo_da_conta`) e só as partidas com aquela destinação."""
     data_referencia = func.coalesce(LancamentoContabil.data_competencia, LancamentoContabil.data_lancamento)
     consulta = (
         db.query(PartidaContabil.id_conta, PartidaContabil.tipo_partida, PartidaContabil.valor, PartidaContabil.id_centro_custo, data_referencia)
@@ -46,6 +90,7 @@ def _partidas_com_data(db: Session, registrados_ate: Optional[datetime] = None, 
     )
     if registrados_ate is not None:
         consulta = consulta.filter(or_(LancamentoContabil.registrado_em.is_(None), LancamentoContabil.registrado_em <= registrados_ate))
+    por_periodo: list[tuple] = []
     if id_conta_financeira is not None:
         id_conta = db.query(ContaFinanceira.id_conta).filter(ContaFinanceira.id_conta_financeira == id_conta_financeira).scalar()
         if id_conta is None:
@@ -56,7 +101,9 @@ def _partidas_com_data(db: Session, registrados_ate: Optional[datetime] = None, 
         if db.query(CentroDeCusto.id_centro_custo).filter(CentroDeCusto.id_centro_custo == id_centro_custo).scalar() is None:
             raise HTTPException(status_code=404, detail="Centro de custo não encontrado.")
         consulta = consulta.filter(PartidaContabil.id_centro_custo == id_centro_custo)
-    return consulta.all()
+    if id_conta_financeira is not None:
+        por_periodo = receita_por_periodo_da_conta(db, id_conta, id_centro_custo, registrados_ate)
+    return consulta.all() + por_periodo
 
 
 # ==========================================
@@ -74,7 +121,7 @@ def balancete_por_periodo(
         alvo = agregados.setdefault(id_conta, {"saldo_anterior": Decimal("0"), "debitos": Decimal("0"), "creditos": Decimal("0")})
         if data_ref < data_inicio:
             alvo["saldo_anterior"] += valor if tipo_partida == DEBITO else -valor
-        elif data_ref <= data_fim:
+        elif data_ref < _depois_do_fim(data_fim):
             if tipo_partida == DEBITO:
                 alvo["debitos"] += valor
             else:
@@ -122,7 +169,7 @@ def receitas_e_despesas_por_centro_custo(
 
     agregados: dict[Optional[int], dict] = {}
     for id_conta, tipo_partida, valor, id_centro, data_ref in _partidas_com_data(db, id_conta_financeira=id_conta_financeira, id_centro_custo=id_centro_custo):
-        if not (data_inicio <= data_ref <= data_fim):
+        if not (data_inicio <= data_ref < _depois_do_fim(data_fim)):
             continue
         conta = contas.get(id_conta)
         if not conta or conta.tipo not in ("Receita", "Despesa"):
@@ -193,7 +240,7 @@ def extrato_conta_financeira(db: Session, *, id_conta_financeira: int, data_inic
         saldo_corrente += valor if tipo_partida == DEBITO else -valor
         if data_inicio is not None and data_ref < data_inicio:
             continue
-        if data_fim is not None and data_ref > data_fim:
+        if data_fim is not None and data_ref >= _depois_do_fim(data_fim):
             continue
         linhas.append({"data": data_ref, "tipo_partida": tipo_partida, "valor": valor, "saldo_apos": saldo_corrente})
 
