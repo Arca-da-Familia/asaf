@@ -110,25 +110,40 @@ test('Associados: a busca acha pelo nome, fica no endereço e a lista volta quan
   expect(await totalDeRegistros(page)).toBe(todos)
 
   // situação: escolhe uma que tenha gente, e toda linha da lista tem essa situação
-  const situacao = page.getByRole('combobox', { name: /Situação/ })
-  const opcoes = await situacao.locator('option').allInnerTexts()
-  const escolhida = opcoes.find((o) => o !== 'Todas')
+  // (v9.5d: as situações são abas "Nome · quantidade")
+  const abas = page.getByRole('group', { name: 'Situação' })
+  const textos = await abas.getByRole('button').allInnerTexts()
+  const escolhida = textos
+    .map((t) => /^(.+) · (\d+)$/.exec(t.trim()))
+    .find((m) => m && m[1] !== 'Todas' && Number(m[2]) > 0)
   expect(escolhida, 'há ao menos uma situação com gente').toBeTruthy()
-  const nomeDaSituacao = escolhida!.replace(/ \(\d+\)$/, '')
-  const quantos = Number(/\((\d+)\)$/.exec(escolhida!)![1])
-  await situacao.selectOption({ label: escolhida! })
+  const nomeDaSituacao = escolhida![1]!
+  const quantos = Number(escolhida![2])
+  const aba = abas.getByRole('button', { name: escolhida![0], exact: true })
+  await aba.click()
+  await expect(aba).toHaveAttribute('aria-pressed', 'true')
   await expect(page).toHaveURL(/situacao=/)
   await expect(page.getByText(`${quantos} registro(s)`).first()).toBeVisible({
     timeout: 15_000,
   })
-  const celulas = await linhasDaTabela(page)
-    .locator('td:nth-child(4)')
-    .allInnerTexts()
-  expect(celulas.length).toBeGreaterThan(0)
-  expect(
-    celulas.every((c) => c.trim() === nomeDaSituacao),
-    `todas as linhas são "${nomeDaSituacao}"`,
-  ).toBe(true)
+  // a contagem muda antes de a lista chegar: espera todas as linhas serem dessa situação
+  await expect
+    .poll(
+      async () => {
+        const celulas = await linhasDaTabela(page)
+          .locator('td:nth-child(4)')
+          .allInnerTexts()
+        return (
+          celulas.length > 0 &&
+          celulas.every((c) => c.trim() === nomeDaSituacao)
+        )
+      },
+      {
+        timeout: 15_000,
+        message: `todas as linhas são "${nomeDaSituacao}"`,
+      },
+    )
+    .toBe(true)
   await ver(page, info, 'associados-filtro-por-situacao')
 
   // categoria junto: só gente que tem as duas
