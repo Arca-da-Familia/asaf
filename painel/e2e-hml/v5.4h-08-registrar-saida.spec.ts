@@ -322,7 +322,8 @@ test('o relatório de exceção do mês (Padrões suspeitos) lista a saída lan�
   const vigia = vigiar(page)
   await entrar(page, 'presidente')
   // v9.3o: cada relatório tem a sua aba, aberta pelo endereço
-  await page.goto('/financeiro/relatorios?relatorio=padroes-suspeitos')
+  // v9.6c: os relatórios em tabela ficam em /financeiro/relatorios/tabela/... (o endereço antigo ainda leva lá)
+  await page.goto('/financeiro/relatorios/tabela/padroes-suspeitos')
   const secao = page.locator('section').filter({
     has: page.getByRole('heading', {
       name: 'Padrões suspeitos (Conselho Fiscal)',

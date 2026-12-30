@@ -29,6 +29,13 @@ class EspacoCriar(BaseModel):
             raise ValueError("Informe o nome do espaço.")
         return v.strip()
 
+    @field_validator("percentual_reembolso_cancelamento")
+    @classmethod
+    def validar_percentual_reembolso(cls, v):
+        if v is not None and not (0 <= v <= 100):
+            raise ValueError("O percentual de reembolso deve ficar entre 0 e 100.")
+        return v
+
 
 class BloqueioEspacoCriar(BaseModel):
     data_hora_inicio: datetime

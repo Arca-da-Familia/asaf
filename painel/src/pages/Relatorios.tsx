@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useSearchParams } from 'react-router'
-import { useId, useState } from 'react'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
+import { useId, useState, type ReactNode } from 'react'
 
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
 import { formatarVigencia } from '@/lib/datas'
+import { MES_DE_CADA_VALOR } from '@/lib/graficos-do-financeiro'
+import { mesDeHoje } from '@/lib/meses'
 import { useMe } from '@/lib/use-me'
 import {
   gerarPrestacaoDeContas,
@@ -13,12 +15,14 @@ import {
   obterBalancete,
   obterExtratoContaFinanceira,
   obterPadroesSuspeitos,
+  obterPainelFinanceiro,
   obterReceitasDespesas,
   obterReceitasDespesasPorCentroCusto,
   obterRelatorioInadimplencia,
   obterRelatorioPorProjeto,
 } from '@/lib/api'
 import { nomeDoAlerta, nomeDaPartida } from '@/lib/nomes-financeiros'
+import { cn } from '@/lib/utils'
 import { Abas } from '@/components/ui/abas'
 
 // v3.6 (FASE 3 - Financeiro) - demonstrativos financeiros (balancete, receitas x despesas por
@@ -26,6 +30,10 @@ import { Abas } from '@/components/ui/abas'
 // contas do exercício, versionada, com o parecer do Conselho Fiscal (v2.6) já emitido anexado.
 // Exportação contábil pro contador é a FASE 17, já contemplada no desenho desde a v3.0; versão
 // pública em /transparencia/ é a FASE 5/12.7, ainda não existe - por ora só a gestão interna.
+// v9.6c: os Relatórios viraram um painel de gráficos (RelatoriosPainel.tsx); estas são as tabelas completas, uma por aba, no endereço
+// /financeiro/relatorios/tabela/<relatório>. O "Ver a tabela" de cada gráfico chega aqui com o mesmo período (`?de=AAAA-MM-DD&ate=AAAA-MM-DD`) e a
+// conta (`?conta=`), que viram o período e a conta de partida de cada tabela (dali em diante, a pessoa muda como antes). A conta e a destinação
+// (`?centro=`) também filtram "Receitas x despesas" e "Por projeto" (os números são os do gráfico); a faixa no alto diz isso e tira os filtros.
 function formatarReais(valor: number): string {
   return new Intl.NumberFormat('pt-BR', {
     style: 'currency',
@@ -41,10 +49,141 @@ function hojeIso(): string {
   return new Date().toISOString().slice(0, 19)
 }
 
-function useFiltroPeriodo() {
-  const [dataInicio, setDataInicio] = useState(primeiroDiaDoAno())
-  const [dataFim, setDataFim] = useState(hojeIso())
+// a data que veio no endereço (só AAAA-MM-DD; o resto é ignorado e vale o período de sempre)
+function dataDoEndereco(valor: string | null): string | null {
+  return valor && /^\d{4}-\d{2}-\d{2}$/.test(valor) ? valor : null
+}
+
+// v9.6c: no celular, cada relatório é uma parte que abre e fecha em /financeiro/relatorios (RelatoriosPainel.tsx). Ali o título é o da parte e o período
+// (`periodo`, do primeiro ao último dia) é o do alto da tela
+type NaParte = { periodo?: { inicio: string; fim: string } }
+
+function useFiltroPeriodo(periodo?: NaParte['periodo']) {
+  const [parametros] = useSearchParams()
+  const de = dataDoEndereco(parametros.get('de'))
+  const ate = dataDoEndereco(parametros.get('ate'))
+  const [dataInicio, setDataInicio] = useState(
+    de ? `${de}T00:00:00` : primeiroDiaDoAno(),
+  )
+  const [dataFim, setDataFim] = useState(ate ? `${ate}T23:59:59` : hojeIso())
+  if (periodo)
+    return {
+      dataInicio: `${periodo.inicio}T00:00:00`,
+      dataFim: `${periodo.fim}T23:59:59`,
+    }
   return { dataInicio, setDataInicio, dataFim, setDataFim }
+}
+
+function idDoEndereco(valor: string | null): number | undefined {
+  const id = Number(valor)
+  return valor && Number.isInteger(id) && id > 0 ? id : undefined
+}
+
+// a conta financeira e a destinação escolhidas nos gráficos
+function useFiltrosDoPainel() {
+  const [parametros] = useSearchParams()
+  return {
+    idContaFinanceira: idDoEndereco(parametros.get('conta')),
+    idCentroCusto: idDoEndereco(parametros.get('centro')),
+  }
+}
+
+// o painel do mês de hoje: daqui saem o atraso por tempo (os números do gráfico) e os nomes dos filtros escolhidos
+function usePainelDeHoje() {
+  const { idContaFinanceira, idCentroCusto } = useFiltrosDoPainel()
+  const mes = mesDeHoje()
+  return useQuery({
+    queryKey: [
+      'financeiro',
+      'painel',
+      mes,
+      mes,
+      String(idContaFinanceira ?? ''),
+      String(idCentroCusto ?? ''),
+    ],
+    queryFn: () =>
+      obterPainelFinanceiro({
+        de: mes,
+        ate: mes,
+        idContaFinanceira,
+        idCentroCusto,
+      }),
+  })
+}
+
+// v9.6c: quem chega de um gráfico filtrado lê, em cada tabela, se os filtros valem nela
+const TABELAS_COM_OS_FILTROS = ['receitas-despesas', 'por-projeto']
+
+function FaixaDosFiltros({ aba }: { aba: string }) {
+  const { idContaFinanceira, idCentroCusto } = useFiltrosDoPainel()
+  const [, setParametros] = useSearchParams()
+  const { data } = usePainelDeHoje()
+  if (!idContaFinanceira && !idCentroCusto) return null
+  const disponiveis = data?.filtros_disponiveis
+  const nomes = [
+    idContaFinanceira &&
+      (disponiveis?.contas_financeiras.find((c) => c.id === idContaFinanceira)
+        ?.nome ??
+        'a conta escolhida'),
+    idCentroCusto &&
+      (disponiveis?.centros_de_custo.find((c) => c.id === idCentroCusto)
+        ?.nome ??
+        'a destinação escolhida'),
+  ].filter(Boolean)
+  return (
+    <p className="mb-4 rounded-lg border border-border bg-card px-4 py-2 text-sm">
+      {TABELAS_COM_OS_FILTROS.includes(aba) ? (
+        <>
+          Só os lançamentos de <strong>{nomes.join(' · ')}</strong>, como no
+          gráfico.
+        </>
+      ) : (
+        <>
+          O filtro dos gráficos (<strong>{nomes.join(' · ')}</strong>) vale em
+          "Receitas x despesas" e em "Por projeto" (e a conta, no "Extrato por
+          conta"); os outros relatórios mostram tudo.
+        </>
+      )}{' '}
+      <button
+        type="button"
+        className="inline-flex min-h-11 items-center font-semibold text-azul-texto underline-offset-2 hover:underline sm:min-h-8"
+        onClick={() =>
+          setParametros(
+            (antes) => {
+              const proximo = new URLSearchParams(antes)
+              proximo.delete('conta')
+              proximo.delete('centro')
+              return proximo
+            },
+            { replace: true },
+          )
+        }
+      >
+        Tirar o filtro
+      </button>
+    </p>
+  )
+}
+
+/** O relatório num cartão com o título; na parte que abre e fecha do celular, só o conteúdo (o título e o cartão são os da parte). */
+function Relatorio({
+  titulo,
+  classeDoTitulo = 'mb-2',
+  naParte,
+  children,
+}: {
+  titulo: string
+  classeDoTitulo?: string
+  naParte: boolean
+  children: ReactNode
+}) {
+  if (naParte) return children
+  return (
+    <section className="mb-6 rounded-xl border border-border bg-card p-6">
+      <h2 className={cn('font-semibold', classeDoTitulo)}>{titulo}</h2>
+      {children}
+    </section>
+  )
 }
 
 // A consulta que falhou (período invertido, mês inválido...) aparece onde o relatório estaria, em vez de uma lista vazia que parece "sem movimento".
@@ -65,10 +204,12 @@ function FiltroPeriodo({
 }: {
   dataInicio: string
   dataFim: string
-  onAlterarInicio: (v: string) => void
-  onAlterarFim: (v: string) => void
+  onAlterarInicio?: (v: string) => void
+  onAlterarFim?: (v: string) => void
 }) {
   const id = useId()
+  // o período é o do alto da tela: não há o que escolher aqui
+  if (!onAlterarInicio || !onAlterarFim) return null
   // data apagada no campo: fica o período que já estava (uma data vazia não é período)
   return (
     <div className="mb-4 flex flex-wrap items-end gap-2">
@@ -110,8 +251,9 @@ function FiltroPeriodo({
   )
 }
 
-function SecaoBalancete() {
-  const { dataInicio, setDataInicio, dataFim, setDataFim } = useFiltroPeriodo()
+export function SecaoBalancete({ periodo }: NaParte) {
+  const { dataInicio, setDataInicio, dataFim, setDataFim } =
+    useFiltroPeriodo(periodo)
   const {
     data: balancete,
     isLoading,
@@ -128,8 +270,7 @@ function SecaoBalancete() {
   )
 
   return (
-    <section className="mb-6 rounded-xl border border-border bg-card p-6">
-      <h2 className="mb-2 font-semibold">Balancete por período</h2>
+    <Relatorio titulo="Balancete por período" naParte={!!periodo}>
       <FiltroPeriodo
         dataInicio={dataInicio}
         dataFim={dataFim}
@@ -212,20 +353,21 @@ function SecaoBalancete() {
             </p>
           )}
       </div>
-    </section>
+    </Relatorio>
   )
 }
 
 function SecaoReceitasDespesas() {
   const { dataInicio, setDataInicio, dataFim, setDataFim } = useFiltroPeriodo()
+  const filtros = { dataInicio, dataFim, ...useFiltrosDoPainel() }
   const [agruparPorCentroCusto, setAgruparPorCentroCusto] = useState(false)
   const {
     data: porConta,
     isLoading: carregandoPorConta,
     error: erroPorConta,
   } = useQuery({
-    queryKey: ['relatorio-receitas-despesas', dataInicio, dataFim],
-    queryFn: () => obterReceitasDespesas({ dataInicio, dataFim }),
+    queryKey: ['relatorio-receitas-despesas', filtros],
+    queryFn: () => obterReceitasDespesas(filtros),
     enabled: !agruparPorCentroCusto,
   })
   const {
@@ -233,8 +375,8 @@ function SecaoReceitasDespesas() {
     isLoading: carregandoPorCentro,
     error: erroPorCentro,
   } = useQuery({
-    queryKey: ['relatorio-receitas-despesas-centro-custo', dataInicio, dataFim],
-    queryFn: () => obterReceitasDespesasPorCentroCusto({ dataInicio, dataFim }),
+    queryKey: ['relatorio-receitas-despesas-centro-custo', filtros],
+    queryFn: () => obterReceitasDespesasPorCentroCusto(filtros),
     enabled: agruparPorCentroCusto,
   })
 
@@ -263,6 +405,7 @@ function SecaoReceitasDespesas() {
         onAlterarInicio={setDataInicio}
         onAlterarFim={setDataFim}
       />
+      <p className="mb-3 text-sm text-muted-foreground">{MES_DE_CADA_VALOR}</p>
       <ErroDaConsulta
         erro={agruparPorCentroCusto ? erroPorCentro : erroPorConta}
       />
@@ -336,7 +479,60 @@ function SecaoReceitasDespesas() {
   )
 }
 
-function SecaoInadimplencia() {
+// v9.6c: os números do gráfico "Atraso por tempo", em tabela ("Ver a tabela" do gráfico chega aqui): só somas, nenhum nome
+function AtrasoPorTempo() {
+  const { data, error } = usePainelDeHoje()
+  const atraso = data?.numeros.em_atraso
+  return (
+    <div className="mb-6">
+      <ErroDaConsulta erro={error} />
+      {data && atraso && (
+        <table data-sem-cartao className="w-full max-w-xl text-sm">
+          <caption className="mb-2 text-left">
+            <span className="block font-semibold">Atraso por tempo, hoje</span>
+            <span className="text-muted-foreground">
+              As mensalidades vencidas e não pagas, desde o primeiro dia de
+              atraso, em todas as contas.
+            </span>
+          </caption>
+          <thead>
+            <tr className="border-b border-border text-left text-muted-foreground">
+              <th className="py-1 pr-2">Tempo de atraso</th>
+              <th className="py-1 pr-2 text-right">Associados</th>
+              <th className="py-1 text-right">Valor</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.atraso_por_faixa.map((f) => (
+              <tr key={f.faixa} className="border-b border-border/50">
+                <td className="py-1 pr-2">{f.faixa}</td>
+                <td className="py-1 pr-2 text-right tabular-nums">
+                  {f.associados}
+                </td>
+                <td className="py-1 text-right tabular-nums">
+                  {formatarReais(f.valor)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="font-medium">
+              <td className="py-1 pr-2">Total</td>
+              <td className="py-1 pr-2 text-right tabular-nums">
+                {atraso.associados}
+              </td>
+              <td className="py-1 text-right tabular-nums">
+                {formatarReais(atraso.valor)}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      )}
+    </div>
+  )
+}
+
+export function SecaoInadimplencia({ naParte = false }: { naParte?: boolean }) {
   const {
     data: inadimplencia,
     isLoading,
@@ -347,8 +543,15 @@ function SecaoInadimplencia() {
   })
 
   return (
-    <section className="mb-6 rounded-xl border border-border bg-card p-6">
-      <h2 className="mb-4 font-semibold">Inadimplência</h2>
+    <Relatorio titulo="Inadimplência" classeDoTitulo="mb-4" naParte={naParte}>
+      <AtrasoPorTempo />
+      <h3 className="mb-1 text-sm font-semibold">
+        Quem está na situação "Inadimplente"
+      </h3>
+      <p className="mb-3 text-sm text-muted-foreground">
+        O valor soma tudo o que a pessoa deve e já venceu, também os títulos
+        avulsos. Por isso o total pode ser diferente do atraso por tempo.
+      </p>
       <ErroDaConsulta erro={error} />
       <div className="v3-space-y-2">
         {(inadimplencia ?? []).map((l) => (
@@ -374,7 +577,7 @@ function SecaoInadimplencia() {
           </p>
         )}
       </div>
-    </section>
+    </Relatorio>
   )
 }
 
@@ -383,7 +586,11 @@ function SecaoExtratoContaFinanceira() {
     queryKey: ['contas-financeiras'],
     queryFn: listarContasFinanceiras,
   })
-  const [idContaFinanceira, setIdContaFinanceira] = useState<number>(0)
+  const [parametros] = useSearchParams()
+  const [idContaFinanceira, setIdContaFinanceira] = useState<number>(() => {
+    const conta = Number(parametros.get('conta'))
+    return Number.isInteger(conta) && conta > 0 ? conta : 0
+  })
   const { data: extrato, error: erroExtrato } = useQuery({
     queryKey: ['relatorio-extrato-conta-financeira', idContaFinanceira],
     queryFn: () => obterExtratoContaFinanceira(idContaFinanceira),
@@ -438,13 +645,14 @@ function SecaoExtratoContaFinanceira() {
 
 function SecaoPorProjeto() {
   const { dataInicio, setDataInicio, dataFim, setDataFim } = useFiltroPeriodo()
+  const filtros = { dataInicio, dataFim, ...useFiltrosDoPainel() }
   const {
     data: relatorio,
     isLoading,
     error,
   } = useQuery({
-    queryKey: ['relatorio-por-projeto', dataInicio, dataFim],
-    queryFn: () => obterRelatorioPorProjeto({ dataInicio, dataFim }),
+    queryKey: ['relatorio-por-projeto', filtros],
+    queryFn: () => obterRelatorioPorProjeto(filtros),
   })
 
   return (
@@ -456,11 +664,15 @@ function SecaoPorProjeto() {
         onAlterarInicio={setDataInicio}
         onAlterarFim={setDataFim}
       />
+      <p className="mb-3 text-sm text-muted-foreground">
+        Só o que entrou e saiu nestas datas. O gráfico "Projetos · saldo" soma
+        desde o começo de cada projeto; por isso o número dele pode ser outro.
+      </p>
       <ErroDaConsulta erro={error} />
       <div className="v3-space-y-1">
         {(relatorio ?? []).map((l) => (
           <div
-            key={l.id_projeto}
+            key={l.id_centro_custo}
             className="flex items-center justify-between text-sm"
           >
             <span>{l.nome_projeto}</span>
@@ -486,7 +698,11 @@ function SecaoPorProjeto() {
   )
 }
 
-function SecaoPrestacaoDeContas() {
+export function SecaoPrestacaoDeContas({
+  naParte = false,
+}: {
+  naParte?: boolean
+}) {
   const queryClient = useQueryClient()
   // gerar a prestação de contas é de quem opera (`financeiro`): quem só audita (Conselho Fiscal) LÊ as versões geradas
   const { data: eu } = useMe()
@@ -509,8 +725,11 @@ function SecaoPrestacaoDeContas() {
   })
 
   return (
-    <section className="rounded-xl border border-border bg-card p-6">
-      <h2 className="mb-4 font-semibold">Prestação de contas do exercício</h2>
+    <Relatorio
+      titulo="Prestação de contas do exercício"
+      classeDoTitulo="mb-4"
+      naParte={naParte}
+    >
       {podeGerar && (
         <div className="mb-4 flex flex-wrap items-end gap-2">
           <div>
@@ -579,7 +798,7 @@ function SecaoPrestacaoDeContas() {
           </p>
         )}
       </div>
-    </section>
+    </Relatorio>
   )
 }
 
@@ -592,9 +811,10 @@ function competenciaAtualPadroesSuspeitos(): string {
 // bloqueiam nada sozinhos, são achados pra revisão humana (lançamento fora do horário, valor
 // perto do teto de alçada, fornecedor novo com pagamento alto, sequência de estornos, pagamento
 // logo após troca de dados bancários do fornecedor).
-function SecaoPadroesSuspeitos() {
+export function SecaoPadroesSuspeitos({ periodo }: NaParte) {
+  // na parte do celular, chega no último mês do período do alto da tela
   const [competencia, setCompetencia] = useState(
-    competenciaAtualPadroesSuspeitos(),
+    periodo?.fim.slice(0, 7) ?? competenciaAtualPadroesSuspeitos(),
   )
   const {
     data: achados,
@@ -606,10 +826,7 @@ function SecaoPadroesSuspeitos() {
   })
 
   return (
-    <section className="mb-6 rounded-xl border border-border bg-card p-6">
-      <h2 className="mb-2 font-semibold">
-        Padrões suspeitos (Conselho Fiscal)
-      </h2>
+    <Relatorio titulo="Padrões suspeitos (Conselho Fiscal)" naParte={!!periodo}>
       <div className="mb-4">
         <input
           type="month"
@@ -638,34 +855,52 @@ function SecaoPadroesSuspeitos() {
           </p>
         )}
       </div>
-    </section>
+    </Relatorio>
   )
 }
 
+const RELATORIOS_EM_TABELA = [
+  'balancete',
+  'receitas-despesas',
+  'inadimplencia',
+  'extrato',
+  'por-projeto',
+  'padroes-suspeitos',
+  'prestacao-de-contas',
+]
+
 export function RelatoriosPage() {
-  const [parametros, setParametros] = useSearchParams()
-  const aba = parametros.get('relatorio') ?? 'balancete'
+  const [parametros] = useSearchParams()
+  const { relatorio } = useParams()
+  const navegar = useNavigate()
+  // v9.6c: o relatório vem do endereço (/financeiro/relatorios/tabela/inadimplencia); o `?relatorio=` de antes ainda vale
+  const pedido = relatorio ?? parametros.get('relatorio') ?? 'balancete'
+  const aba = RELATORIOS_EM_TABELA.includes(pedido) ? pedido : 'balancete'
   function mudarDeAba(chave: string) {
-    setParametros(
-      (p) => {
-        p.set('relatorio', chave)
-        return p
+    const resto = new URLSearchParams(parametros)
+    resto.delete('relatorio')
+    const query = resto.toString()
+    navegar(
+      `/financeiro/relatorios/tabela/${chave}${query ? `?${query}` : ''}`,
+      {
+        replace: true,
       },
-      { replace: true },
     )
   }
   return (
     <>
       <PageHeader
-        titulo="Relatórios"
-        descricao="Balancete, receitas x despesas, inadimplência, extrato por conta financeira, por projeto e prestação de contas do exercício."
+        titulo="Relatórios em tabela"
+        descricao="Balancete, receitas x despesas, inadimplência, extrato por conta financeira, por projeto, padrões suspeitos e prestação de contas do exercício."
         trilha={[
           { rotulo: 'Financeiro', href: '/financeiro' },
-          { rotulo: 'Relatórios' },
+          { rotulo: 'Relatórios', href: '/financeiro/relatorios' },
+          { rotulo: 'Em tabela' },
         ]}
       />
       {/* v9.3o (a tela tinha 16 alturas de notebook): um relatório por aba, com a aba no endereço (`?relatorio=inadimplencia`). As abas ficam todas
           montadas (cada relatório já carrega ao abrir a tela, como antes) e só a escolhida aparece */}
+      <FaixaDosFiltros aba={aba} />
       <Abas
         rotulo="Relatórios"
         atual={aba}

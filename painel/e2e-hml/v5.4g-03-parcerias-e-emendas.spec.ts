@@ -98,6 +98,25 @@ const TEXTO_RECEBIMENTO_2 = `Repasse complementar ${S}`
 
 const PUBLICO = `${API_HML}/api/publico/transparencia/parcerias`
 
+/** Abre a Razão Contábil procurando pelo histórico: a lista tem 25 por página e mostra primeiro o exercício mais novo, então o lançamento
+ * de hoje pode não estar na primeira página. */
+async function procurarNoRazao(page: Page, historico: string): Promise<void> {
+  await page.goto('/financeiro/razao-contabil')
+  await expect(
+    page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
+  ).toBeVisible()
+  const filtrada = page.waitForResponse((r) => {
+    const url = new URL(r.url())
+    return (
+      url.pathname === '/api/livro-caixa/' &&
+      url.searchParams.get('busca') === historico &&
+      r.ok()
+    )
+  })
+  await page.getByLabel('Buscar lançamento').fill(historico)
+  await filtrada
+}
+
 // ------------------------------------------------------------------------------------------------ datas e dinheiro
 /** O dia (AAAA-MM-DD) daqui a `deslocamento` dias no relógio de Belém, que é o do navegador do robô. */
 function dia(deslocamento: number): string {
@@ -1139,10 +1158,6 @@ test('4. o dinheiro vem do livro-caixa: a receita e as duas despesas são lança
   )
 
   // a Razão Contábil: cada baixa é um lançamento em partida dobrada, com os mesmos valores
-  await page.goto('/financeiro/razao-contabil')
-  await expect(
-    page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
-  ).toBeVisible()
   const lancamentos: [Movimento, string, string][] = [
     [
       estado.rec,
@@ -1161,6 +1176,7 @@ test('4. o dinheiro vem do livro-caixa: a receita e as duas despesas são lança
     ],
   ]
   for (const [m, lado1, lado2] of lancamentos) {
+    await procurarNoRazao(page, `Baixa do título #${m.idTitulo} —`)
     const cartao = page.locator('div.rounded-md.border').filter({
       has: page.locator('p.font-medium', {
         hasText: `#${m.numero} — Baixa do título #${m.idTitulo} — ${m.descricao}`,
@@ -1171,6 +1187,7 @@ test('4. o dinheiro vem do livro-caixa: a receita e as duas despesas são lança
     await expect(cartao).toContainText(lado1)
     await expect(cartao).toContainText(lado2)
   }
+  await procurarNoRazao(page, `Baixa do título #${estado.rec.idTitulo} —`)
   await verTrecho(
     page,
     info,
@@ -1183,7 +1200,8 @@ test('4. o dinheiro vem do livro-caixa: a receita e as duas despesas são lança
   )
 
   // Receitas x despesas por centro de custo: soma do livro-caixa DAQUELA parceria (v9.3o: cada relatório tem a sua aba, aberta pelo endereço)
-  await page.goto('/financeiro/relatorios?relatorio=receitas-despesas')
+  // v9.6c: os relatórios em tabela ficam em /financeiro/relatorios/tabela/... (o endereço antigo ainda leva lá)
+  await page.goto('/financeiro/relatorios/tabela/receitas-despesas')
   const secao = page.locator('section').filter({
     has: page.getByRole('heading', { name: 'Receitas x despesas' }),
   })

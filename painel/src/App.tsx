@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode } from 'react'
-import { Navigate, Outlet, Route, Routes } from 'react-router'
+import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 
 import { ErrorBoundary } from '@/components/feedback/ErrorBoundary'
 import { Shell } from '@/components/layout/Shell'
@@ -43,6 +43,18 @@ const OrcamentoPage = lazy(() =>
 const RelatoriosPage = lazy(() =>
   carregarTela(() => import('@/pages/Relatorios')).then((m) => ({
     default: m.RelatoriosPage,
+  })),
+)
+// v9.6c: os Relatórios do Financeiro viraram um painel de gráficos (as tabelas de antes ficam em /financeiro/relatorios/tabela/...) e ganharam o
+// Modo apresentação, fora do menu (tela inteira, para o notebook ou o telão)
+const RelatoriosPainelPage = lazy(() =>
+  carregarTela(() => import('@/pages/RelatoriosPainel')).then((m) => ({
+    default: m.RelatoriosPainelPage,
+  })),
+)
+const RelatoriosApresentacaoPage = lazy(() =>
+  carregarTela(() => import('@/pages/RelatoriosApresentacao')).then((m) => ({
+    default: m.RelatoriosApresentacaoPage,
   })),
 )
 const DocumentosEmitidosPage = lazy(() =>
@@ -565,6 +577,25 @@ export function RequireAnyPermission({
   return <>{children}</>
 }
 
+// v9.6t - o 2º Secretário, sem 1º Secretário em exercício, registra mandatos sem ter `governanca`: de toda a Governança, ele só abre "Mandatos".
+export function GovernancaOuSoMandatos() {
+  const { data, isLoading } = useMe()
+  const { pathname } = useLocation()
+  if (isLoading) return null
+  if (
+    !data?.permissoes.includes('governanca') &&
+    data?.permissoes.includes('registrar_mandatos') &&
+    pathname !== '/governanca/mandatos'
+  ) {
+    return <Navigate to="/governanca/mandatos" replace />
+  }
+  return (
+    <RequireAnyPermission permissions={['governanca', 'registrar_mandatos']}>
+      <Outlet />
+    </RequireAnyPermission>
+  )
+}
+
 function App() {
   const { isBootstrapping } = useAuth()
 
@@ -600,6 +631,26 @@ function App() {
                 <RequireSenhaDefinitiva>
                   <RequireMfa>
                     <ImprimirCredenciaisPage />
+                  </RequireMfa>
+                </RequireSenhaDefinitiva>
+              </RequireAuth>
+            }
+          />
+          {/* v9.6c - o Modo apresentação dos Relatórios ocupa a tela inteira, sem o menu (é para a reunião); com login, segundo passo e a mesma
+          permissão dos Relatórios (quem opera ou quem só audita o Financeiro) */}
+          <Route
+            path="/financeiro/relatorios/apresentar"
+            element={
+              <RequireAuth>
+                <RequireSenhaDefinitiva>
+                  <RequireMfa>
+                    <RequireAnyPermission
+                      permissions={['financeiro', 'financeiro_auditar']}
+                    >
+                      <ErrorBoundary tituloModulo="Apresentação">
+                        <RelatoriosApresentacaoPage />
+                      </ErrorBoundary>
+                    </RequireAnyPermission>
                   </RequireMfa>
                 </RequireSenhaDefinitiva>
               </RequireAuth>
@@ -1037,6 +1088,14 @@ function App() {
                 path="relatorios"
                 element={
                   <ErrorBoundary tituloModulo="Relatórios">
+                    <RelatoriosPainelPage />
+                  </ErrorBoundary>
+                }
+              />
+              <Route
+                path="relatorios/tabela/:relatorio"
+                element={
+                  <ErrorBoundary tituloModulo="Relatórios">
                     <RelatoriosPage />
                   </ErrorBoundary>
                 }
@@ -1211,14 +1270,7 @@ function App() {
                 />
               </Route>
             </Route>
-            <Route
-              path="/governanca"
-              element={
-                <RequirePermission permission="governanca">
-                  <Outlet />
-                </RequirePermission>
-              }
-            >
+            <Route path="/governanca" element={<GovernancaOuSoMandatos />}>
               <Route
                 index
                 element={

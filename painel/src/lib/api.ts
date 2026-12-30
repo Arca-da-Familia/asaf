@@ -2233,9 +2233,23 @@ export function listarMandatosVencendo(
 
 export function encerrarMandato(
   idMandato: number,
-  dados: { motivo: string; referencia_ato?: string },
+  dados: {
+    motivo: string
+    referencia_ato?: string
+    // v9.6t - obrigatório no mandato do Presidente, e só nele
+    quem_assume?: {
+      forma: 'INTERINO' | 'ELEITO'
+      id_associado: number
+      data_fim_previsto?: string
+    }
+  },
 ): Promise<
-  Mandato & { vaga_aberta: boolean; pendencia?: string; foto_apagada?: boolean }
+  Mandato & {
+    vaga_aberta: boolean
+    pendencia?: string
+    foto_apagada?: boolean
+    quem_assumiu?: Mandato
+  }
 > {
   return apiFetch(`/api/mandatos/${idMandato}/encerrar`, {
     method: 'POST',
@@ -4191,12 +4205,27 @@ export type LinhaReceitaDespesa = {
   valor_periodo: number
 }
 
-export function obterReceitasDespesas(periodo: {
+// v9.6c: a conta financeira e a destinação do painel de gráficos valem também nestas tabelas (os números são os do gráfico)
+export type FiltrosDaTabela = {
   dataInicio: string
   dataFim: string
-}): Promise<LinhaReceitaDespesa[]> {
+  idContaFinanceira?: number
+  idCentroCusto?: number
+}
+
+function consultaDaTabela(f: FiltrosDaTabela): string {
+  return (
+    `data_inicio=${f.dataInicio}&data_fim=${f.dataFim}` +
+    (f.idContaFinanceira ? `&id_conta_financeira=${f.idContaFinanceira}` : '') +
+    (f.idCentroCusto ? `&id_centro_custo=${f.idCentroCusto}` : '')
+  )
+}
+
+export function obterReceitasDespesas(
+  filtros: FiltrosDaTabela,
+): Promise<LinhaReceitaDespesa[]> {
   return apiFetch(
-    `/api/relatorios/receitas-despesas?data_inicio=${periodo.dataInicio}&data_fim=${periodo.dataFim}`,
+    `/api/relatorios/receitas-despesas?${consultaDaTabela(filtros)}`,
   )
 }
 
@@ -4208,12 +4237,11 @@ export type LinhaReceitaDespesaCentroCusto = {
   resultado: number
 }
 
-export function obterReceitasDespesasPorCentroCusto(periodo: {
-  dataInicio: string
-  dataFim: string
-}): Promise<LinhaReceitaDespesaCentroCusto[]> {
+export function obterReceitasDespesasPorCentroCusto(
+  filtros: FiltrosDaTabela,
+): Promise<LinhaReceitaDespesaCentroCusto[]> {
   return apiFetch(
-    `/api/relatorios/receitas-despesas-por-centro-custo?data_inicio=${periodo.dataInicio}&data_fim=${periodo.dataFim}`,
+    `/api/relatorios/receitas-despesas-por-centro-custo?${consultaDaTabela(filtros)}`,
   )
 }
 
@@ -4257,13 +4285,10 @@ export type LinhaRelatorioProjeto = {
   resultado: number
 }
 
-export function obterRelatorioPorProjeto(periodo: {
-  dataInicio: string
-  dataFim: string
-}): Promise<LinhaRelatorioProjeto[]> {
-  return apiFetch(
-    `/api/relatorios/por-projeto?data_inicio=${periodo.dataInicio}&data_fim=${periodo.dataFim}`,
-  )
+export function obterRelatorioPorProjeto(
+  filtros: FiltrosDaTabela,
+): Promise<LinhaRelatorioProjeto[]> {
+  return apiFetch(`/api/relatorios/por-projeto?${consultaDaTabela(filtros)}`)
 }
 
 export type PrestacaoDeContas = {
@@ -5713,7 +5738,7 @@ export function inscreverAssociadoNoEvento(
 export function atualizarStatusInscricao(
   idInscricao: number,
   status: string,
-): Promise<{ mensagem: string; status: string }> {
+): Promise<{ mensagem: string; status: string; aviso?: string | null }> {
   return apiFetch(`/api/inscricoes/${idInscricao}/status`, {
     method: 'PUT',
     body: JSON.stringify({ status }),
@@ -7278,4 +7303,62 @@ export function cadastrarVoluntarioDoAtendimento(
   return apiFetch(`/api/atendimentos/${idAtendimento}/cadastrar-voluntario`, {
     method: 'POST',
   })
+}
+
+// ---------------------------------------------------------------------------
+// v9.6c - o painel de gráficos dos Relatórios do Financeiro e o Modo apresentação: só somas e contagens (nenhum nome), calculadas no servidor. Leem
+// quem opera (`financeiro`) e quem só audita (`financeiro_auditar`). Os meses `de` e `ate` (AAAA-MM; sem eles, os últimos 6 meses), a conta
+// financeira e o centro de custo filtram; o que está em atraso é sempre o de hoje.
+// ---------------------------------------------------------------------------
+export type FiltrosDoPainelFinanceiro = {
+  de?: string
+  ate?: string
+  idContaFinanceira?: number
+  idCentroCusto?: number
+}
+
+export type ValorNomeado = { nome: string; valor: number }
+
+export type PainelFinanceiro = {
+  hoje: string
+  periodo: { de: string; ate: string; meses: number }
+  filtros: {
+    id_conta_financeira: number | null
+    id_centro_custo: number | null
+  }
+  filtros_disponiveis: {
+    contas_financeiras: { id: number; nome: string }[]
+    centros_de_custo: { id: number; nome: string }[]
+  }
+  numeros: {
+    saldo: number
+    entrou: number
+    saiu: number
+    resultado: number
+    em_atraso: { valor: number; associados: number; titulos: number }
+  }
+  por_mes: {
+    mes: string
+    entradas: number
+    saidas: number
+    saldo_no_fim: number
+  }[]
+  despesas_por_categoria: ValorNomeado[]
+  receitas_por_origem: ValorNomeado[]
+  atraso_por_faixa: { faixa: string; associados: number; valor: number }[]
+  projetos: { nome: string; entradas: number; saidas: number; saldo: number }[]
+}
+
+export function obterPainelFinanceiro(
+  filtros: FiltrosDoPainelFinanceiro = {},
+): Promise<PainelFinanceiro> {
+  const params = new URLSearchParams()
+  if (filtros.de) params.set('de', filtros.de)
+  if (filtros.ate) params.set('ate', filtros.ate)
+  if (filtros.idContaFinanceira)
+    params.set('id_conta_financeira', String(filtros.idContaFinanceira))
+  if (filtros.idCentroCusto)
+    params.set('id_centro_custo', String(filtros.idCentroCusto))
+  const query = params.toString()
+  return apiFetch(`/api/financeiro/painel${query ? `?${query}` : ''}`)
 }

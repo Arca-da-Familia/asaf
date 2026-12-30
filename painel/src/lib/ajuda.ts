@@ -144,6 +144,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       '"Novo título" lança uma conta a pagar ou a receber; termine em "Registrar título".',
       'Num título em aberto, "Baixar" pede valor pago, forma de pagamento e conta de contrapartida (caixa ou banco); termine em "Confirmar baixa".',
       'Em títulos a receber, "Ver Pix" mostra o código para pagar e "Aplicar crédito" usa um crédito do associado.',
+      'A cobrança de um evento traz o número da inscrição. Quem desiste pelo link, depois de pagar, gera a devolução a pagar, na parte que a regra do evento manda.',
     ],
     atencao:
       'Se o valor pago passar do saldo, a sobra vira crédito do associado e a tela pede a conta onde registrá-la.',
@@ -190,7 +191,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'Em "Fechamento mensal", informe o mês, a conta financeira e o "Saldo do extrato (R$)" e clique em "Fechar mês".',
     ],
     atencao:
-      'Se o saldo do extrato não bater com o saldo calculado pelo sistema, o fechamento é recusado.',
+      'Se o saldo do extrato não bater com o saldo calculado pelo sistema, o fechamento é recusado. Feche só o mês que já acabou: fechado, a conta não recebe mais lançamento com data até o fim dele.',
   },
   '/financeiro/gerar-cobrancas': {
     paraQue:
@@ -228,11 +229,26 @@ export const AJUDA: Record<string, AjudaDaTela> = {
   },
   '/financeiro/relatorios': {
     paraQue:
-      'Os relatórios do Financeiro, um por aba: balancete, receitas e despesas, inadimplência, extrato por conta, por projeto, padrões suspeitos e prestação de contas.',
+      'O retrato do dinheiro da associação em gráficos: quanto entrou, quanto saiu, o que sobrou, as mensalidades em atraso, para onde foi o dinheiro e o saldo de cada projeto.',
+    passos: [
+      'Escolha o "Período", a "Conta financeira" e a "Destinação" no alto; os números e os gráficos mudam na hora.',
+      '"Ver a tabela", em cada gráfico, abre o relatório completo com o mesmo período; "Ver as tabelas" abre todos. A conta e a destinação valem em "Receitas x despesas" e em "Por projeto" (e a conta, no "Extrato por conta"); os outros mostram tudo.',
+      'No celular, cada relatório é uma parte que abre e fecha; o botão "Gráficos" mostra os números e os gráficos, e "Relatórios" volta.',
+      '"Personalizar" escolhe o que aparece e em que ordem; "Guardar" deixa assim para você, neste navegador.',
+      'No notebook, "Apresentar" mostra um assunto por tela, como slides, para a reunião: as setas do teclado trocam o assunto e o Esc sai.',
+    ],
+    atencao:
+      'Cada valor conta no mês a que se refere, não no dia do pagamento. O saldo dos projetos soma desde o começo de cada um. O atraso é sempre o de hoje, em todas as contas, e mostra só quantos associados e quanto, por tempo de atraso: nenhum nome aparece nos gráficos nem na apresentação.',
+  },
+  '/financeiro/relatorios/tabela/:relatorio': {
+    paraQue:
+      'Os relatórios completos do Financeiro, um por aba: balancete, receitas e despesas, inadimplência, extrato por conta, por projeto, padrões suspeitos e prestação de contas.',
     passos: [
       'Clique na aba do relatório que quer ver.',
       'Em "Balancete", "Receitas x despesas" e "Por projeto", ajuste o período em "De" e "Até".',
+      'Quem chega de um gráfico filtrado vê no alto a conta e a destinação escolhidas; "Tirar o filtro" volta a mostrar tudo.',
       'Em "Receitas x despesas", "Ver por centro de custo" troca o agrupamento.',
+      'Em "Inadimplência", o quadro do alto traz as mensalidades vencidas por tempo de atraso; a lista de baixo, quem está na situação "Inadimplente", com tudo o que deve.',
       'Em "Prestação de contas", informe o "Ano do exercício" e clique em "Gerar nova versão"; "Ver" abre cada versão.',
     ],
     atencao:
@@ -276,11 +292,13 @@ export const AJUDA: Record<string, AjudaDaTela> = {
     passos: [
       '"Mandatos vencendo" mostra os mandatos que terminam no prazo escolhido (de 30 a 365 dias).',
       'Para dar posse, use "Registrar mandato" com associado, órgão, cargo e "Data de início"; "Data de fim previsto (opcional)" em branco usa a duração padrão do mandato.',
+      'Na primeira vez, com nenhum cargo registrado, siga a ordem: os Vice-Presidentes, os Tesoureiros e o Conselho Fiscal; por último o 1º Secretário, já com acesso ao sistema, que registra o Presidente e o 2º Secretário.',
       '"Encerrar mandato" pede o motivo (Renúncia, Destituição ou Impedimento temporário) e "Confirmar encerramento".',
+      'O mandato do Presidente só se encerra com quem assume no mesmo ato: um Vice-Presidente, interinamente, ou o novo Presidente eleito.',
       '"Declarar conflito" registra um conflito de interesse; "Encerrar" o encerra.',
     ],
     atencao:
-      'Quem fica sem nenhum mandato tem a foto do site apagada; se voltar a ter mandato, é preciso enviar a foto de novo.',
+      'Só o Presidente e o 1º Secretário em exercício registram e encerram mandatos (o 2º Secretário, quando não há 1º em exercício), e ninguém registra o próprio. Quem fica sem nenhum mandato tem a foto do site apagada; se voltar a ter mandato, é preciso enviar a foto de novo.',
   },
   '/projetos': {
     paraQue:
@@ -302,7 +320,11 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'Clique num evento para abri-lo; com a lista grande, use "Procurar evento" (título ou número).',
       'O evento aberto tem as abas "Programação", "Inscritos", "Cobrança" e "Presença e certificado"; "Editar evento" corrige os dados.',
       'Em "Presença e certificado", "Gerar link da portaria" cria o link de check-in, que abre no celular sem entrar no painel.',
+      'Em "Cobrança", "Conceder isenção" vale também para quem já está inscrito e ainda não pagou: a cobrança muda na hora, e a tela diz o valor novo.',
+      '"Criar nova edição" leva a cobrança, os preços por categoria e a regra de devolução, sem a promoção: confira o preço antes de divulgar.',
     ],
+    atencao:
+      'Cancelar a inscrição de quem não pagou encerra a cobrança. Quem já pagou aparece com um aviso e o valor: a devolução é tratada com a tesouraria.',
   },
   '/comunicacao': {
     paraQue:
@@ -422,5 +444,15 @@ export const AJUDA: Record<string, AjudaDaTela> = {
 /** A ajuda da tela no endereço `caminho`: a da chave exata ou, para endereço com número, a da chave com `:id`. */
 export function ajudaDaTela(caminho: string): AjudaDaTela | undefined {
   const limpo = caminho.replace(/\/+$/, '') || '/'
-  return AJUDA[limpo] ?? AJUDA[limpo.replace(/\/\d+(?=\/|$)/g, '/:id')]
+  return (
+    AJUDA[limpo] ??
+    AJUDA[limpo.replace(/\/\d+(?=\/|$)/g, '/:id')] ??
+    // v9.6c: as tabelas dos Relatórios têm o nome do relatório no endereço (/financeiro/relatorios/tabela/balancete)
+    AJUDA[
+      limpo.replace(
+        /^\/financeiro\/relatorios\/tabela\/[\w-]+$/,
+        '/financeiro/relatorios/tabela/:relatorio',
+      )
+    ]
+  )
 }

@@ -13,6 +13,7 @@ import {
 import {
   arrumarPlanosAtivos,
   autorizacaoDaSessao,
+  garantirExercicio,
   cadastrarPelaTela,
   campo,
   cpfValido,
@@ -298,6 +299,25 @@ function cartaoDeTitulo(page: Page, descricao: string | RegExp): Locator {
   return page.locator('div.rounded-md.border').filter({
     has: page.locator('p.font-medium', { hasText: texto }),
   })
+}
+
+/** Abre a Razão Contábil procurando pelo histórico, como a tesouraria faz: a lista tem 25 por página e mostra primeiro o exercício mais novo,
+ * então o lançamento de hoje pode não estar na primeira página. */
+async function procurarNoRazao(page: Page, historico: string): Promise<void> {
+  await page.goto('/financeiro/razao-contabil')
+  await expect(
+    page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
+  ).toBeVisible()
+  const filtrada = page.waitForResponse((r) => {
+    const url = new URL(r.url())
+    return (
+      url.pathname === '/api/livro-caixa/' &&
+      url.searchParams.get('busca') === historico &&
+      r.ok()
+    )
+  })
+  await page.getByLabel('Buscar lançamento').fill(historico)
+  await filtrada
 }
 
 /** Cartão de um lançamento na tela do Razão (o cabeçalho é "#número — histórico"). */
@@ -1014,13 +1034,16 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     const vigia = vigiar(page)
     const a = exigirApoio()
     await entrarNoFinanceiro(page, 'tesoureiro')
-    // v9.6a: um plano ativo por categoria e forma de pagamento - os "Efetivo mensal" das rodadas anteriores são desativados antes do desta
-    await arrumarPlanosAtivos(
+    const autorizacao = await autorizacaoDaSessao(
       page,
-      await autorizacaoDaSessao(page, '/financeiro/planos-contribuicao'),
-      'Efetivo',
-      'Mensal',
+      '/financeiro/planos-contribuicao',
     )
+    // v9.6a: um plano ativo por categoria e forma de pagamento - os "Efetivo mensal" das rodadas anteriores são desativados antes do desta
+    await arrumarPlanosAtivos(page, autorizacao, 'Efetivo', 'Mensal')
+    // a receita das competências C1 e CB é reconhecida no exercício do ano de cada uma
+    for (const ano of new Set([C1, CB].map((c) => Number(c.slice(0, 4))))) {
+      await garantirExercicio(page, autorizacao, ano)
+    }
     await page.goto('/financeiro/planos-contribuicao')
     await expect(
       page.getByRole('heading', { name: 'Planos de Contribuição', level: 1 }),
@@ -1128,9 +1151,11 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     }
     await verNaTela(page, info, 'reajuste vazio: recusado', cartao)
 
-    // reajuste: a nova vigência tem que começar DEPOIS da atual (o servidor recusa data de ontem)
+    // reajuste: a nova vigência tem que começar DEPOIS da atual, que é o dia 1 do mês em que o plano foi cadastrado
     await reajuste.getByPlaceholder('Novo valor').fill(paraCampo(REAJUSTADO))
-    await reajuste.locator('input[type="date"]').fill(diaEmBelem(-1).iso)
+    await reajuste
+      .locator('input[type="date"]')
+      .fill(`${diaEmBelem(0).iso.slice(0, 7)}-01`)
     await reajuste.getByPlaceholder('Motivo do reajuste').fill('ab')
     await confirmar.click()
     await expect(
@@ -1479,7 +1504,7 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     ).toHaveCount(1)
     await ver(page, info, 'competencia 2027-13: recusada pelo servidor')
 
-    // recusa 3: competência anterior à vigência do plano recém-criado (o plano só tem valor a partir de hoje)
+    // recusa 3: competência de um ano distante (só se cobra do ano passado ao ano que vem)
     await competencia.fill('1999-01')
     const antiga = await disparar(
       page,
@@ -1490,10 +1515,10 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     await expect(
       formulario.getByRole('alert').filter({
         hasText:
-          /Plano de contribuição #\d+ não tem valor vigente cadastrado para 1999-01-01\./,
+          /Competência 1999-01 fora do período aceito: use um mês de \d{4} a \d{4}\./,
       }),
     ).toHaveCount(1)
-    await ver(page, info, 'competencia anterior a vigencia do plano: recusada')
+    await ver(page, info, 'competencia de um ano distante: recusada')
 
     // prévia da competência C1 (antes do reajuste): nada é gravado
     await competencia.fill(C1)
@@ -1813,10 +1838,7 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     await verNaTela(page, info, 'bloco pago: saldo zero', noTitulos)
 
     // o razão: débito no banco e CRÉDITO NA RECEITA DIFERIDA (Passivo), não na receita do plano
-    await page.goto('/financeiro/razao-contabil')
-    await expect(
-      page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
-    ).toBeVisible()
+    await procurarNoRazao(page, `Baixa do título #${idBloco} —`)
     const noRazao = cartaoDoLancamento(
       page,
       `#${baixa.numero_sequencial} — Baixa do título #${idBloco} —`,
@@ -1916,7 +1938,7 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     )
 
     // o razão: a fatia sai do Passivo e entra na Receita do plano, sem mexer em caixa
-    await page.goto('/financeiro/razao-contabil')
+    await procurarNoRazao(page, `título-bloco #${idBloco},`)
     const fatia = cartaoDoLancamento(
       page,
       `Reconhecimento de receita diferida — título-bloco #${idBloco}, competência ${CB}`,
@@ -2373,10 +2395,7 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
     await outra.close()
 
     // as duas baixas, no razão, com os valores certos ao centavo; só elas (a recusa não gerou nada)
-    await page.goto('/financeiro/razao-contabil')
-    await expect(
-      page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
-    ).toBeVisible()
+    await procurarNoRazao(page, `Baixa do título #${id.t1} —`)
     await expect(
       cartaoDoLancamento(page, `Baixa do título #${id.t1} —`),
     ).toHaveCount(2)
@@ -2494,7 +2513,7 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
       cartaoT2,
     )
 
-    await page.goto('/financeiro/razao-contabil')
+    await procurarNoRazao(page, `Baixa do título #${id.t2} —`)
     const razao = cartaoDoLancamento(
       page,
       `#${maior.numero_sequencial} — Baixa do título #${id.t2} —`,
@@ -2562,7 +2581,7 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
       novoT3,
     )
 
-    await page.goto('/financeiro/razao-contabil')
+    await procurarNoRazao(page, `no título #${id.t3}`)
     const aplicacao = cartaoDoLancamento(
       page,
       new RegExp(`Aplicação de crédito #\\d+ no título #${id.t3}$`),
@@ -3130,7 +3149,7 @@ test.describe('D. Doações, campanha de arrecadação e recibo', () => {
       `Original ${reais(VALOR)} · Saldo ${reais(0)}`,
     )
     await verNaTela(page, info, 'doacao virou titulo pago', titulo)
-    await page.goto('/financeiro/razao-contabil')
+    await procurarNoRazao(page, `Doação #${registrada.id_doacao} —`)
     const razao = cartaoDoLancamento(
       page,
       new RegExp(
@@ -3283,13 +3302,14 @@ test.describe('D. Doações, campanha de arrecadação e recibo', () => {
         `Doação #${anonima.id_doacao} — recibo nº ${anonima.numero_recibo}`,
       ),
     ).toHaveCount(1)
-    await page.goto('/financeiro/razao-contabil')
+    await procurarNoRazao(page, `Doação #${bens.id_doacao} —`)
     await expect(
       cartaoDoLancamento(
         page,
         new RegExp(`Doação #${bens.id_doacao} — recibo nº [0-9]+$`),
       ),
     ).toHaveCount(0)
+    await procurarNoRazao(page, `Doação #${anonima.id_doacao} —`)
     const razaoAnonima = cartaoDoLancamento(
       page,
       new RegExp(
@@ -3383,6 +3403,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
   const BANCO = `Banco da conciliação de teste do robô ${ETIQUETA}`
   const vencimento = diaEmBelem(2)
   const competenciaAtual = competenciaDaqui(0)
+  const competenciaEncerrada = competenciaDaqui(-1)
   let conta: Conta | undefined
   let idContaFinanceira = 0
   let idTitulo = 0
@@ -3659,7 +3680,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     await expect(cartao).toContainText(`Saldo ${reais(0)}`)
     await verNaTela(page, info, 'titulo da conciliacao baixado', cartao)
 
-    await page.goto('/financeiro/razao-contabil')
+    await procurarNoRazao(page, `Baixa do título #${idTitulo} —`)
     const razao = cartaoDoLancamento(
       page,
       `#${baixa.numero_sequencial} — Baixa do título #${idTitulo} —`,
@@ -3711,7 +3732,13 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const saldoDoExtrato = form.getByPlaceholder('Saldo do extrato (R$)')
     const alerta = (texto: string) =>
       form.getByRole('alert').filter({ hasText: texto })
-    await expect(competencia).toHaveValue(competenciaAtual)
+    // a tela propõe o último mês encerrado; no mês corrente (o dos lançamentos desta rodada) ela pergunta antes, dizendo o que trava
+    await expect(competencia).toHaveValue(competenciaEncerrada)
+    const janela = page.getByRole('alertdialog')
+    const fecharMesCorrente = async () => {
+      await fechar.click()
+      await janela.getByRole('button', { name: 'Fechar mesmo assim' }).click()
+    }
 
     // recusa 1: sem conta financeira; recusa 2: competência fora do formato
     await fechar.click()
@@ -3730,12 +3757,19 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
       contaDoBanco.descricao,
     )
 
+    await fechar.click()
+    await expect(janela).toContainText(contaDoBanco.descricao)
+    await expect(janela).toContainText('não dá para reabrir o mês')
+    await ver(page, info, 'fechar o mes corrente: a tela pergunta antes')
+    await janela.getByRole('button', { name: 'Cancelar' }).click()
+    await expect(janela).toHaveCount(0)
+
     // recusa 3: o extrato diz R$ 300,00 e o sistema tem R$ 321,09 (diferença de R$ 21,09)
     await saldoDoExtrato.fill('300.00')
     const abaixo = await disparar(
       page,
       chamada('POST', '/api/fechamentos-mensais/'),
-      () => fechar.click(),
+      fecharMesCorrente,
     )
     expect(abaixo.status, resumo(abaixo)).toBe(400)
     await expect(
@@ -3755,7 +3789,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const acima = await disparar(
       page,
       chamada('POST', '/api/fechamentos-mensais/'),
-      () => fechar.click(),
+      fecharMesCorrente,
     )
     expect(acima.status, resumo(acima)).toBe(400)
     await expect(
@@ -3774,7 +3808,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const certo = await disparar(
       page,
       chamada('POST', '/api/fechamentos-mensais/'),
-      () => fechar.click(),
+      fecharMesCorrente,
     )
     exigirOk(certo, 'fechar o mês com o saldo exato')
     const fechamento = dadosDe<{
@@ -3796,7 +3830,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const denovo = await disparar(
       page,
       chamada('POST', '/api/fechamentos-mensais/'),
-      () => fechar.click(),
+      fecharMesCorrente,
     )
     expect(denovo.status, resumo(denovo)).toBe(400)
     await expect(

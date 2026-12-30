@@ -34,6 +34,8 @@ import {
 //  - /financeiro/relatorios tem 7 blocos: Balancete por período, Receitas x despesas (por conta e por centro de custo), Inadimplência, Extrato por
 //    Conta Financeira, Por projeto, Padrões suspeitos (Conselho Fiscal) e Prestação de contas do exercício. NÃO há botão de exportar, baixar nem
 //    imprimir em nenhum deles (a exportação para o contador é a FASE 17): o único "arquivo" que o financeiro abre é o comprovante (Razão Contábil).
+//    v9.6c: /financeiro/relatorios virou o painel de gráficos (com "Imprimir" o painel, como os Gráficos dos associados, no desenho aprovado pelo
+//    Presidente); os 7 blocos ficam em /financeiro/relatorios/tabela/<relatório>, um por aba, e continuam sem exportar, baixar nem imprimir.
 //  - Os alertas antifraude (relatório de exceção mensal) só existem dentro de Relatórios, bloco "Padrões suspeitos": o Início do Financeiro é uma
 //    página "em construção" e o sino de Notificações do topo não faz nada. Os 5 padrões: lançamento fora do expediente (FUSO_HORARIO,
 //    HORA_INICIO_EXPEDIENTE=7, HORA_FIM_EXPEDIENTE=20), solicitação de compra a menos de 10% do teto de uma alçada, primeira operação com
@@ -254,7 +256,11 @@ const PAGO: Record<ChaveTitulo, number> = {
   D: 40_000,
   E: 250_025,
 }
-const COMPETENCIA_ANTIGA = '2025-03-10'
+// 10 de março do ano em curso (do anterior, até abril): cada lançamento entra no exercício do ano da data dele, que tem de estar aberto
+const ANO_DA_COMPETENCIA =
+  Number(diaEmBelem(0).slice(0, 4)) -
+  (Number(diaEmBelem(0).slice(5, 7)) > 4 ? 0 : 1)
+const COMPETENCIA_ANTIGA = `${ANO_DA_COMPETENCIA}-03-10`
 
 // A alçada do robô: valores altos e fora do comum, para nenhuma solicitação de outro roteiro cair na faixa dela. O teto termina em múltiplo de
 // 10 centavos para o limite inferior (teto x 0,9, `PERCENTUAL_ALERTA_FRACIONAMENTO` = 10) ser um número inteiro de centavos.
@@ -469,10 +475,26 @@ const saldoAtv = (): number =>
     0,
   )
 const PERIODOS = [
-  { nome: 'tudo (2025 até amanhã)', de: '2025-01-01', ate: amanha() },
-  { nome: 'março de 2025', de: '2025-03-01', ate: '2025-03-31' },
-  { nome: 'antes do lançamento antigo', de: '2025-01-01', ate: '2025-03-09' },
-  { nome: 'depois do lançamento antigo', de: '2025-03-11', ate: amanha() },
+  {
+    nome: `tudo (${ANO_DA_COMPETENCIA} até amanhã)`,
+    de: `${ANO_DA_COMPETENCIA}-01-01`,
+    ate: amanha(),
+  },
+  {
+    nome: `março de ${ANO_DA_COMPETENCIA}`,
+    de: `${ANO_DA_COMPETENCIA}-03-01`,
+    ate: `${ANO_DA_COMPETENCIA}-03-31`,
+  },
+  {
+    nome: 'antes do lançamento antigo',
+    de: `${ANO_DA_COMPETENCIA}-01-01`,
+    ate: `${ANO_DA_COMPETENCIA}-03-09`,
+  },
+  {
+    nome: 'depois do lançamento antigo',
+    de: `${ANO_DA_COMPETENCIA}-03-11`,
+    ate: amanha(),
+  },
 ]
 
 // ------------------------------------------------------------------------------------------------------------------------------ ajudas de tela
@@ -497,6 +519,24 @@ async function secao(page: Page, titulo: string): Promise<Locator> {
     has: page.getByRole('heading', { name: titulo, exact: true }),
   })
 }
+/** Abre a Razão Contábil já procurando pelo número da rodada, que todo lançamento deste roteiro leva no histórico: a lista tem 25 por página e
+ * mostra primeiro o exercício mais novo, então os lançamentos do ano que vem empurram os de hoje para a segunda página. */
+async function abrirRazaoDaRodada(page: Page): Promise<void> {
+  await page.goto('/financeiro/razao-contabil')
+  await expect(
+    page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
+  ).toBeVisible()
+  const filtrada = page.waitForResponse(
+    (r) =>
+      r.url().includes('/api/livro-caixa/') &&
+      r.url().includes(`busca=${S}`) &&
+      r.ok(),
+  )
+  await page.getByLabel('Buscar lançamento').fill(S)
+  await filtrada
+  await expect(cartao(page, S).first()).toBeVisible()
+}
+
 /** Cartão de lista (`div.rounded-md.border`) que traz o texto. */
 const cartao = (escopo: Page | Locator, texto: string | RegExp): Locator =>
   escopo.locator('div.rounded-md.border').filter({ hasText: texto })
@@ -816,7 +856,8 @@ async function lerPadroes(
   const inicial = page.waitForResponse(
     (r) => new URL(r.url()).pathname === ROTA_PADROES,
   )
-  await page.goto('/financeiro/relatorios')
+  // v9.6c: os 7 relatórios em tabela ficam em /financeiro/relatorios/tabela/... (todos carregam ao abrir, como antes)
+  await page.goto('/financeiro/relatorios/tabela/padroes-suspeitos')
   const primeira = await inicial
   const sec = await secao(page, 'Padrões suspeitos (Conselho Fiscal)')
   await expect(sec).toBeVisible()
@@ -1104,7 +1145,7 @@ type PrestacaoListada = {
   versao: number
 }
 
-/** As 7 respostas que a página de Relatórios pede ao abrir (a da data padrão: 1º de janeiro até agora). */
+/** As 7 respostas que a página de Relatórios pede ao abrir (a da data padrão: 1º de janeiro até agora). v9.6c: a página das tabelas. */
 async function abrirRelatorios(page: Page): Promise<{
   inadimplencia: LinhaInadimplencia[]
   padroes: Padrao[]
@@ -1123,10 +1164,10 @@ async function abrirRelatorios(page: Page): Promise<{
     ok('/api/prestacoes-de-contas/'),
     ok('/api/contas-financeiras/'),
   ])
-  await page.goto('/financeiro/relatorios')
+  await page.goto('/financeiro/relatorios/tabela/balancete')
   const [, , inadimplencia, , padroes, prestacoes] = await esperadas
   await expect(
-    page.getByRole('heading', { name: 'Relatórios', level: 1 }),
+    page.getByRole('heading', { name: 'Relatórios em tabela', level: 1 }),
   ).toBeVisible()
   return {
     inadimplencia: (await inadimplencia.json()) as LinhaInadimplencia[],
@@ -1527,7 +1568,7 @@ test('3. as baixas A, B e C: campos vazios, valor a mais e falta de comprovante 
   )
   await ver(page, info, 'titulo A pago')
 
-  // ---- B (a receber, R$ 1.234,56) com competência de 10/03/2025: cai no período de março de 2025
+  // ---- B (a receber, R$ 1.234,56) com a competência antiga (10 de março): cai no período de março
   await baixarComSucesso(page, 'B', COMPETENCIA_ANTIGA, false)
   const cartaoB = cartao(page, TITULOS.B.descricao)
   await expect(cartaoB).toContainText('Pago')
@@ -1599,10 +1640,7 @@ test('3. as baixas A, B e C: campos vazios, valor a mais e falta de comprovante 
   await ver(page, info, 'titulo C pago com comprovante')
 
   // ---- o razão registra: lançamento, partidas, competência e comprovante
-  await page.goto('/financeiro/razao-contabil')
-  await expect(
-    page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
-  ).toBeVisible()
+  await abrirRazaoDaRodada(page)
   const razaoB = cartao(page, doLivro('B').historico)
   await expect(razaoB).toHaveCount(1)
   await expect(razaoB).toContainText(
@@ -1947,10 +1985,7 @@ test('7. o Tesoureiro faz três estornos (motivo curto é recusado, estornar dua
     return corpo
   }
 
-  await page.goto('/financeiro/razao-contabil')
-  await expect(
-    page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
-  ).toBeVisible()
+  await abrirRazaoDaRodada(page)
 
   // ---- estorno 1 (B): motivo vazio, curto e curto depois de aparado são recusados
   const cartaoB = cartao(page, doLivro('B').historico)
@@ -1992,7 +2027,7 @@ test('7. o Tesoureiro faz três estornos (motivo curto é recusado, estornar dua
   // ---- estorno 2 (D): com outra aba ainda com o pedido aberto, que depois leva a recusa de estornar duas vezes
   const outra = await page.context().newPage()
   const vigiaOutra = vigiar(outra)
-  await outra.goto('/financeiro/razao-contabil')
+  await abrirRazaoDaRodada(outra)
   const cartaoDNaOutra = cartao(outra, doLivro('D').historico)
   await cartaoDNaOutra
     .getByRole('button', { name: 'Estornar', exact: true })
@@ -2028,10 +2063,7 @@ test('7. o Tesoureiro faz três estornos (motivo curto é recusado, estornar dua
   )
 
   // ---- estorno 3 (C): agora são 3 no mês
-  await page.goto('/financeiro/razao-contabil')
-  await expect(
-    page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
-  ).toBeVisible()
+  await abrirRazaoDaRodada(page)
   await estornar(
     'C',
     `Estorno de teste do robô ${S}: pagamento devolvido pelo fornecedor`,
@@ -2150,10 +2182,7 @@ test('8. Auditoria: cada ação do roteiro deixou um registro, as recusas não d
   await ver(page, info, 'auditoria: as tres solicitacoes de compra')
 
   // ---- o razão mostra cada lançamento do robô como o livro de referência diz (partidas em centavos, situação, estorno)
-  await page.goto('/financeiro/razao-contabil')
-  await expect(
-    page.getByRole('heading', { name: 'Razão Contábil', level: 1 }),
-  ).toBeVisible()
+  await abrirRazaoDaRodada(page)
   for (const l of livro) {
     const card = cartao(page, l.historico)
     await expect(card, `razão: lançamento ${l.rotulo}`).toHaveCount(1)
@@ -2288,9 +2317,9 @@ test('10. os alertas seguem os dados: o mês é o da gravação (não o da compe
   const vigia = vigiar(page)
   await entrar(page, 'presidente')
 
-  // ---- o mês de março de 2025 (competência da baixa B) e o mês seguinte ao de hoje não têm nenhum alerta do robô: vale o dia em que foi gravado
+  // ---- o mês de março (competência da baixa B) e o mês seguinte ao de hoje não têm nenhum alerta do robô: vale o dia em que foi gravado
   for (const mes of [
-    '2025-03',
+    COMPETENCIA_ANTIGA.slice(0, 7),
     somarDias(`${estado.mes}-15`, 40).slice(0, 7),
   ]) {
     const { lista, sec } = await lerPadroes(page, mes)
@@ -2540,6 +2569,30 @@ test('12. o Início do Financeiro e a navegação até Relatórios; o que a pág
       name: 'O que precisa de você e os seus atalhos',
     }),
   ).toBeVisible()
+  // v9.6c: o menu abre o painel de gráficos; "Ver as tabelas" abre os 7 blocos de antes
+  const doPainel = page.waitForResponse(
+    (r) =>
+      new URL(r.url()).pathname === '/api/financeiro/painel' &&
+      r.status() === 200,
+  )
+  await abrirNoMenuDoModulo(page, 'Relatórios', 'Relatórios')
+  await doPainel
+  await expect(page).toHaveURL(/\/financeiro\/relatorios$/)
+  await expect(
+    page.getByRole('heading', { name: 'Relatórios', level: 1 }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('region', { name: 'Números principais' }),
+  ).toBeVisible()
+  // no painel, só "Imprimir" (o painel na tela, como nos Gráficos dos associados); nada de exportar ou baixar arquivo
+  expect(
+    await page
+      .getByRole('button', {
+        name: /exportar|baixar|pdf|csv|excel|planilha|download/i,
+      })
+      .count(),
+  ).toBe(0)
+  await ver(page, info, 'relatorios: o painel de graficos')
   const inicial = Promise.all([
     page.waitForResponse(
       (r) =>
@@ -2550,11 +2603,11 @@ test('12. o Início do Financeiro e a navegação até Relatórios; o que a pág
       (r) => new URL(r.url()).pathname === ROTA_PADROES && r.status() === 200,
     ),
   ])
-  await abrirNoMenuDoModulo(page, 'Relatórios', 'Relatórios')
+  await page.getByRole('link', { name: 'Ver as tabelas' }).click()
   await inicial
-  await expect(page).toHaveURL(/\/financeiro\/relatorios$/)
+  await expect(page).toHaveURL(/\/financeiro\/relatorios\/tabela\/balancete/)
   await expect(
-    page.getByRole('heading', { name: 'Relatórios', level: 1 }),
+    page.getByRole('heading', { name: 'Relatórios em tabela', level: 1 }),
   ).toBeVisible()
   for (const titulo of TITULOS_DOS_BLOCOS) {
     await expect(await secao(page, titulo), titulo).toBeVisible()
@@ -2572,7 +2625,7 @@ test('12. o Início do Financeiro e a navegação até Relatórios; o que a pág
   const quantosArquivos = (await exporta.count()) + (await links.count())
   expect(quantosArquivos).toBe(0)
   observar(
-    'Relatórios não oferece exportar, baixar nem imprimir nada (nenhum PDF/CSV/planilha: a exportação para o contador é a FASE 17); a prestação de contas só pode ser lida na tela',
+    'os Relatórios em tabela não oferecem exportar, baixar nem imprimir nada (nenhum PDF/CSV/planilha: a exportação para o contador é a FASE 17); a prestação de contas só pode ser lida na tela; o painel de gráficos só imprime o que está na tela (v9.6c)',
   )
   observar(
     'a leitura dos relatórios e dos padrões suspeitos não é registrada na Auditoria (a leitura do Conselho Fiscal, em Financeiro > Conselho Fiscal, é)',
@@ -2883,7 +2936,7 @@ test('13. Balancete, Receitas x despesas (por conta e por centro de custo), Por 
   expect(extrato.saldoAtual, 'extrato: saldo atual = o que o livro diz').toBe(
     saldoAtv(),
   )
-  // a data de competência 10/03/2025 tem de aparecer como 10/03/2025 (a tela de Razão a mostra assim)
+  // a data de competência (10 de março) tem de aparecer como 10/03 (a tela de Razão a mostra assim)
   const antigo = extrato.movimentos.find(
     (m) => m.tipo === 'Debito' && m.valor === TITULOS.B.valor,
   )
@@ -2905,7 +2958,7 @@ test('13. Balancete, Receitas x despesas (por conta e por centro de custo), Por 
   await ver(page, info, 'contas financeiras: o mesmo saldo do extrato')
 
   // ---- período inválido: fim antes do início e data apagada. O servidor recusa; a tela tem de dizer.
-  await page.goto('/financeiro/relatorios')
+  await page.goto('/financeiro/relatorios/tabela/balancete')
   const bal2 = await secao(page, 'Balancete por período')
   await expect(bal2).toBeVisible()
   const datas = bal2.locator('input[type="date"]')
@@ -2982,8 +3035,8 @@ test('14. Prestação de contas do exercício: ano inválido é recusado; cada v
   expect(await abrirAuditoria(page, 'prestacoes_de_contas')).toBe(
     total0('prestacoes_de_contas'),
   )
-  // v9.3o: ao recarregar, a tela volta à 1ª aba; o endereço abre a da prestação de contas
-  await page.goto('/financeiro/relatorios?relatorio=prestacao-de-contas')
+  // v9.3o: ao recarregar, a tela volta à 1ª aba; o endereço abre a da prestação de contas (v9.6c: /financeiro/relatorios/tabela/...)
+  await page.goto('/financeiro/relatorios/tabela/prestacao-de-contas')
   await expect(sec).toBeVisible()
 
   // ---- gerar duas versões do exercício do ano corrente

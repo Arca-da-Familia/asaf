@@ -100,6 +100,10 @@ describe('Mandatos', () => {
   }
 
   beforeEach(() => {
+    // v9.6t: os botões de mandato são de quem está no cargo (o servidor diz em `registrar_mandatos`); a regra está em mandatos-cargos.test.tsx
+    vi.mocked(api.me).mockResolvedValue(
+      usuario(1, ['governanca', 'registrar_mandatos']),
+    )
     vi.mocked(api.listarMandatos).mockResolvedValue([mandato])
     vi.mocked(api.listarMandatosVencendo).mockResolvedValue([
       { ...mandato, id_mandato: 6, dias_restantes: 12 },
