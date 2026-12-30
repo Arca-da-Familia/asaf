@@ -1,5 +1,11 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type Response,
+} from '@playwright/test'
 
 import {
   abrirJanelaDaBaixa,
@@ -7,8 +13,12 @@ import {
   autorizacaoDaSessao,
   confirmarBaixa,
   entrar,
+  escolherPorTexto,
   exigirHomologacao,
   formularioDoNovoTitulo,
+  lancarTituloPelaTela,
+  pedirDireto,
+  preencherJanelaDaBaixa,
   procurarTitulo,
   RODADA,
   sair,
@@ -26,6 +36,9 @@ import { pdfComTexto } from './pdfs'
 //  2. o Tesoureiro lança uma saída em aberto ("Criar título") e dá a baixa pela janela: sem o comprovante (a categoria de despesa exige) a janela
 //     recusa sem enviar nada, e o servidor também recusa se o pedido chegar direto; com o comprovante a baixa entra, e a página do título mostra a
 //     origem ("Lançado à mão") e a baixa com o comprovante;
+//     nos dois casos, o mesmo envio mandado de novo (a mesma chave) é recusado com 409 e aponta para o título que já existe;
+//  2b. numa entrada de associado, a janela da baixa tem as abas Pix e "Usar crédito": ir e voltar não apaga o que já foi escrito em "Dar baixa", e o
+//     crédito de um pagamento a maior quita outro título do mesmo associado;
 //  3. no celular: o novo título em 3 passos (o passo vazio é recusado), a página do título, a tela própria da baixa ("Confirmar baixa" no fim) e
 //     o cartão da lista, sem nada rolar de lado;
 //  4. o Presidente (só ele abre a Auditoria geral): a entrada registrada, as baixas e os títulos novos estão lá.
@@ -37,6 +50,7 @@ const S = String(RODADA)
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
 const ENTRADA = { descricao: `Oferta já recebida do robô ${S}`, valor: '87,65' }
 const SAIDA = { descricao: `Conta de luz do robô ${S}`, valor: '45,67' }
+const ASSOCIADO = 'Leonardo Batista Reis' // da base inventada da homologação
 const NO_CELULAR = {
   descricao: `Aluguel do salão do robô ${S}`,
   valor: '32,10',
@@ -59,6 +73,27 @@ const hoje = () =>
   )
 /** "R$ 87,65" (o espaço depois do R$ é o inseparável). */
 const reais = (valor: string) => new RegExp(`R\\$\\s${valor}`)
+
+/** Manda de novo, direto ao servidor, o envio que a tela acabou de fazer (a mesma chave): tem de ser recusado e apontar para o que já existe. */
+async function enviarDeNovo(
+  page: Page,
+  primeira: Response,
+  idTitulo: number,
+): Promise<void> {
+  const pedido = primeira.request()
+  const corpo = pedido.postDataJSON() as { chave_idempotencia?: string }
+  expect(corpo.chave_idempotencia, 'a tela manda a chave de envio').toBeTruthy()
+  const segunda = await page.request.post(pedido.url(), {
+    headers: { Authorization: pedido.headers()['authorization'] ?? '' },
+    data: corpo,
+  })
+  expect(segunda.status(), await segunda.text()).toBe(409)
+  const { detail } = (await segunda.json()) as {
+    detail: { mensagem: string; id_titulo: number }
+  }
+  expect(detail.mensagem).toContain('nada foi lançado de novo')
+  expect(detail.id_titulo).toBe(idTitulo)
+}
 
 /** O valor de um dado da página do título (o rótulo em cima, o valor embaixo). */
 const dado = (onde: Locator, rotulo: string) =>
@@ -187,6 +222,7 @@ test('a entrada que já entrou: lançada e baixada de uma vez, numa tela só; a 
   criados.entrada = corpo.id_titulo
   criados.baixaDaEntrada = corpo.id_lancamento
   expect(envios(), 'um envio só: o título e a baixa juntos').toBe(1)
+  await enviarDeNovo(page, resposta, corpo.id_titulo)
 
   // a página do título: a origem, a categoria, o saldo zerado e a baixa
   await expect(page).toHaveURL(
@@ -371,6 +407,7 @@ test('a saída em aberto: o novo título, a baixa pela janela recusada sem o com
   criados.baixaDaSaida = baixa.id_lancamento
   expect(Number(baixa.saldo_restante)).toBe(0)
   expect(envios(), 'um envio só').toBe(1)
+  await enviarDeNovo(page, pago, id_titulo)
   await expect(janela).toHaveCount(0)
   await expect(
     page.getByText(
@@ -399,6 +436,91 @@ test('a saída em aberto: o novo título, a baixa pela janela recusada sem o com
   ).toBeVisible()
   await semViolacoesDoAxe(page, 'página do título (saída paga)')
   await ver(page, info, 'pagina do titulo: saida paga com o comprovante')
+  expect(vigia.problemas()).toEqual([])
+})
+
+// ------------------------------------------------------------------------------------------------ 2b. as abas Pix e "Usar crédito"
+test('a janela da baixa de uma entrada de associado: Pix e "Usar crédito", sem perder o que já foi escrito em "Dar baixa"', async ({
+  page,
+}, info) => {
+  const vigia = vigiar(page)
+  await entrar(page, 'tesoureiro')
+  // a conta de adiantamento (Passivo) da rodada, onde a sobra fica guardada
+  const adiantamento = `Adiantamento do robô ${S}`
+  const conta = await pedirDireto(page, '/plano-contas/', {
+    codigo_contabil: `9.6.${S}`,
+    descricao_conta: adiantamento,
+    tipo: 'Passivo',
+  })
+  expect(conta.ok, conta.corpo).toBe(true)
+
+  const lancar = (descricao: string, valor: string) =>
+    lancarTituloPelaTela(page, {
+      tipo: 'A Receber',
+      categoria: ' — ', // a primeira categoria da lista
+      descricao,
+      valor,
+      vencimento: hoje(),
+      associado: ASSOCIADO,
+    })
+  // o associado paga 40,00 num título de 30,00: a sobra de 10,00 vira crédito dele
+  const PAGO_A_MAIS = `Oferta paga a mais do robô ${S}`
+  const COM_CREDITO = `Oferta com crédito do robô ${S}`
+  const idPagoAMais = await lancar(PAGO_A_MAIS, '30,00')
+  const primeira = await abrirJanelaDaBaixa(
+    await procurarTitulo(page, PAGO_A_MAIS, '/financeiro/entradas'),
+  )
+  await preencherJanelaDaBaixa(primeira, {
+    valor: '40,00',
+    conta: ' — ', // a primeira conta de banco ou caixa
+    adiantamento,
+  })
+  const aMais = await confirmarBaixa(primeira)
+  expect(aMais.status(), await aMais.text()).toBe(200)
+
+  await lancar(COM_CREDITO, '10,00')
+  const linha = await procurarTitulo(page, COM_CREDITO, '/financeiro/entradas')
+  const janela = await abrirJanelaDaBaixa(linha)
+  await expect(janela).toHaveAccessibleName('Receber: dar baixa')
+  await janela.getByLabel('Valor pago (R$) *').fill('4,32')
+  await janela.getByLabel('Forma de pagamento *').selectOption('Dinheiro')
+
+  await janela.getByRole('tab', { name: 'Pix' }).click()
+  await expect(
+    janela.locator('svg title', { hasText: 'QR do Pix' }),
+  ).toBeAttached()
+  await expect(
+    janela.getByRole('button', { name: 'Copiar código Pix' }),
+  ).toBeVisible()
+  await semViolacoesDoAxe(page, 'janela da baixa, aba Pix')
+  await ver(page, info, 'janela da baixa: a aba Pix')
+
+  await janela.getByRole('tab', { name: 'Dar baixa' }).click()
+  await expect(janela.getByLabel('Valor pago (R$) *')).toHaveValue('4,32')
+  await expect(janela.getByLabel('Forma de pagamento *')).toHaveValue(
+    'Dinheiro',
+  )
+
+  await janela.getByRole('tab', { name: /^Usar crédito · R\$/ }).click()
+  await escolherPorTexto(
+    janela.getByLabel('Crédito *'),
+    `título #${idPagoAMais} — ${PAGO_A_MAIS}`,
+  )
+  await escolherPorTexto(
+    janela.getByLabel('Conta de adiantamento (Passivo) *'),
+    adiantamento,
+  )
+  await semViolacoesDoAxe(page, 'janela da baixa, aba Usar crédito')
+  await ver(page, info, 'janela da baixa: a aba Usar credito')
+  await janela.getByRole('button', { name: 'Aplicar crédito' }).click()
+  await expect(janela).toHaveCount(0)
+  await expect(
+    page.getByText(
+      /^Crédito usado: R\$\s10,00\. Saldo do título: R\$\s0,00\.$/,
+    ),
+  ).toBeVisible()
+  await expect(linha).toContainText('Pago')
+  await ver(page, info, 'entradas: o titulo quitado com o credito')
   expect(vigia.problemas()).toEqual([])
 })
 
