@@ -20,7 +20,8 @@ import {
 //     vez) e o Modo apresentação: um assunto por tela, setas do teclado, os pontos, o atraso só em números por tempo de atraso e o Esc saindo. No
 //     tamanho do notebook (1280x800 e 1366x768), nada rola de lado e os quatro assuntos cabem na janela; no papel não vão o menu nem a barra do alto;
 //  2. o Conselho Fiscal (só audita): o mesmo painel, as tabelas e a apresentação; quem não tem o Financeiro (a Secretária) é recusado na tela e na rota;
-//  3. no celular: os assuntos abrem e fecham, nada rola de lado e a apresentação explica que é para o notebook.
+//  3. no celular: os relatórios do desenho abrem e fecham, os gráficos ficam a um toque, nada rola de lado e a apresentação explica que é para o
+//     notebook.
 // Nada é gravado: o robô só lê e navega (a leitura dos relatórios não vai para a Auditoria; quem abre a Auditoria geral é só o Presidente).
 test.describe.configure({ mode: 'serial' })
 test.beforeAll(() => exigirHomologacao())
@@ -209,54 +210,53 @@ test('1. o Tesoureiro: o painel, os filtros, "Ver a tabela", o Personalizar e o 
   await page.getByLabel('Período').selectOption({ label: 'Últimos 12 meses' })
   await conferirNumeros(page, await lerPainel(await doze))
   await expect(page).toHaveURL(/periodo=12/)
-  const conta = dados.filtros_disponiveis.contas_financeiras[0]
-  if (conta) {
-    const daConta = doPainel(
-      page,
-      (u) => u.searchParams.get('id_conta_financeira') === String(conta.id),
-    )
-    await page.getByLabel('Conta financeira').selectOption(String(conta.id))
-    const soDaConta = await lerPainel(await daConta)
-    await conferirNumeros(page, soDaConta)
-    await ver(page, info, 'relatorios: 12 meses de uma conta')
-  }
-  const centro = dados.filtros_disponiveis.centros_de_custo[0]
-  if (centro) {
-    const doCentro = doPainel(
-      page,
-      (u) => u.searchParams.get('id_centro_custo') === String(centro.id),
-    )
-    await page.getByLabel('Destinação').selectOption(String(centro.id))
-    const soDoCentro = await lerPainel(await doCentro)
-    await conferirNumeros(page, soDoCentro)
-    // a tabela do gráfico leva os mesmos filtros e soma o mesmo que ele
-    const daTabela = page.waitForResponse(
-      (r) =>
-        new URL(r.url()).pathname === '/api/relatorios/receitas-despesas' &&
-        r.status() === 200,
-    )
-    await page
-      .getByRole('link', { name: 'Ver a tabela: Entradas e saídas por mês' })
-      .click()
-    const resposta = await daTabela
-    expect(new URL(resposta.url()).searchParams.get('id_centro_custo')).toBe(
-      String(centro.id),
-    )
-    const linhas = (await resposta.json()) as {
-      tipo: string
-      valor_periodo: number
-    }[]
-    const somar = (tipo: string) =>
-      linhas
-        .filter((l) => l.tipo === tipo)
-        .reduce((s, l) => s + l.valor_periodo, 0)
-    expect(somar('Receita')).toBeCloseTo(soDoCentro.numeros.entrou, 2)
-    expect(somar('Despesa')).toBeCloseTo(soDoCentro.numeros.saiu, 2)
-    await expect(page.getByText(/^Só os lançamentos de/)).toBeVisible()
-    await ver(page, info, 'relatorios: a tabela com os filtros do grafico')
-    await page.goBack()
-    await conferirNumeros(page, soDoCentro)
-  }
+  // sem conta ou sem destinação na homologação, o roteiro reprova: pular em silêncio deixaria os filtros sem conferência
+  const conta = dados.filtros_disponiveis.contas_financeiras[0]!
+  expect(conta, 'a homologação tem uma conta financeira').toBeTruthy()
+  const daConta = doPainel(
+    page,
+    (u) => u.searchParams.get('id_conta_financeira') === String(conta.id),
+  )
+  await page.getByLabel('Conta financeira').selectOption(String(conta.id))
+  const soDaConta = await lerPainel(await daConta)
+  await conferirNumeros(page, soDaConta)
+  await ver(page, info, 'relatorios: 12 meses de uma conta')
+  const centro = dados.filtros_disponiveis.centros_de_custo[0]!
+  expect(centro, 'a homologação tem uma destinação').toBeTruthy()
+  const doCentro = doPainel(
+    page,
+    (u) => u.searchParams.get('id_centro_custo') === String(centro.id),
+  )
+  await page.getByLabel('Destinação').selectOption(String(centro.id))
+  const soDoCentro = await lerPainel(await doCentro)
+  await conferirNumeros(page, soDoCentro)
+  // a tabela do gráfico leva os mesmos filtros e soma o mesmo que ele
+  const daTabela = page.waitForResponse(
+    (r) =>
+      new URL(r.url()).pathname === '/api/relatorios/receitas-despesas' &&
+      r.status() === 200,
+  )
+  await page
+    .getByRole('link', { name: 'Ver a tabela: Entradas e saídas por mês' })
+    .click()
+  const resposta = await daTabela
+  expect(new URL(resposta.url()).searchParams.get('id_centro_custo')).toBe(
+    String(centro.id),
+  )
+  const linhas = (await resposta.json()) as {
+    tipo: string
+    valor_periodo: number
+  }[]
+  const somar = (tipo: string) =>
+    linhas
+      .filter((l) => l.tipo === tipo)
+      .reduce((s, l) => s + l.valor_periodo, 0)
+  expect(somar('Receita')).toBeCloseTo(soDoCentro.numeros.entrou, 2)
+  expect(somar('Despesa')).toBeCloseTo(soDoCentro.numeros.saiu, 2)
+  await expect(page.getByText(/^Só os lançamentos de/)).toBeVisible()
+  await ver(page, info, 'relatorios: a tabela com os filtros do grafico')
+  await page.goBack()
+  await conferirNumeros(page, soDoCentro)
   await page.getByRole('button', { name: 'Limpar filtros' }).first().click()
   await expect(page).toHaveURL(/\/financeiro\/relatorios$/)
   await conferirNumeros(page, dados)
@@ -489,7 +489,7 @@ test.describe('no celular', () => {
     deviceScaleFactor: 2,
   })
 
-  test('os assuntos abrem e fecham, nada rola de lado e a apresentação explica que é para o notebook', async ({
+  test('os relatórios abrem e fecham, os gráficos ficam a um toque, nada rola de lado e a apresentação explica que é para o notebook', async ({
     page,
   }, info) => {
     const vigia = vigiar(page)
@@ -497,6 +497,40 @@ test.describe('no celular', () => {
     const primeira = doPainel(page)
     await page.goto('/financeiro/relatorios')
     const dados = await lerPainel(await primeira)
+    // as partes do desenho aprovado, só a primeira aberta
+    expect(await titulosDosGraficos(page)).toEqual([
+      'Receitas x despesas',
+      'Balancete',
+      'Inadimplência',
+      'Padrões suspeitos',
+      'Prestação de contas',
+    ])
+    const receitas = page.getByRole('region', { name: 'Receitas x despesas' })
+    await expect(receitas).toContainText(emReais(dados.numeros.entrou))
+    await expect(receitas).toContainText(emReais(dados.numeros.saiu))
+    const doBalancete = page.waitForResponse(
+      (r) =>
+        new URL(r.url()).pathname === '/api/relatorios/balancete' &&
+        r.status() === 200,
+    )
+    await page.getByRole('button', { name: 'Balancete' }).click()
+    await doBalancete
+    await expect(
+      page.getByRole('list', { name: 'Contas do balancete' }),
+    ).toBeVisible()
+    await page.getByRole('button', { name: 'Inadimplência' }).click()
+    await expect(
+      page.getByRole('table', { name: /^Atraso por tempo, hoje/ }),
+    ).toBeVisible()
+    await page.getByRole('button', { name: 'Padrões suspeitos' }).click()
+    await expect(page.getByLabel('Competência')).toBeVisible()
+    await semRolagemLateral(page, 'Relatórios no celular')
+    await semViolacoesDoAxe(page, 'Relatórios no celular')
+    await ver(page, info, 'relatorios no celular: partes que abrem e fecham')
+
+    // os números e os gráficos, a um toque
+    await page.getByRole('link', { name: 'Gráficos' }).click()
+    await expect(page).toHaveURL(/\?ver=graficos$/)
     await conferirNumeros(page, dados)
     const mes = page.getByRole('button', { name: 'Entradas e saídas por mês' })
     const despesas = page.getByRole('button', {
@@ -521,9 +555,9 @@ test.describe('no celular', () => {
     ).toBeGreaterThanOrEqual(44)
     // no celular, a apresentação não é oferecida
     await expect(page.getByRole('button', { name: 'Apresentar' })).toBeHidden()
-    await semRolagemLateral(page, 'Relatórios no celular')
-    await semViolacoesDoAxe(page, 'Relatórios no celular')
-    await ver(page, info, 'relatorios no celular: assuntos que abrem e fecham')
+    await semRolagemLateral(page, 'os gráficos no celular')
+    await semViolacoesDoAxe(page, 'os gráficos no celular')
+    await ver(page, info, 'relatorios no celular: os graficos')
     await page.goto('/financeiro/relatorios/apresentar')
     await expect(
       page.getByText(
