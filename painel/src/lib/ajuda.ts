@@ -289,7 +289,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
     passos: [
       '"Mandatos vencendo" mostra os mandatos que terminam no prazo escolhido (de 30 a 365 dias).',
       'Para dar posse, use "Registrar mandato" com associado, órgão, cargo e "Data de início"; "Data de fim previsto (opcional)" em branco usa a duração padrão do mandato.',
-      'O mandato vale do começo do primeiro dia até o fim do último, no horário de Belém: quem vem depois começa no dia seguinte.',
+      'O mandato vale do começo do primeiro dia até o fim do último, no horário de Belém. O mandato antigo termina no dia da posse do novo, e nesse dia só o novo vale: use as datas da ata.',
       'Na primeira vez, com nenhum cargo registrado, siga a ordem: os Vice-Presidentes, os Tesoureiros e o Conselho Fiscal; por último o 1º Secretário, já com acesso ao sistema, que registra o Presidente e o 2º Secretário.',
       '"Encerrar mandato" pede o motivo (Renúncia, Destituição ou Impedimento temporário) e "Confirmar encerramento".',
       'O mandato do Presidente só se encerra com quem assume no mesmo ato: um Vice-Presidente, interinamente, ou o novo Presidente eleito.',

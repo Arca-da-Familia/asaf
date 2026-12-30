@@ -38,6 +38,7 @@ const mandato = (id: number, idAssociado: number, cargo: string) => ({
 })
 const NOMES = ['Ana de Teste', 'Bruno de Teste', 'Carla de Teste']
 const SEM_ACESSO = 'Carla de Teste'
+const DESLIGADO = 'Davi de Teste'
 
 function comPermissoes(permissoes: string[]) {
   vi.mocked(api.me).mockResolvedValue({
@@ -104,6 +105,28 @@ const opcoes = () =>
     .map((o) => o.text)
 
 describe('quem registra e encerra', () => {
+  it('quem tem sucessor no último dia aparece com a data da ata, sem "encerramento antecipado"; quem renunciou, com', async () => {
+    vi.mocked(api.listarMandatos).mockResolvedValue([
+      {
+        ...mandato(1, 1, 'PRESIDENTE'),
+        data_fim_efetivo: '2030-01-15T03:00:00',
+      },
+      {
+        ...mandato(2, 2, 'TESOUREIRO'),
+        data_fim_efetivo: '2026-06-01T15:00:00',
+        motivo_encerramento: 'Renúncia',
+        vigente: false,
+      },
+    ])
+    abrir()
+    expect(await screen.findByText('15/01/2026 até 15/01/2030')).toBeVisible()
+    expect(
+      screen.getByText(
+        '15/01/2026 até 01/06/2026 (encerramento antecipado) - Renúncia',
+      ),
+    ).toBeVisible()
+  })
+
   it('só com `governanca`, a tela abre sem os botões e diz de quem é a tarefa', async () => {
     comPermissoes(['governanca'])
     abrir()
@@ -264,6 +287,16 @@ describe('antes de registrar, a tela avisa quem vai deixar de poder registrar', 
               opcao('TESOUREIRO', '1º Tesoureiro'),
             ]) as Awaited<ReturnType<typeof api.listarOpcoesCatalogo>>,
     )
+    if (d.associado === DESLIGADO)
+      vi.mocked(api.listarAssociados).mockResolvedValue(
+        [...NOMES, DESLIGADO].map((nome_completo, i) => ({
+          id_associado: i + 1,
+          nome_completo,
+          tem_acesso: true,
+          status_arrolamento:
+            nome_completo === DESLIGADO ? 'Desligado' : 'Ativo - Em Dia',
+        })) as Awaited<ReturnType<typeof api.listarAssociados>>,
+      )
     if (d.recusa)
       vi.mocked(api.criarMandato).mockRejectedValue(
         new api.ApiError(400, d.recusa),
@@ -330,18 +363,45 @@ describe('antes de registrar, a tela avisa quem vai deixar de poder registrar', 
     },
   )
 
-  it('se a pessoa escolhida não tem acesso, não pede para confirmar: mostra a recusa do servidor, com o que fazer antes', async () => {
+  it('se a pessoa escolhida não tem acesso, avisa o que fazer antes; quem insiste vê a recusa do servidor e não perde o que preencheu', async () => {
     const recusa =
-      'Nada foi gravado: a partir de 15/01/2026, só registraria mandatos quem não tem acesso ao sistema. Antes, dê o acesso em "Conceder acesso".'
-    await registrar({
+      'Nada foi gravado: a partir de 15/01/2026, só registraria mandatos quem não tem acesso ao sistema.'
+    const u = await registrar({
       cargo: 'SECRETARIO',
       associado: SEM_ACESSO,
       recusa,
     })
+    const aviso = await screen.findByRole('alertdialog')
+    expect(aviso).toHaveTextContent(
+      'Carla de Teste ainda não tem acesso ao sistema. Cancele e, em Associados, use "Conceder acesso" antes.',
+    )
+    expect(api.criarMandato).not.toHaveBeenCalled()
+    await u.click(
+      within(aviso).getByRole('button', { name: 'Registrar mesmo assim' }),
+    )
     expect(await screen.findByText(recusa)).toBeInTheDocument()
-    expect(screen.queryByRole('alertdialog')).toBeNull()
-    // o que foi preenchido continua na tela
     expect(screen.getByLabelText('Cargo')).toHaveValue('SECRETARIO')
+  })
+
+  it('se a pessoa escolhida está desligada, a conta dela não entra: manda readmitir antes', async () => {
+    await registrar({ cargo: 'SECRETARIO', associado: DESLIGADO })
+    const aviso = await screen.findByRole('alertdialog')
+    expect(aviso).toHaveTextContent(
+      'Davi de Teste não entra no sistema: o cadastro está como Desligado. Cancele e, em Associados, use "Readmitir associado" antes.',
+    )
+    expect(aviso).not.toHaveTextContent('cadastrou o segundo passo')
+  })
+
+  it('o Presidente, ao registrar quem o sucede no dia em que o mandato dele termina, deixa de poder', async () => {
+    // o mandato(8, 9) do teste termina em 15/01/2030
+    await registrar({
+      quemUsa: 'PRESIDENTE',
+      cargo: 'PRESIDENTE',
+      inicio: '2030-01-15',
+    })
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent(
+      'A partir de 15/01/2030, quem registra e encerra mandatos é Bruno de Teste, e você deixa de poder.',
+    )
   })
 
   it('posse marcada para depois: avisa desde que dia', async () => {

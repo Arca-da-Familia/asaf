@@ -58,8 +58,8 @@ const registradoresEmExercicio = (mandatos: Mandato[]) =>
       REGISTRADORES.includes(m.cargo_codigo),
   )
 
-/** Com esta posse, quem está registrando deixa de poder registrar? Acontece na primeira carga (quem registra não tem cargo) e com o 2º Secretário que
- * registra o 1º. O mandato que já terminou é só histórico; sem a data do fim, a tela avisa por garantia. */
+/** Com esta posse, quem está registrando deixa de poder registrar? Acontece na primeira carga (quem registra não tem cargo), com o 2º Secretário que
+ * registra o 1º e com quem registra o próprio sucessor no dia em que o seu mandato termina. O mandato que já terminou é só histórico; sem a data do fim, a tela avisa por garantia. */
 function deixaDeRegistrar(
   dados: DadosDoMandato,
   mandatos: Mandato[],
@@ -74,6 +74,11 @@ function deixaDeRegistrar(
     return false
   const meus = registradoresEmExercicio(mandatos)
     .filter((m) => m.id_associado === idDeQuemRegistra)
+    .filter(
+      (m) =>
+        m.cargo_codigo !== dados.cargo_codigo ||
+        m.data_fim_previsto.slice(0, 10) !== dados.data_inicio,
+    )
     .map((m) => m.cargo_codigo)
   if (meus.length === 0) return true
   return (
@@ -96,6 +101,7 @@ function ConfirmarQuePassaAdiante({
   const pessoa = associados.find((a) => a.id_associado === dados.id_associado)
   const nome = pessoa?.nome_completo ?? 'a pessoa escolhida'
   const semAcesso = pessoa?.tem_acesso === false
+  const desligada = pessoa?.status_arrolamento === 'Desligado'
   const comCargo = registradoresEmExercicio(mandatos)
   const desde =
     dados.data_inicio > hojeParaCampoDeData()
@@ -111,9 +117,11 @@ function ConfirmarQuePassaAdiante({
           {desde}, quem registra e encerra mandatos é {nome}, e você deixa de
           poder.
           <span className="mt-2 block">
-            {semAcesso
-              ? `${nome} ainda não tem acesso ao sistema. Cancele e, em Associados, use "Conceder acesso" antes.`
-              : `Confira se ${nome} já entrou no sistema, trocou a senha provisória e cadastrou o segundo passo do login.`}
+            {desligada
+              ? `${nome} não entra no sistema: o cadastro está como Desligado. Cancele e, em Associados, use "Readmitir associado" antes.`
+              : semAcesso
+                ? `${nome} ainda não tem acesso ao sistema. Cancele e, em Associados, use "Conceder acesso" antes.`
+                : `Confira se ${nome} já entrou no sistema, trocou a senha provisória e cadastrou o segundo passo do login.`}
           </span>
           {comCargo.length === 0 && (
             <span className="mt-2 block">
@@ -343,17 +351,7 @@ function BlocoMandatos({ daGovernanca }: { daGovernanca: boolean }) {
   })
 
   async function registrarMandato(dados: DadosDoMandato) {
-    // sem conta e sem Presidente em exercício, não há o que confirmar: o servidor recusa e diz o que fazer antes
-    const seriaRecusado =
-      associados?.find((a) => a.id_associado === dados.id_associado)
-        ?.tem_acesso === false &&
-      !registradoresEmExercicio(mandatos ?? []).some(
-        (m) => m.cargo_codigo === 'PRESIDENTE',
-      )
-    if (
-      !seriaRecusado &&
-      deixaDeRegistrar(dados, mandatos ?? [], eu?.id_associado)
-    ) {
+    if (deixaDeRegistrar(dados, mandatos ?? [], eu?.id_associado)) {
       const registrar = await new Promise<boolean>((responder) =>
         setAConfirmar({ dados, responder }),
       )
@@ -574,11 +572,10 @@ function BlocoMandatos({ daGovernanca }: { daGovernanca: boolean }) {
             </p>
             <p className="text-xs text-muted-foreground">
               {formatarDia(m.data_inicio)} até{' '}
-              {m.data_fim_efetivo
-                ? formatarData(m.data_fim_efetivo)
+              {/* sem motivo, o fim gravado é só o da posse de quem sucede, no mesmo dia do fim previsto */}
+              {m.data_fim_efetivo && m.motivo_encerramento
+                ? `${formatarData(m.data_fim_efetivo)} (encerramento antecipado) - ${m.motivo_encerramento}`
                 : formatarDia(m.data_fim_previsto)}
-              {m.data_fim_efetivo && ' (encerramento antecipado)'}
-              {m.motivo_encerramento && ` - ${m.motivo_encerramento}`}
             </p>
             {daGovernanca &&
               mandatoDaFoto.get(m.id_associado) === m.id_mandato && (
