@@ -66,7 +66,6 @@ export function sugerirMapeamento(cabecalhos: string[]): MapeamentoColunas {
     telefone_whatsapp: ['telefone', 'whatsapp', 'celular'],
     data_nascimento: ['nascimento', 'data de nascimento', 'data nasc'],
     data_admissao: [
-      'entrada',
       'data de entrada',
       'data da entrada',
       'data de entrada na associacao',
