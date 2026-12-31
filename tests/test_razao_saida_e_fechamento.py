@@ -9,8 +9,7 @@ from fastapi import HTTPException
 
 from app.auditoria import registrar_auditoria as auditoria_de_verdade
 from app.models.financeiro import CreditoAssociado, LancamentoContabil, TituloFinanceiro
-from app.routers import financeiro
-from app.services import contabilidade
+from app.services import contabilidade, titulos
 from tests.test_antifraude import _criar_conta
 from tests.test_registrar_saida import _ROTA, _pedido, _preparo
 from tests.test_situacao import _criar_associado
@@ -118,7 +117,7 @@ def test_se_algo_falha_no_meio_da_saida_nada_fica_gravado(client, auth_headers, 
             raise HTTPException(status_code=503, detail="falha de propósito")
         return auditoria_de_verdade(*args, **kwargs)
 
-    monkeypatch.setattr(financeiro, "registrar_auditoria", falhar)
+    monkeypatch.setattr(titulos, "registrar_auditoria", falhar)
     assert client.post(_ROTA, json=pedido, headers=auth_headers).status_code == 503
     assert _contar(db, pedido) == (0, 0)
 

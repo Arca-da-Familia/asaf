@@ -11,11 +11,9 @@ from fastapi.testclient import TestClient
 
 from app.database import SessaoLocal, engine
 from app.main import app
-from app.models.core import Usuario
 from app.models.pessoas import Pessoa
-from app.routers.financeiro import _dar_baixa
 from app.schemas.financeiro import BaixarTitulo
-from app.services import contabilidade, estorno
+from app.services import contabilidade, estorno, titulos
 from app.services.reservas import CANCELADA
 from tests.test_espacos import _criar_espaco
 from tests.test_eventos_dinheiro import _ISO, _associado_com_acesso, _baixar, _cancelar_pelo_link, _contas, _evento_pago, _insc, _inscrever, _reembolsos_de
@@ -44,6 +42,10 @@ def _devolucao_a_pagar(client, auth_headers, db, contas):
 
 def _pagamento(id_devolucao, caixa):
     return {"id_titulo": id_devolucao, "valor_pago": 100, "forma_pagamento": "Pix", "id_conta_contabil_contrapartida": caixa}
+
+
+def _pagar_sem_confirmar(sessao, corpo, id_usuario):
+    titulos.aplicar_baixa(sessao, titulo=titulos.titulo_travado(sessao, corpo["id_titulo"]), dados=BaixarTitulo(**corpo), id_usuario=id_usuario)
 
 
 def _rota_do_estorno(id_lancamento, auth_headers):
@@ -81,7 +83,7 @@ def test_pagamento_da_devolucao_na_frente_do_estorno(client, auth_headers, db):
     cobranca, devolucao, entrada = _devolucao_a_pagar(client, auth_headers, db, contas)
     id_usuario = client.get("/auth/me", headers=auth_headers).json()["id_usuario"]
     recusa = _com_a_primeira_aberta(
-        lambda sessao: _dar_baixa(sessao, BaixarTitulo(**_pagamento(devolucao, contas[1])), sessao.get(Usuario, id_usuario), None),
+        lambda sessao: _pagar_sem_confirmar(sessao, _pagamento(devolucao, contas[1]), id_usuario),
         _rota_do_estorno(entrada, auth_headers),
     )
     assert recusa.status_code == 409 and "já foi paga" in recusa.json()["detail"], recusa.text

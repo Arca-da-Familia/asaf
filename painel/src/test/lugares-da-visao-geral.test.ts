@@ -72,6 +72,33 @@ describe('os lugares da Visão geral (v9.6b)', () => {
     })
   })
 
+  it('uma conta a pagar vencida só: "Dar baixa" já abre a baixa dela (v9.6d)', () => {
+    const [lugar] = montarLugares(
+      pendencias({
+        a_pagar_vencidas: {
+          total: 1,
+          soma: 80,
+          mais_antiga: {
+            id_titulo: 17,
+            descricao: 'Água',
+            fornecedor: 'Cosanpa',
+            valor: 80,
+            vencimento: '2026-10-02T00:00:00',
+          },
+        },
+      }),
+      itens,
+      {},
+    )
+    expect(lugar).toMatchObject({
+      chave: 'a-pagar',
+      titulo: 'Água venceu em 02/10',
+      acao: 'Dar baixa',
+      para: '/financeiro/saidas?vencidos=1&baixar=17',
+      tela: '/financeiro/saidas',
+    })
+  })
+
   it('a pergunta que não veio da auditoria leva ao Conselho Fiscal; o extrato diz o mês e as contas', () => {
     const lugares = montarLugares(
       pendencias({

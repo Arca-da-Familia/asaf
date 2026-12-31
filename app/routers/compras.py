@@ -3,7 +3,9 @@ cadastral), alçadas de aprovação, delegação temporária, fluxo de compras
 (solicitação→cotação→aprovação→pagamento) e reembolso de despesa. Segue o mesmo padrão de
 autenticação/auditoria de todo o financeiro (`exigir_permissao("financeiro")`,
 `registrar_auditoria` em toda escrita)."""
-from datetime import datetime
+from datetime import datetime, timezone
+from decimal import Decimal
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
@@ -11,8 +13,7 @@ from sqlalchemy.orm import Session
 from app.auditoria import registrar_auditoria
 from app.database import get_db
 from app.models.associados import Associado
-from app.models.core import Usuario
-from app.models.compras import AlcadaAprovacao, AprovacaoCompra, CotacaoCompra, DadosBancariosFornecedor, DelegacaoAprovacao, ReembolsoDespesa, SolicitacaoCompra, ContaAPagarRecorrente
+from app.models.compras import AlcadaAprovacao, CotacaoCompra, DadosBancariosFornecedor, DelegacaoAprovacao, ReembolsoDespesa, SolicitacaoCompra, ContaAPagarRecorrente
 from app.models.financeiro import Fornecedor, PlanoDeContas
 from app.schemas.compras import (
     AlcadaAprovacaoCriar, ContaAPagarRecorrenteCriar, CotacaoCompraCriar, DadosBancariosFornecedorCriar,
@@ -20,6 +21,7 @@ from app.schemas.compras import (
     ReprovarSolicitacaoRequest, SolicitacaoCompraCriar,
 )
 from app.security import exigir_permissao
+from app.services.calendario import fuso_da_associacao
 from app.services.catalogos import validar_codigo_em_catalogo
 from app.services import compras, contabilidade, contas_a_pagar, fornecedores, reembolso
 
@@ -95,25 +97,38 @@ def rejeitar_dados_bancarios_endpoint(id_dados_bancarios: int, dados: RejeitarDa
 # ALÇADAS DE APROVAÇÃO
 # ==========================================
 @router.get("/api/alcadas-aprovacao/", summary="Listar Alçadas de Aprovação")
-def listar_alcadas(db: Session = Depends(get_db), _usuario=Depends(_permissao_financeiro)):
+def listar_alcadas(db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
     alcadas = db.query(AlcadaAprovacao).order_by(AlcadaAprovacao.valor_minimo).all()
+    meu_associado = db.query(Associado.id_associado).filter(Associado.id_usuario == usuario.id_usuario).scalar()
+    em_exercicio = compras.quem_tem_cada_cargo(db)
     return [
         {
             "id_alcada": a.id_alcada, "valor_minimo": a.valor_minimo, "valor_maximo": a.valor_maximo,
             "cargos_autorizados": a.cargos_autorizados.split(","), "exige_dupla_assinatura": a.exige_dupla_assinatura,
-            "ativo": a.ativo,
+            "ativo": a.ativo, "falta_quem_assine_se_eu_pedir": compras.falta_quem_assine(a, meu_associado, em_exercicio),
         }
         for a in alcadas
     ]
 
 
-@router.post("/api/alcadas-aprovacao/", summary="Cadastrar Alçada de Aprovação")
-def cadastrar_alcada(dados: AlcadaAprovacaoCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
+def _conferir_alcada(db: Session, dados: AlcadaAprovacaoCriar) -> None:
     # cada cargo precisa ser um cargo de verdade do estatuto: um erro de digitação criaria uma faixa que ninguém consegue usar
     for cargo in dados.cargos_autorizados:
         validar_codigo_em_catalogo(db, "titulo_cargo", cargo.strip(), "Cargo")
     if dados.valor_maximo is not None and dados.valor_maximo < dados.valor_minimo:
         raise HTTPException(status_code=422, detail="O valor máximo não pode ser menor que o mínimo.")
+
+
+def _alcada_para_a_auditoria(alcada: AlcadaAprovacao) -> dict:
+    return {
+        "valor_minimo": str(alcada.valor_minimo), "valor_maximo": str(alcada.valor_maximo) if alcada.valor_maximo is not None else None,
+        "cargos_autorizados": alcada.cargos_autorizados, "exige_dupla_assinatura": alcada.exige_dupla_assinatura,
+    }
+
+
+@router.post("/api/alcadas-aprovacao/", summary="Cadastrar Alçada de Aprovação")
+def cadastrar_alcada(dados: AlcadaAprovacaoCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
+    _conferir_alcada(db, dados)
     nova = AlcadaAprovacao(
         valor_minimo=dados.valor_minimo, valor_maximo=dados.valor_maximo,
         cargos_autorizados=",".join(dados.cargos_autorizados), exige_dupla_assinatura=dados.exige_dupla_assinatura,
@@ -123,10 +138,29 @@ def cadastrar_alcada(dados: AlcadaAprovacaoCriar, request: Request, db: Session 
     db.refresh(nova)
     registrar_auditoria(
         db, usuario, "alcadas_aprovacao", "CREATE", id_registro_afetado=nova.id_alcada,
-        dados_depois={"valor_minimo": str(nova.valor_minimo), "valor_maximo": str(nova.valor_maximo) if nova.valor_maximo else None, "cargos_autorizados": nova.cargos_autorizados},
-        ip_origem=_ip_origem(request),
+        dados_depois=_alcada_para_a_auditoria(nova), ip_origem=_ip_origem(request),
     )
     return {"mensagem": "Alçada cadastrada.", "id_alcada": nova.id_alcada}
+
+
+@router.put("/api/alcadas-aprovacao/{id_alcada}", summary="Editar Alçada de Aprovação")
+def editar_alcada(id_alcada: int, dados: AlcadaAprovacaoCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
+    """v9.6f - vale para o que ainda espera assinatura e daqui para a frente: a compra já aprovada fica com as assinaturas que teve."""
+    alcada = db.query(AlcadaAprovacao).filter(AlcadaAprovacao.id_alcada == id_alcada).first()
+    if not alcada:
+        raise HTTPException(status_code=404, detail="Alçada não encontrada.")
+    _conferir_alcada(db, dados)
+    antes = _alcada_para_a_auditoria(alcada)
+    alcada.valor_minimo, alcada.valor_maximo = dados.valor_minimo, dados.valor_maximo
+    alcada.cargos_autorizados = ",".join(dados.cargos_autorizados)
+    alcada.exige_dupla_assinatura = dados.exige_dupla_assinatura
+    db.commit()
+    db.refresh(alcada)
+    registrar_auditoria(
+        db, usuario, "alcadas_aprovacao", "UPDATE", id_registro_afetado=alcada.id_alcada, dados_antes=antes,
+        dados_depois=_alcada_para_a_auditoria(alcada), ip_origem=_ip_origem(request),
+    )
+    return {"mensagem": "Alçada atualizada."}
 
 
 @router.put("/api/alcadas-aprovacao/{id_alcada}/ativo", summary="Ativar/Inativar Alçada de Aprovação")
@@ -153,11 +187,13 @@ def listar_delegacoes(db: Session = Depends(get_db), _usuario=Depends(_permissao
     # a lista é para gente ler: o nome de quem delegou e de quem recebeu, não só os números
     ids = {d.id_associado_delegante for d in delegacoes} | {d.id_associado_delegado for d in delegacoes}
     nomes = {a.id_associado: a.nome_completo for a in db.query(Associado).filter(Associado.id_associado.in_(ids)).all()} if ids else {}
+    cargo = compras.leitor_de_cargos(db, ids)
     return [
         {
             "id_delegacao": d.id_delegacao, "id_associado_delegante": d.id_associado_delegante,
-            "nome_delegante": nomes.get(d.id_associado_delegante),
+            "nome_delegante": nomes.get(d.id_associado_delegante), "cargo_delegante": cargo(d.id_associado_delegante, d.data_inicio),
             "id_associado_delegado": d.id_associado_delegado, "nome_delegado": nomes.get(d.id_associado_delegado),
+            "cargo_delegado": cargo(d.id_associado_delegado, d.data_inicio),
             "data_inicio": d.data_inicio, "data_fim": d.data_fim, "motivo": d.motivo,
         }
         for d in delegacoes
@@ -180,6 +216,12 @@ def registrar_delegacao(dados: DelegacaoAprovacaoCriar, request: Request, db: Se
         data_inicio = datetime.fromisoformat(dados.data_inicio) if dados.data_inicio else datetime.utcnow()
     except ValueError:
         raise HTTPException(status_code=400, detail="Data inválida na delegação - use o seletor de data.")
+    # só o dia (é o que a tela manda): começa quando ele começa e vale até o fim dele, no relógio da associação
+    fuso = fuso_da_associacao(db)
+    if dados.data_inicio and len(dados.data_inicio) == 10:
+        data_inicio = data_inicio.replace(tzinfo=fuso).astimezone(timezone.utc).replace(tzinfo=None)
+    if len(dados.data_fim) == 10:
+        data_fim = data_fim.replace(hour=23, minute=59, second=59, tzinfo=fuso).astimezone(timezone.utc).replace(tzinfo=None)
     if data_fim <= data_inicio:
         raise HTTPException(status_code=400, detail="Data de fim deve ser depois da data de início.")
     nova = DelegacaoAprovacao(
@@ -201,21 +243,16 @@ def registrar_delegacao(dados: DelegacaoAprovacaoCriar, request: Request, db: Se
 # SOLICITAÇÃO DE COMPRA (solicitação → cotação → aprovação → pagamento)
 # ==========================================
 @router.get("/api/solicitacoes-compra/", summary="Listar Solicitações de Compra")
-def listar_solicitacoes(status: str = None, db: Session = Depends(get_db), _usuario=Depends(_permissao_financeiro)):
-    consulta = db.query(SolicitacaoCompra)
-    if status:
-        consulta = consulta.filter(SolicitacaoCompra.status == status)
-    # v9.3b: a mais nova primeiro, com desempate pelo número (várias no mesmo dia): a tela divide a lista em páginas e a recém-criada tem de estar na 1ª
-    solicitacoes = consulta.order_by(SolicitacaoCompra.data_solicitacao.desc(), SolicitacaoCompra.id_solicitacao.desc()).all()
-    return [
-        {
-            "id_solicitacao": s.id_solicitacao, "descricao": s.descricao, "justificativa": s.justificativa,
-            "id_fornecedor": s.id_fornecedor, "valor_estimado": s.valor_estimado, "id_conta_contabil": s.id_conta_contabil,
-            "id_centro_custo": s.id_centro_custo, "status": s.status, "id_usuario_solicitante": s.id_usuario_solicitante,
-            "motivo_reprovacao": s.motivo_reprovacao, "id_titulo_gerado": s.id_titulo_gerado, "data_solicitacao": s.data_solicitacao,
-        }
-        for s in solicitacoes
-    ]
+def listar_solicitacoes(
+    status: Optional[str] = None, mes: Optional[str] = None, id_usuario_solicitante: Optional[int] = None, valor_min: Optional[Decimal] = None,
+    valor_max: Optional[Decimal] = None, so_minha_assinatura: bool = False, busca: Optional[str] = None,
+    db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro),
+):
+    """Sem `mes`, a lista de sempre. Com `mes` (AAAA-MM), o quadro do mês (v9.6f): ver `compras.quadro_de_compras`."""
+    return compras.quadro_de_compras(
+        db, id_usuario=usuario.id_usuario, status=status, mes=mes, id_usuario_solicitante=id_usuario_solicitante, valor_min=valor_min,
+        valor_max=valor_max, so_minha_assinatura=so_minha_assinatura, busca=busca,
+    )
 
 
 @router.post("/api/solicitacoes-compra/", summary="Criar Solicitação de Compra")
@@ -273,23 +310,6 @@ def reprovar_solicitacao_endpoint(id_solicitacao: int, dados: ReprovarSolicitaca
         dados_depois={"motivo": solicitacao.motivo_reprovacao}, ip_origem=_ip_origem(request),
     )
     return {"mensagem": "Solicitação reprovada."}
-
-
-@router.get("/api/solicitacoes-compra/{id_solicitacao}/aprovacoes", summary="Listar Aprovações de uma Solicitação de Compra")
-def listar_aprovacoes(id_solicitacao: int, db: Session = Depends(get_db), _usuario=Depends(_permissao_financeiro)):
-    aprovacoes = db.query(AprovacaoCompra).filter(AprovacaoCompra.id_solicitacao == id_solicitacao).order_by(AprovacaoCompra.data_aprovacao).all()
-    # quem aprovou, pelo nome (o associado do usuário; sem associado, o e-mail): a tela mostra a trilha de aprovação em português, não "usuário nº 7"
-    ids = {a.id_usuario_aprovador for a in aprovacoes if a.id_usuario_aprovador is not None}
-    nomes = {x.id_usuario: x.nome_completo for x in db.query(Associado).filter(Associado.id_usuario.in_(ids)).all()} if ids else {}
-    emails = {u.id_usuario: u.email for u in db.query(Usuario).filter(Usuario.id_usuario.in_(ids)).all()} if ids else {}
-    return [
-        {
-            "id_aprovacao": a.id_aprovacao, "id_usuario_aprovador": a.id_usuario_aprovador,
-            "nome_aprovador": nomes.get(a.id_usuario_aprovador) or emails.get(a.id_usuario_aprovador),
-            "id_delegacao_usada": a.id_delegacao_usada, "data_aprovacao": a.data_aprovacao,
-        }
-        for a in aprovacoes
-    ]
 
 
 # ==========================================

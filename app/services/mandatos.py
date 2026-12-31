@@ -8,11 +8,68 @@ from sqlalchemy.orm import Session
 
 from sqlalchemy import func
 
-from app.models.core import Catalogo, OpcaoCatalogo
+from app.models.associados import Associado
+from app.models.core import Catalogo, OpcaoCatalogo, Usuario
 from app.models.mandatos import Mandato
 from app.services.estatuto import obter_regra_vigente
 
 ORGAO_CONSELHO_FISCAL = "CONSELHO_FISCAL"
+ORGAO_DIRETORIA = "DIRETORIA_EXECUTIVA"
+PRESIDENTE = "PRESIDENTE"
+VICE_PRESIDENTES = ("VICE_PRESIDENTE", "VICE_PRESIDENTE_2")
+PRIMEIRO_SECRETARIO, SEGUNDO_SECRETARIO = "SECRETARIO", "VICE_SECRETARIO"
+REGISTRADORES = (PRESIDENTE, PRIMEIRO_SECRETARIO, SEGUNDO_SECRETARIO)
+REGISTRAR_MANDATOS = "registrar_mandatos"  # calculada (ver `pode_registrar_mandatos`): não existe na tabela de permissões
+
+
+def em_exercicio_na_diretoria(db: Session, *cargos: str) -> list[Mandato]:
+    """Os mandatos vigentes agora destes cargos da Diretoria Executiva."""
+    return [m for m in db.query(Mandato).filter(Mandato.orgao_codigo == ORGAO_DIRETORIA, Mandato.cargo_codigo.in_(cargos)).all() if m.vigente()]
+
+
+def primeira_carga(db: Session) -> bool:
+    """Ainda não houve Presidente nem Secretário em exercício desde que o sistema existe? O mandato antigo, já vencido quando foi cadastrado
+    (histórico), e o que ainda vai começar não contam."""
+    return db.query(Mandato.id_mandato).filter(
+        Mandato.orgao_codigo == ORGAO_DIRETORIA, Mandato.cargo_codigo.in_(REGISTRADORES), Mandato.data_inicio <= datetime.utcnow(),
+        Mandato.data_fim_previsto > func.coalesce(Mandato.criado_em, Mandato.data_inicio),
+    ).first() is None
+
+
+def pode_registrar_mandatos(db: Session, usuario: Usuario) -> bool:
+    """v9.6t (decisão do Presidente, 25/11/2026) - quem registra e encerra mandato de QUALQUER cargo: o Presidente e o 1º Secretário em exercício;
+    o 2º Secretário só quando não há 1º em exercício (Estatuto, art. 22, parágrafo único). A permissão `governanca` sozinha não basta.
+
+    A primeira carga: até o primeiro Presidente ou Secretário entrar em exercício, quem gerencia os acessos registra. Não é "nenhum mandato no
+    sistema": a carga pode começar por qualquer cargo sem trancar a associação. Depois disso ela não volta (o que fazer se TODOS os mandatos
+    vencerem sem eleição não está decidido: pergunta ao Presidente, 23/12/2026)."""
+    from app.security import usuario_tem_permissao  # import local: app.security importa este módulo
+
+    if getattr(usuario, "id_nivel_impersonado", None):
+        return False  # "ver como" só lê
+    em_exercicio = em_exercicio_na_diretoria(db, *REGISTRADORES)
+    if any(m.cargo_codigo == PRIMEIRO_SECRETARIO for m in em_exercicio):
+        em_exercicio = [m for m in em_exercicio if m.cargo_codigo != SEGUNDO_SECRETARIO]
+    if not em_exercicio:
+        return primeira_carga(db) and usuario_tem_permissao(db, usuario, "gerenciar_acesso")
+    return db.query(Associado.id_associado).filter(
+        Associado.id_usuario == usuario.id_usuario, Associado.id_associado.in_({m.id_associado for m in em_exercicio}),
+    ).first() is not None
+
+
+def e_a_propria_pessoa(db: Session, usuario: Usuario, id_associado: int) -> bool:
+    """O associado é a mesma PESSOA de quem está operando? (pela pessoa, não pelo número do cadastro)"""
+    id_pessoa = db.query(Associado.id_pessoa).filter(Associado.id_associado == id_associado).scalar()
+    return id_pessoa is not None and db.query(Associado.id_associado).filter(
+        Associado.id_usuario == usuario.id_usuario, Associado.id_pessoa == id_pessoa,
+    ).first() is not None
+
+
+def esperar_a_vez_nos_mandatos(db: Session) -> None:
+    """Quem registra ou encerra mandato entra numa fila (trava uma linha do banco até o fim da transação): duas pessoas ao mesmo tempo não dão posse
+    a dois titulares nem encerram duas vezes. O que esta sessão já tinha lido é relido depois da espera."""
+    db.query(Catalogo.id_catalogo).filter(Catalogo.chave == "titulo_cargo").with_for_update().first()
+    db.expire_all()
 
 
 def vagas_do_cargo(db: Session, orgao_codigo: str, cargo_codigo: str) -> int:

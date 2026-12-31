@@ -313,6 +313,33 @@ def test_comprovante_financeiro_vai_para_o_armazenamento_e_e_servido(client, aut
     assert client.get(url).content == b"%PDF-1.4 nota fiscal"
 
 
+@pytest.mark.parametrize("nome, conteudo, motivo", [
+    ("nota.pdf", b"", "vazio"), ("foto.jpg", b"", "vazio"), ("nota.pdf", b"<html>pagina</html>", "PDF, JPG"), ("foto.png", b"GIF89a imagem", "PDF, JPG"),
+    ("foto.jpeg", b"so texto", "PDF, JPG"), ("nota.html", b"%PDF-1.4 nota", "PDF, JPG"),
+])
+def test_comprovante_vazio_ou_de_outro_tipo_e_recusado(client, auth_headers, db, nome, conteudo, motivo):
+    from app.models.core import AuditLog
+    envios = db.query(AuditLog).filter(AuditLog.tabela_afetada == "comprovantes_financeiros").count()
+    r = client.post("/api/comprovantes/", headers=auth_headers, files={"arquivo": (nome, conteudo, "application/pdf")})
+    assert r.status_code == 400 and motivo in r.json()["detail"], r.text
+    assert db.query(AuditLog).filter(AuditLog.tabela_afetada == "comprovantes_financeiros").count() == envios
+
+
+@pytest.mark.parametrize("nome, conteudo, extensao, tipo", [
+    ("nota.PDF", b"%PDF-1.7 nota", "pdf", "application/pdf"),
+    ("nota.pdf", b"\xef\xbb\xbf\r\n%PDF-1.4 nota", "pdf", "application/pdf"),  # há emissores que põem algo antes do cabeçalho
+    ("foto.jpeg", b"\xff\xd8\xff\xe0 foto", "jpg", "image/jpeg"), ("foto.png", b"\x89PNG\r\n\x1a\n foto", "png", "image/png"),
+    ("foto.jpg", b"\x89PNG\r\n\x1a\n foto", "png", "image/png"),  # a imagem com a extensão trocada entra, guardada pelo que ela é
+])
+def test_comprovante_e_guardado_pelo_tipo_que_ele_e(client, auth_headers, nome, conteudo, extensao, tipo):
+    r = client.post("/api/comprovantes/", headers=auth_headers, files={"arquivo": (nome, conteudo, "application/octet-stream")})
+    assert r.status_code == 200, r.text
+    url = r.json()["comprovante"]
+    assert re.fullmatch(_URL_ALEATORIA.format(pasta="comprovantes", ext=extensao), url), url
+    lido = client.get(url)
+    assert lido.content == conteudo and lido.headers["content-type"].startswith(tipo)
+
+
 def test_nova_ata_assinada_mantem_o_arquivo_anterior_e_registra_na_auditoria(client, auth_headers, db):
     """Ata é documento de valor jurídico: anexar outro NÃO apaga o anterior - o arquivo antigo continua no
     armazenamento (privado) e a troca fica na auditoria. (v5.4a: agora é um original privado da biblioteca.)"""

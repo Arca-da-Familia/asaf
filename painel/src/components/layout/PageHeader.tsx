@@ -44,7 +44,8 @@ export function PageHeader({
         </nav>
       )}
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
+        {/* a frase comprida quebra em duas linhas e as ações continuam à direita (v9.6f); base maior que 288 px jogava os botões para baixo no tablet */}
+        <div className="min-w-0 sm:flex-1 sm:basis-72">
           <h1 className="text-2xl font-bold">{titulo}</h1>
           {descricao && (
             <p className="mt-1 text-muted-foreground">{descricao}</p>

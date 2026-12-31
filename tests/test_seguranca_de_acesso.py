@@ -226,7 +226,7 @@ def test_a2_o_codigo_vale_uma_vez_mesmo_em_duas_requisicoes_ao_mesmo_tempo(db):
 #          O resto recebe a mesma recusa 403, exista o registro ou não. Sair (`/auth/logout`) não depende de login.
 # ==========================================================================================================================================
 RECUSA_SENHA_PROVISORIA = "A sua senha ainda é a provisória, que outra pessoa definiu. Troque a senha para continuar."
-RECUSA_MFA_PENDENTE = "O seu nível de acesso exige a verificação em duas etapas. Cadastre o aplicativo autenticador para continuar."
+RECUSA_MFA_PENDENTE = "O seu nível de acesso ou o seu cargo exige a verificação em duas etapas. Cadastre o aplicativo autenticador para continuar."
 LIBERADAS_COM_A_SENHA_PROVISORIA = {("GET", "/auth/me"), ("POST", "/auth/senha/alterar")}
 LIBERADAS_SEM_O_SEGUNDO_PASSO = {("GET", "/auth/me"), ("POST", "/auth/mfa/ativar"), ("POST", "/auth/mfa/confirmar")}
 

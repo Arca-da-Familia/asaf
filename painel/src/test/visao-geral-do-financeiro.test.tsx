@@ -61,13 +61,20 @@ function compra(
     fornecedor: 'Papelaria Central',
     data_solicitacao: '2026-11-18T13:00:00',
     solicitante: 'Ana Souza',
+    cargo_solicitante: '1º Secretário',
     alcada: {
       valor_minimo: 1000,
       valor_maximo: 5000,
       cargos: 'Presidente, 1º Tesoureiro',
       exigidas: 2,
     },
-    assinaturas: [{ nome: 'Bruno Lima', data: '2026-11-19T15:00:00' }],
+    assinaturas: [
+      {
+        nome: 'Bruno Lima',
+        cargo: '1º Tesoureiro',
+        data: '2026-11-19T15:00:00',
+      },
+    ],
     faltam_cotacoes: 0,
     ...extra,
   }
@@ -317,7 +324,7 @@ describe('Visão geral do Financeiro: os lugares que mudam sozinhos (v9.6b)', ()
     ).toHaveAttribute('href', '/financeiro/entradas?vencidos=1')
     expect(
       screen.getByRole('link', { name: /Conta de energia venceu/ }),
-    ).toHaveAttribute('href', '/financeiro/saidas?vencidos=1')
+    ).toHaveAttribute('href', '/financeiro/saidas?vencidos=1&baixar=9')
     expect(
       screen.getByRole('link', {
         name: /2 perguntas do Conselho sem resposta/,
@@ -457,7 +464,7 @@ describe('Visão geral do Financeiro: a janela de aprovar (v9.6b)', () => {
     expect(within(primeiro).getByText('R$ 1.250,50')).toBeInTheDocument()
     expect(within(primeiro).getByText('Papelaria Central')).toBeInTheDocument()
     expect(
-      within(primeiro).getByText(/Ana Souza em 18\/11\/2026/),
+      within(primeiro).getByText(/Ana Souza \(1º Secretário\) em 18\/11\/2026/),
     ).toBeInTheDocument()
     expect(
       within(primeiro).getByText(
@@ -465,7 +472,9 @@ describe('Visão geral do Financeiro: a janela de aprovar (v9.6b)', () => {
       ),
     ).toBeInTheDocument()
     expect(
-      within(primeiro).getByText(/Bruno Lima em 19\/11\/2026/),
+      within(primeiro).getByText(
+        /Bruno Lima \(1º Tesoureiro\) em 19\/11\/2026/,
+      ),
     ).toBeInTheDocument()
     // o pedido sem as cotações não tem botão: diz o que falta
     expect(

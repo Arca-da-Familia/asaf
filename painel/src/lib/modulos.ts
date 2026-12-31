@@ -80,6 +80,8 @@ export type ItemModulo = {
   fixo?: boolean
   // v9.6b - a chave do número de pendências mostrado ao lado do nome (os números de cada módulo: lib/pendencias-do-modulo.ts)
   pendencia?: string
+  // v9.6f - a tela precisa da largura toda (um quadro de colunas): a coluna do módulo recolhe ao entrar e volta ao sair, sem mudar a escolha guardada
+  telaLarga?: boolean
 }
 
 // v9.6b (decisão do Presidente, 19/11: o menu do Financeiro é o PADRÃO de todos os módulos) - os grupos do módulo, na ordem da coluna, cada um com o seu
@@ -387,6 +389,7 @@ export const modulos: Modulo[] = [
         icone: ShoppingCart,
         grupo: 'Dia a dia',
         pendencia: 'compras',
+        telaLarga: true,
       },
       {
         rota: '/financeiro/reembolso-despesa',
@@ -514,31 +517,37 @@ export const modulos: Modulo[] = [
     area: 'associacao',
     descricao: 'Assembleias, atas e mandatos',
     permissao: 'governanca',
+    permissoesAlternativas: ['registrar_mandatos'], // v9.6t: quem só registra mandatos vê só o item "Mandatos"
     icone: Landmark,
     itens: [
       {
         rota: '/governanca',
+        permissao: 'governanca',
         rotulo: 'Assembleias',
         icone: Gavel,
         fim: true,
       },
       {
         rota: '/governanca/nova',
+        permissao: 'governanca',
         rotulo: 'Nova assembleia',
         icone: CalendarPlus,
       },
       {
         rota: '/governanca/peticoes',
+        permissao: 'governanca',
         rotulo: 'Petições de convocação',
         icone: Handshake,
       },
       {
         rota: '/governanca/atas',
+        permissao: 'governanca',
         rotulo: 'Atas',
         icone: FileText,
       },
       {
         rota: '/governanca/deliberacoes',
+        permissao: 'governanca',
         rotulo: 'Deliberações pendentes',
         icone: ListChecks,
       },
@@ -549,16 +558,19 @@ export const modulos: Modulo[] = [
       },
       {
         rota: '/governanca/estatuto',
+        permissao: 'governanca',
         rotulo: 'Regras do Estatuto',
         icone: Scale,
       },
       {
         rota: '/governanca/disciplina',
+        permissao: 'governanca',
         rotulo: 'Disciplina',
         icone: ShieldAlert,
       },
       {
         rota: '/governanca/dissolucao',
+        permissao: 'governanca',
         rotulo: 'Dissolução',
         icone: Building2,
       },

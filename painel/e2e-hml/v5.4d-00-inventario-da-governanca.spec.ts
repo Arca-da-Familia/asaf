@@ -1,6 +1,13 @@
 import { expect, test } from '@playwright/test'
 
-import { entrar, exigirHomologacao, inventariar, ver, vigiar } from './apoio'
+import {
+  entrar,
+  exigirHomologacao,
+  inventariar,
+  ver,
+  vigiar,
+  type Papel,
+} from './apoio'
 
 // v5.4d — FASE 2 e 2.5 (governança) ao vivo, passo 0: cada tela da governança abre sem erro e fica inventariada (o que ela oferece de verdade na
 // homologação), para o roteiro de cada fluxo ser escrito sobre o que existe e não sobre o que se supõe.
@@ -97,54 +104,60 @@ test('detalhe, sessão e ata da assembleia convocada abrem sem erro e ficam inve
   expect(vigia.problemas()).toEqual([])
 })
 
-const FORMULARIOS: { nome: string; caminho: string; botao: string | RegExp }[] =
-  [
-    {
-      nome: 'mandato-registrar',
-      caminho: '/governanca/mandatos',
-      botao: 'Registrar mandato',
-    },
-    {
-      nome: 'mandato-encerrar',
-      caminho: '/governanca/mandatos',
-      botao: 'Encerrar mandato',
-    },
-    {
-      nome: 'mandato-conflito',
-      caminho: '/governanca/mandatos',
-      botao: 'Declarar conflito',
-    },
-    {
-      nome: 'peticao-propor',
-      caminho: '/governanca/peticoes',
-      botao: 'Propor petição',
-    },
-    {
-      nome: 'disciplina-abrir',
-      caminho: '/governanca/disciplina',
-      botao: 'Abrir processo',
-    },
-    {
-      nome: 'dissolucao-abrir',
-      caminho: '/governanca/dissolucao',
-      botao: 'Abrir processo',
-    },
-    {
-      nome: 'calendario-agendar',
-      caminho: '/calendario',
-      botao: 'Agendar evento',
-    },
-    {
-      nome: 'parecer-emitir',
-      caminho: '/financeiro/conselho-fiscal',
-      botao: 'Emitir parecer',
-    },
-  ]
+const FORMULARIOS: {
+  nome: string
+  caminho: string
+  botao: string | RegExp
+  papel?: Papel // v9.6t: registrar e encerrar mandato é só de quem está no cargo de Presidente ou de 1º Secretário
+}[] = [
+  {
+    nome: 'mandato-registrar',
+    caminho: '/governanca/mandatos',
+    botao: 'Registrar mandato',
+    papel: 'cargo_presidente',
+  },
+  {
+    nome: 'mandato-encerrar',
+    caminho: '/governanca/mandatos',
+    botao: 'Encerrar mandato',
+    papel: 'cargo_presidente',
+  },
+  {
+    nome: 'mandato-conflito',
+    caminho: '/governanca/mandatos',
+    botao: 'Declarar conflito',
+  },
+  {
+    nome: 'peticao-propor',
+    caminho: '/governanca/peticoes',
+    botao: 'Propor petição',
+  },
+  {
+    nome: 'disciplina-abrir',
+    caminho: '/governanca/disciplina',
+    botao: 'Abrir processo',
+  },
+  {
+    nome: 'dissolucao-abrir',
+    caminho: '/governanca/dissolucao',
+    botao: 'Abrir processo',
+  },
+  {
+    nome: 'calendario-agendar',
+    caminho: '/calendario',
+    botao: 'Agendar evento',
+  },
+  {
+    nome: 'parecer-emitir',
+    caminho: '/financeiro/conselho-fiscal',
+    botao: 'Emitir parecer',
+  },
+]
 
 for (const f of FORMULARIOS) {
   test(`formulário abre: ${f.nome}`, async ({ page }, info) => {
     const vigia = vigiar(page)
-    await entrar(page, 'presidente')
+    await entrar(page, f.papel ?? 'presidente')
     await page.goto(f.caminho)
     await page.getByRole('button', { name: f.botao }).first().click()
     await page.waitForTimeout(800)

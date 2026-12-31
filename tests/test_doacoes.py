@@ -4,7 +4,8 @@ verdade, recibo numerado emitido automaticamente, destinação específica (cent
 import uuid
 from datetime import datetime, timedelta
 
-from tests.apoio_mandatos import liberar_cargo
+from app.database import SessaoLocal
+from tests.apoio_mandatos import dar_posse_direto, liberar_cargo
 from tests.test_pessoas import _cpf_unico
 from tests.apoio_auth import cabecalho_admin, entrar_trocando_a_senha_provisoria
 
@@ -140,19 +141,16 @@ def test_destinacao_especifica_bloqueia_gasto_em_outra_finalidade(client, auth_h
     client.post(f"/api/associados/{id_associado}/conceder-acesso", json={"email": f"{cpf}@acesso.example.com", "senha_provisoria": senha}, headers=auth_headers)
     headers_presidente = entrar_trocando_a_senha_provisoria(client, cpf, senha)  # v9.6s: a senha provisória só serve para trocá-la
     liberar_cargo(client, auth_headers, "DIRETORIA_EXECUTIVA", "PRESIDENTE")  # outro arquivo pode ter deixado o cargo ocupado
-    posse = client.post("/api/mandatos/", json={
-        "id_associado": id_associado, "orgao_codigo": "DIRETORIA_EXECUTIVA", "cargo_codigo": "PRESIDENTE",
-        "data_inicio": datetime.utcnow().date().isoformat(),
-    }, headers=auth_headers)
-    assert posse.status_code == 200, posse.text
+    with SessaoLocal() as db:
+        dar_posse_direto(db, id_associado, "PRESIDENTE")
 
     r = client.post(f"/api/solicitacoes-compra/{id_solicitacao}/aprovar", headers=headers_presidente)
     assert r.status_code == 400
     assert "saldo insuficiente" in r.json()["detail"].lower() or "remanejamento" in r.json()["detail"].lower()
 
     # a aprovação recusada NÃO deixou o aprovador travado (nenhuma AprovacaoCompra "gasta").
-    aprovacoes = client.get(f"/api/solicitacoes-compra/{id_solicitacao}/aprovacoes", headers=auth_headers).json()
-    assert aprovacoes == []
+    pedidos = client.get("/api/solicitacoes-compra/", headers=auth_headers).json()
+    assert next(p["aprovacoes"] for p in pedidos if p["id_solicitacao"] == id_solicitacao) == []
 
     # com remanejamento formal trazendo mais 50 de outro centro de custo, a aprovação passa.
     outro_centro = _criar_centro_custo(client, auth_headers)

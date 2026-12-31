@@ -7,7 +7,7 @@ Regras (decisões do Presidente em 2026-10-07):
     podendo registrar o voto, o título segue Aprovado e o motivo de quem discordou fica sempre à vista (`discordancias`);
   - reprovar ou ressalvar exige explicação e abre um questionamento (a fila que a tesouraria já responde); enquanto a maioria ainda NÃO
     aprovou, esse questionamento aberto deixa o título **Suspenso**, e responder o reabre para a decisão do conselheiro;
-  - título aprovado não é estornado nem renegociado; só um conselheiro, com motivo, pode **reabri-lo** (a decisão "Reaberto" zera as
+  - título aprovado não é estornado nem renegociado, nem recebe nota fiscal; só um conselheiro, com motivo, pode **reabri-lo** (a decisão "Reaberto" zera as
     decisões anteriores, que continuam no histórico);
   - o conselheiro não audita título em que ele mesmo é parte."""
 from typing import Optional
@@ -94,7 +94,7 @@ def situacao_do_titulo(db: Session, id_titulo: int) -> str:
 
 
 def exigir_titulo_destravado(db: Session, id_titulo: Optional[int], acao: str) -> None:
-    """Título aprovado pelo Conselho Fiscal não sofre `acao` (estornar, renegociar) sem o Conselho reabrir a auditoria dele."""
+    """Título aprovado pelo Conselho Fiscal não sofre `acao` (estornar, renegociar, anexar a nota fiscal) sem o Conselho reabrir a auditoria dele."""
     if id_titulo and situacao_do_titulo(db, id_titulo) == APROVADO:
         raise HTTPException(
             status_code=409,

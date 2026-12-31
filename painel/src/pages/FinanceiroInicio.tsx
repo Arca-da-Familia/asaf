@@ -25,6 +25,7 @@ import {
   type CompraParaAprovar,
   type ContaFinanceira,
 } from '@/lib/api'
+import { nomeECargo } from '@/lib/compras'
 import { formatarData, formatarDia } from '@/lib/datas'
 import {
   formatarReais,
@@ -399,7 +400,10 @@ function JanelaDeAprovar({
                 <dd>{c.fornecedor ?? 'Sem fornecedor'}</dd>
                 <dt className="text-muted-foreground">Pedido por</dt>
                 <dd>
-                  {c.solicitante ?? 'Não informado'}
+                  {nomeECargo(
+                    c.solicitante ?? 'Não informado',
+                    c.cargo_solicitante,
+                  )}
                   {c.data_solicitacao
                     ? ` em ${formatarData(c.data_solicitacao)}`
                     : ''}
@@ -417,7 +421,7 @@ function JanelaDeAprovar({
                     ? c.assinaturas
                         .map(
                           (a) =>
-                            `${a.nome ?? 'Alguém'}${a.data ? ` em ${formatarData(a.data)}` : ''}`,
+                            `${nomeECargo(a.nome ?? 'Alguém', a.cargo)}${a.data ? ` em ${formatarData(a.data)}` : ''}`,
                         )
                         .join('; ')
                     : 'Ninguém ainda'}

@@ -21,7 +21,6 @@ from app.routers.financeiro import _consulta_de_titulos
 from app.schemas.conselho_fiscal import AprovacaoEmLoteCriar, DecisaoDeTituloCriar, ParecerCriar, QuestionamentoCriar, RespostaCriar
 from app.security import exigir_alguma_permissao, exigir_permissao, get_current_user
 from app.services import auditoria_financeira, lancamento_tardio
-from app.services.calendario import fuso_da_associacao
 from app.services.conselho_fiscal import usuario_e_conselho_fiscal
 
 router = APIRouter()
@@ -262,13 +261,12 @@ def listar_auditoria_financeira(
         ).order_by(LancamentoContabil.id_lancamento).all():
             comprovantes.setdefault(l.id_titulo, []).append(l.comprovante)
 
-    pagamentos = lancamento_tardio.datas_de_pagamento(db, ids_da_pagina)
+    dias_por_titulo = lancamento_tardio.dias_por_titulo(db, da_pagina)
     limite_de_dias = lancamento_tardio.dias_para_lancamento_tardio(db)
-    fuso = fuso_da_associacao(db)
     itens = []
     for t in da_pagina:
         e = estados[t.id_titulo]
-        dias_ate_o_lancamento = lancamento_tardio.dias_ate_o_lancamento(t, pagamentos, fuso)
+        dias_ate_o_lancamento = dias_por_titulo.get(t.id_titulo)
         vigentes_ids = {d.id_auditoria for d in e["vigentes"].values()}
         minha = e["vigentes"].get(conselheiro.id_associado) if conselheiro else None
         conta = contas.get(t.id_conta_contabil)

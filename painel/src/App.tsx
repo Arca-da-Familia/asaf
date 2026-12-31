@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode } from 'react'
-import { Navigate, Outlet, Route, Routes } from 'react-router'
+import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 
 import { ErrorBoundary } from '@/components/feedback/ErrorBoundary'
 import { Shell } from '@/components/layout/Shell'
@@ -496,6 +496,21 @@ const TitulosPage = lazy(() =>
     default: m.TitulosPage,
   })),
 )
+const TituloDetalhePage = lazy(() =>
+  carregarTela(() => import('@/pages/TituloDetalhe')).then((m) => ({
+    default: m.TituloDetalhePage,
+  })),
+)
+const TituloBaixaPage = lazy(() =>
+  carregarTela(() => import('@/pages/TituloBaixa')).then((m) => ({
+    default: m.TituloBaixaPage,
+  })),
+)
+const TituloNovoPage = lazy(() =>
+  carregarTela(() => import('@/pages/TituloNovo')).then((m) => ({
+    default: m.TituloNovoPage,
+  })),
+)
 
 export function RequireAuth({ children }: { children: ReactNode }) {
   const { isAuthenticated, isBootstrapping } = useAuth()
@@ -563,6 +578,25 @@ export function RequireAnyPermission({
     return <Navigate to="/403" replace state={{ permissao: permissions[0] }} />
   }
   return <>{children}</>
+}
+
+// v9.6t - o 2º Secretário, sem 1º Secretário em exercício, registra mandatos sem ter `governanca`: de toda a Governança, ele só abre "Mandatos".
+export function GovernancaOuSoMandatos() {
+  const { data, isLoading } = useMe()
+  const { pathname } = useLocation()
+  if (isLoading) return null
+  if (
+    !data?.permissoes.includes('governanca') &&
+    data?.permissoes.includes('registrar_mandatos') &&
+    pathname !== '/governanca/mandatos'
+  ) {
+    return <Navigate to="/governanca/mandatos" replace />
+  }
+  return (
+    <RequireAnyPermission permissions={['governanca', 'registrar_mandatos']}>
+      <Outlet />
+    </RequireAnyPermission>
+  )
 }
 
 function App() {
@@ -1057,6 +1091,31 @@ function App() {
                     </ErrorBoundary>
                   }
                 />
+                {/* v9.6d: "novo" antes de ":id", para a página do título novo não ser lida como um número */}
+                <Route
+                  path="titulos/novo"
+                  element={
+                    <ErrorBoundary tituloModulo="Novo título">
+                      <TituloNovoPage />
+                    </ErrorBoundary>
+                  }
+                />
+                <Route
+                  path="titulos/:id"
+                  element={
+                    <ErrorBoundary tituloModulo="Título">
+                      <TituloDetalhePage />
+                    </ErrorBoundary>
+                  }
+                />
+                <Route
+                  path="titulos/:id/baixa"
+                  element={
+                    <ErrorBoundary tituloModulo="Dar baixa">
+                      <TituloBaixaPage />
+                    </ErrorBoundary>
+                  }
+                />
                 <Route
                   path="entradas"
                   element={
@@ -1180,7 +1239,7 @@ function App() {
                 <Route
                   path="alcadas-aprovacao"
                   element={
-                    <ErrorBoundary tituloModulo="Alçadas de Aprovação">
+                    <ErrorBoundary tituloModulo="Alçadas de aprovação">
                       <AlcadasAprovacaoPage />
                     </ErrorBoundary>
                   }
@@ -1211,14 +1270,7 @@ function App() {
                 />
               </Route>
             </Route>
-            <Route
-              path="/governanca"
-              element={
-                <RequirePermission permission="governanca">
-                  <Outlet />
-                </RequirePermission>
-              }
-            >
+            <Route path="/governanca" element={<GovernancaOuSoMandatos />}>
               <Route
                 index
                 element={

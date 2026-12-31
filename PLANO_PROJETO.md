@@ -2656,6 +2656,42 @@ Antes de seguir adiante: aplicar o checklist padrão da seção 4.1 e conferir e
       **Produção**: `968c7f0` (PR 3) — Deploy API e Deploy Painel verdes, com as migrações aplicadas; `painel.asaf.org.br/version.json` =
       `968c7f0`; `POST /auth/senha/alterar` está no `openapi.json`; `/auth/me`, `/api/niveis-acesso/` e `/api/configuracoes/` sem login = 401.
       Só leitura.
+- [ ] v9.6t — CARGOS E MANDATOS **[CONSTRUÍDA, falta a homologação e a produção — Só o Presidente e o 1º Secretário em exercício registram e
+      encerram mandatos (o 2º, quando não há 1º; na primeira carga, quem cuida dos acessos); ninguém registra o próprio; a Presidência nunca fica
+      vaga (quem assume entra no mesmo ato); o segundo passo do login é obrigatório para toda pessoa com cargo ativo; cinco tentativas
+      erradas de entrar bloqueiam a conta por 15 minutos. Sem migração.]**
+      **Correções do portão (28/12/2026)**: a tela avisa, antes de confirmar, quando quem registra vai deixar de poder registrar e se a pessoa
+      escolhida ainda não tem acesso, com a ordem certa; o RUNBOOK (seção 12) traz o passo a passo da primeira carga; no último dia do mandato, a
+      recusa do interino sem data diz o que informar; o robô v9.6t-01 repõe a foto da Presidente de teste.
+      **Homologação**: pendente. **Produção**: pendente (antes, ler os mandatos e as contas com cargo que já existem e seguir a seção 12 do RUNBOOK).
+- [ ] v9.6d — TÍTULOS DO FINANCEIRO **[CONSTRUÍDA, falta a homologação e a produção — Entradas, Saídas e Todos na mesma tela, por mês; o título,
+      o novo título e, no celular, a baixa em páginas próprias; no computador, a baixa numa janela com Pix e crédito. Criar e dar baixa é uma
+      operação só, com uma chave por envio: o mesmo pedido repetido não lança duas vezes. Título pago, renegociado ou cancelado não aceita
+      baixa, também no servidor. Escolhas da rodada 7. Sem migração.]**
+      **Correções do portão (23 e 30/12/2026)**: no celular, os cartões vêm logo depois do mês, e "Procurar e filtrar" fica recolhido no começo;
+      no tema escuro, o anexo e o calendário seguem o tema; os robôs que passam pela tela antiga de Títulos foram adaptados.
+      No celular, o "Continuar" do novo título só anda um passo (há um teste em navegador de verdade em `painel/e2e`); a baixa, a entrada e a
+      saída não aceitam data depois de hoje, pelo dia de Belém; o botão de confirmar espera o anexo subir, e o anexo mostra o nome e pode ser
+      tirado; trocar de aba na janela da baixa não apaga o que já foi escrito.
+      **Respostas do Presidente (30/12/2026)**: os três passos do celular ficam, e o último vem sem resposta marcada; a pessoa escolhe sempre a
+      forma de pagamento; o título aberto tem a nota fiscal (anexada uma vez, também depois de lançado) e o "Histórico deste título"; "Lançado
+      por" mostra o nome e o cargo que a pessoa tinha no dia, nunca o e-mail.
+      **Segunda passada do portão (31/12/2026)**: o título aprovado pelo Conselho Fiscal só recebe a nota depois de reaberto, como no estorno; o
+      comprovante é conferido pelo conteúdo, e não só pelo nome (o vazio e o de outro tipo são recusados).
+      **Homologação**: pendente. **Produção**: pendente (depois de dinheiro e cobrança, rotinas, eventos e v9.6t).
+- [ ] v9.6f — COMPRAS E ALÇADAS **[CONSTRUÍDA, falta a homologação e a produção — Compras virou o quadro do mês (esperando assinatura,
+      aprovadas e reprovadas), com os filtros no alto, os meses anteriores em "Arquivadas" e a faixa amarela do pedido de outro mês que ainda
+      espera assinatura; a coluna do módulo recolhe ao entrar e volta ao sair, sem mudar a escolha guardada. No celular, só o que espera a
+      sua assinatura, com Reprovar e Aprovar no cartão. As Alçadas viraram a régua de valores, que avisa valor sem quem aprove e faixa por cima
+      de outra. Sem migração.]**
+      **Servidor**: `GET /api/solicitacoes-compra/` com `mes` devolve o quadro inteiro numa chamada, e "posso aprovar" sai da mesma regra da
+      aprovação; "Paga" é lida do título gerado, então o estorno desfaz sozinho; `PUT /api/alcadas-aprovacao/{id}` edita a faixa, com o antes e
+      o depois na Auditoria; a delegação vale até o fim do último dia. Aprovar uma compra só gera o título a pagar: o pagamento e a dupla
+      assinatura dele acontecem no banco, e a saída continua sendo só o registro.
+      **Robô**: `painel/e2e-hml/v9.6f-01-compras-e-alcadas.spec.ts` (o quadro com os filtros, a faixa amarela e "Arquivadas" no computador; a
+      faixa de alçada, o pedido até a segunda assinatura e a delegação que termina hoje no celular; a Auditoria em cada história). Falta rodá-lo na
+      homologação.
+      **Homologação**: pendente. **Produção**: pendente.
 - [x] v9.6u — COMPONENTES NA ÚLTIMA VERSÃO ESTÁVEL E "SUBSTITUÍDO" NO HISTÓRICO DO ENCARREGADO **[FEITO (2026-12-30)]**
       **O que muda**: pacotes do servidor, do painel e do site e ações do GitHub na última estável; o ato do encarregado trocado por outro
       aparece como "Substituído" (migração `d8f0b2c4e6a1`, só dados).

@@ -2233,9 +2233,23 @@ export function listarMandatosVencendo(
 
 export function encerrarMandato(
   idMandato: number,
-  dados: { motivo: string; referencia_ato?: string },
+  dados: {
+    motivo: string
+    referencia_ato?: string
+    // v9.6t - obrigatório no mandato do Presidente, e só nele
+    quem_assume?: {
+      forma: 'INTERINO' | 'ELEITO'
+      id_associado: number
+      data_fim_previsto?: string
+    }
+  },
 ): Promise<
-  Mandato & { vaga_aberta: boolean; pendencia?: string; foto_apagada?: boolean }
+  Mandato & {
+    vaga_aberta: boolean
+    pendencia?: string
+    foto_apagada?: boolean
+    quem_assumiu?: Mandato
+  }
 > {
   return apiFetch(`/api/mandatos/${idMandato}/encerrar`, {
     method: 'POST',
@@ -3263,6 +3277,8 @@ export type AlcadaAprovacao = {
   cargos_autorizados: string[]
   exige_dupla_assinatura: boolean
   ativo: boolean
+  // se ESTA pessoa pedir uma compra desta faixa, não sobra quem conclua a aprovação (só para avisar; a regra é do servidor)
+  falta_quem_assine_se_eu_pedir?: boolean
 }
 
 export function listarAlcadasAprovacao(): Promise<AlcadaAprovacao[]> {
@@ -3281,6 +3297,17 @@ export function criarAlcadaAprovacao(dados: {
   })
 }
 
+// v9.6f - "Editar" na régua: as mesmas regras do cadastro; o antes e o depois ficam na Auditoria.
+export function editarAlcadaAprovacao(
+  idAlcada: number,
+  dados: Parameters<typeof criarAlcadaAprovacao>[0],
+): Promise<{ mensagem: string }> {
+  return apiFetch(`/api/alcadas-aprovacao/${idAlcada}`, {
+    method: 'PUT',
+    body: JSON.stringify(dados),
+  })
+}
+
 export function alternarAlcadaAprovacao(
   idAlcada: number,
   ativo: boolean,
@@ -3294,8 +3321,11 @@ export type DelegacaoAprovacao = {
   id_delegacao: number
   id_associado_delegante: number
   nome_delegante?: string | null
+  // o cargo que a pessoa tinha quando a delegação começou (nulo sem mandato no dia)
+  cargo_delegante?: string | null
   id_associado_delegado: number
   nome_delegado?: string | null
+  cargo_delegado?: string | null
   data_inicio: string
   data_fim: string
   motivo: string
@@ -3332,13 +3362,80 @@ export type SolicitacaoCompra = {
   motivo_reprovacao: string | null
   id_titulo_gerado: number | null
   data_solicitacao: string | null
+  // v9.6f - o que o cartão do quadro mostra, calculado no servidor (`app/services/compras.py::quadro_de_compras`)
+  nome_solicitante: string | null
+  // o cargo do dia em que a pessoa pediu ou assinou (nulo sem mandato no dia)
+  cargo_solicitante?: string | null
+  fornecedor: string | null
+  // "paga" vem do título gerado: estornada a baixa, o pedido volta a "aprovada" sozinho
+  etapa: 'esperando' | 'aprovada' | 'paga' | 'reprovada'
+  aprovacoes: {
+    nome: string | null
+    cargo?: string | null
+    data: string | null
+    por_delegacao: boolean
+  }[]
+  // quantas assinaturas a alçada pede (1 ou 2); nulo sem alçada para o valor e nas reprovadas
+  exigidas: number | null
+  alcada: {
+    valor_minimo: number
+    valor_maximo: number | null
+    exige_dupla_assinatura: boolean
+    cargos: string[]
+  } | null
+  // se ESTA pessoa pode assinar agora (cargo, delegação, quem pediu não aprova, conflito de interesse); aprovar revalida tudo
+  posso_aprovar: boolean
+  // quem pediu é uma das pessoas que assinam a faixa e, sem ela, não há quem conclua a aprovação
+  falta_quem_assine?: boolean
+  faltam_cotacoes: number
+  cotacoes: { id_cotacao: number; fornecedor: string | null; valor: number }[]
+  titulo: {
+    id_titulo: number
+    situacao: string
+    vencimento: string | null
+    pago_em: string | null
+  } | null
 }
 
+export type FiltrosDeCompras = {
+  status?: string
+  id_usuario_solicitante?: number
+  valor_min?: number
+  valor_max?: number
+  so_minha_assinatura?: boolean
+  busca?: string
+}
+
+export type QuadroDeCompras = {
+  mes: string
+  itens: SolicitacaoCompra[]
+  // os de meses anteriores que ainda esperam assinatura (a faixa amarela), com os mesmos filtros
+  de_outros_meses: SolicitacaoCompra[]
+  solicitantes: { id_usuario: number; nome: string }[]
+  meses: { mes: string; total: number }[]
+}
+
+function consultaDeCompras(filtros: FiltrosDeCompras & { mes?: string }) {
+  const query = new URLSearchParams()
+  for (const [chave, valor] of Object.entries(filtros))
+    if (valor !== undefined && valor !== '' && valor !== false)
+      query.set(chave, String(valor))
+  const texto = query.toString()
+  return `/api/solicitacoes-compra/${texto ? `?${texto}` : ''}`
+}
+
+// Sem o mês, a lista de todos; com o mês, o quadro (`obterQuadroDeCompras`).
 export function listarSolicitacoesCompra(
-  status?: string,
+  filtros: FiltrosDeCompras = {},
 ): Promise<SolicitacaoCompra[]> {
-  const query = status ? `?status=${encodeURIComponent(status)}` : ''
-  return apiFetch(`/api/solicitacoes-compra/${query}`)
+  return apiFetch(consultaDeCompras(filtros))
+}
+
+export function obterQuadroDeCompras(
+  mes: string,
+  filtros: FiltrosDeCompras = {},
+): Promise<QuadroDeCompras> {
+  return apiFetch(consultaDeCompras({ ...filtros, mes }))
 }
 
 export function criarSolicitacaoCompra(dados: {
@@ -3355,20 +3452,6 @@ export function criarSolicitacaoCompra(dados: {
   })
 }
 
-export type CotacaoCompra = {
-  id_cotacao: number
-  id_fornecedor: number
-  valor: number
-  anexo: string | null
-  data_cotacao: string | null
-}
-
-export function listarCotacoesCompra(
-  idSolicitacao: number,
-): Promise<CotacaoCompra[]> {
-  return apiFetch(`/api/solicitacoes-compra/${idSolicitacao}/cotacoes`)
-}
-
 export function registrarCotacaoCompra(
   idSolicitacao: number,
   dados: { id_fornecedor: number; valor: number; anexo?: string },
@@ -3377,21 +3460,6 @@ export function registrarCotacaoCompra(
     method: 'POST',
     body: JSON.stringify(dados),
   })
-}
-
-// Trilha de aprovação de uma solicitação de compra: quem aprovou (pelo nome) e quando; `por delegação` quando foi alguém no lugar de quem tem o cargo.
-export type AprovacaoCompra = {
-  id_aprovacao: number
-  id_usuario_aprovador: number | null
-  nome_aprovador: string | null
-  id_delegacao_usada: number | null
-  data_aprovacao: string
-}
-
-export function listarAprovacoesCompra(
-  idSolicitacao: number,
-): Promise<AprovacaoCompra[]> {
-  return apiFetch(`/api/solicitacoes-compra/${idSolicitacao}/aprovacoes`)
 }
 
 export function aprovarSolicitacaoCompra(idSolicitacao: number): Promise<{
@@ -4353,13 +4421,18 @@ export type CompraParaAprovar = {
   fornecedor: string | null
   data_solicitacao: string | null
   solicitante: string | null
+  cargo_solicitante?: string | null
   alcada: {
     valor_minimo: number
     valor_maximo: number | null
     cargos: string
     exigidas: number
   }
-  assinaturas: { nome: string | null; data: string | null }[]
+  assinaturas: {
+    nome: string | null
+    cargo?: string | null
+    data: string | null
+  }[]
   faltam_cotacoes: number
 }
 
@@ -6965,13 +7038,6 @@ export type SaidaRegistrada = {
   lancamento_tardio: boolean
 }
 
-export function registrarSaida(dados: DadosDaSaida): Promise<SaidaRegistrada> {
-  return apiFetch('/api/saidas/registrar', {
-    method: 'POST',
-    body: JSON.stringify(dados),
-  })
-}
-
 // ---- Filiação proposta por 3 sócios (v5.4h, Estatuto Art. 12, par. único VI) e o sino do painel.
 export type PedidoParaPropor = {
   id_proposta: number
@@ -7278,4 +7344,217 @@ export function cadastrarVoluntarioDoAtendimento(
   return apiFetch(`/api/atendimentos/${idAtendimento}/cadastrar-voluntario`, {
     method: 'POST',
   })
+}
+
+// ---------------------------------------------------------------------------
+// v9.6d - Títulos do Financeiro (escolhas do Presidente, rodada 7: `fin-titulos`, `fin-baixa`, `fin-novo-titulo`). A lista do mês com o "em atraso"
+// (no dia de Belém, contado pelo servidor), a página do título, a entrada que já aconteceu e o título novo. Todo envio que cria um título ou dá uma
+// baixa leva uma CHAVE DE ENVIO (gerada uma vez para cada formulário): o mesmo envio que chega duas vezes é recusado pelo servidor (409), além do
+// botão que a tela trava enquanto espera.
+// ---------------------------------------------------------------------------
+export type TituloDaLista = TituloFinanceiro & {
+  id_fornecedor: number | null
+  em_atraso: boolean
+}
+
+export function listarTitulosDoMes(
+  filtros?: FiltrosDeTitulos,
+): Promise<TituloDaLista[]> {
+  return apiFetch(`/api/titulos/${consultaDeTitulos(filtros)}`)
+}
+
+export type OrigemDoTitulo = {
+  tipo: string
+  rotulo: string
+  detalhe: string
+  competencia?: string | null
+  competencia_fim?: string | null
+  id_negociacao?: number
+  id_solicitacao?: number
+  id_reembolso?: number
+  id_evento?: number | null
+  id_titulo_de_origem?: number
+}
+
+export type BaixaDoTitulo = {
+  id_lancamento: number
+  numero_sequencial: number
+  tipo: 'baixa' | 'credito'
+  valor: number
+  forma_pagamento: string | null
+  data: string | null
+  lancado_em: string | null
+  conta: {
+    id_conta: number
+    codigo_contabil: string
+    descricao_conta: string
+  } | null
+  destinacao: string | null
+  comprovante: string | null
+  estornado: boolean
+  motivo_estorno: string | null
+}
+
+export type TituloDetalhado = {
+  id_titulo: number
+  tipo_titulo: 'A Receber' | 'A Pagar' | string
+  descricao: string
+  status: string
+  em_atraso: boolean
+  pode_dar_baixa: boolean
+  valor_original: number
+  saldo_devedor: number
+  data_vencimento: string | null
+  data_emissao: string | null
+  categoria: {
+    id_conta: number
+    codigo_contabil: string
+    descricao_conta: string
+    tipo: string
+  } | null
+  associado: { id_associado: number; nome: string } | null
+  fornecedor: { id_fornecedor: number; razao_social: string } | null
+  nota_fiscal: string | null
+  competencia: string | null
+  competencia_fim: string | null
+  origem: OrigemDoTitulo
+  baixas: BaixaDoTitulo[]
+  credito_disponivel: number
+  exige_comprovante: boolean
+  auditoria: {
+    situacao: string
+    aprovacoes: number
+    quorum: number
+    votos: {
+      conselheiro: string | null
+      decisao: string
+      observacao: string | null
+      data: string | null
+    }[]
+  }
+  perguntas: {
+    id_questionamento: number
+    pergunta: string
+    status: string
+    data: string | null
+    respostas: { texto: string; data: string | null }[]
+  }[]
+  /** o nome e o cargo de quem lançou ("Fulana de Tal, 1º Tesoureiro"); nunca o e-mail */
+  lancado_por: string | null
+  lancado_em: string | null
+  /** o que aconteceu com o título, do mais antigo para o mais novo; `data` é só-dia (AAAA-MM-DD) */
+  historico: { data: string; texto: string }[]
+  dias_ate_o_lancamento: number | null
+  lancamento_tardio: boolean
+  hoje: string
+}
+
+export function obterTitulo(idTitulo: number): Promise<TituloDetalhado> {
+  return apiFetch(`/api/titulos/${idTitulo}`)
+}
+
+/** Anexa a nota fiscal a um título já lançado; `notaFiscal` é o caminho que `enviarComprovante` devolveu. Uma vez só: não troca a que já existe. */
+export function anexarNotaFiscal(
+  idTitulo: number,
+  notaFiscal: string,
+): Promise<{ mensagem: string; nota_fiscal: string }> {
+  return apiFetch(`/api/titulos/${idTitulo}/nota-fiscal`, {
+    method: 'POST',
+    body: JSON.stringify({ nota_fiscal: notaFiscal }),
+  })
+}
+
+export type DadosDoTituloNovo = {
+  tipo_titulo: 'A Receber' | 'A Pagar'
+  id_conta_contabil: number
+  id_associado?: number
+  id_fornecedor?: number
+  descricao: string
+  valor_original: string
+  data_vencimento: string
+  chave_idempotencia: string
+}
+
+export function criarTituloNovo(
+  dados: DadosDoTituloNovo,
+): Promise<{ mensagem: string; id_titulo: number }> {
+  return apiFetch('/api/titulos/', {
+    method: 'POST',
+    body: JSON.stringify(dados),
+  })
+}
+
+export type DadosDaEntrada = {
+  id_conta_contabil: number
+  descricao: string
+  valor: string
+  data_vencimento: string
+  data_recebimento: string
+  forma_pagamento: string
+  id_conta_contabil_contrapartida: number
+  id_associado?: number
+  id_fornecedor?: number
+  id_centro_custo?: number
+  comprovante?: string
+  chave_idempotencia: string
+}
+
+export type EntradaRegistrada = {
+  mensagem: string
+  id_titulo: number
+  id_lancamento: number
+  numero_sequencial: number
+}
+
+export function registrarEntrada(
+  dados: DadosDaEntrada,
+): Promise<EntradaRegistrada> {
+  return apiFetch('/api/entradas/registrar', {
+    method: 'POST',
+    body: JSON.stringify(dados),
+  })
+}
+
+export function registrarSaidaComChave(
+  dados: Omit<DadosDaSaida, 'valor'> & {
+    valor: number | string
+    chave_idempotencia: string
+  },
+): Promise<SaidaRegistrada> {
+  return apiFetch('/api/saidas/registrar', {
+    method: 'POST',
+    body: JSON.stringify(dados),
+  })
+}
+
+export type DadosDaBaixa = {
+  id_titulo: number
+  valor_pago: string
+  forma_pagamento: string
+  id_conta_contabil_contrapartida: number
+  id_centro_custo?: number
+  data_competencia?: string
+  comprovante?: string
+  id_conta_contabil_adiantamento?: number
+  chave_idempotencia: string
+}
+
+export function darBaixaComChave(dados: DadosDaBaixa): Promise<{
+  mensagem: string
+  saldo_restante: number
+  id_lancamento: number
+  numero_sequencial: number
+  id_credito_gerado: number | null
+}> {
+  return apiFetch('/baixar-titulo/', {
+    method: 'POST',
+    body: JSON.stringify(dados),
+  })
+}
+
+/** O envio já tinha chegado (409 da chave repetida): devolve o número do título que o primeiro envio criou, para a tela seguir como se fosse agora. */
+export function tituloDoEnvioRepetido(erro: unknown): number | null {
+  if (!(erro instanceof ApiError) || erro.status !== 409) return null
+  const id = erro.dados?.id_titulo
+  return typeof id === 'number' ? id : null
 }
