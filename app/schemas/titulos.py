@@ -138,3 +138,8 @@ class SaidaRegistrarComChave(ComChaveDeEnvio, SaidaRegistrar):
 class BaixarTituloComChave(ComChaveDeEnvio, BaixarTitulo):
     """`POST /baixar-titulo/` com a chave de envio (opcional): a baixa parcial enviada duas vezes pagaria em dobro; com a chave, a segunda é recusada."""
     valor_pago: ValorEmReais
+
+
+class NotaFiscalAnexar(BaseModel):
+    """`POST /api/titulos/{id}/nota-fiscal`: o caminho que `POST /api/comprovantes/` devolveu ao guardar o arquivo."""
+    nota_fiscal: str

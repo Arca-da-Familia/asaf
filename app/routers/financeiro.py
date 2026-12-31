@@ -44,7 +44,7 @@ from app.schemas.financeiro import (
     NegociacaoDividaCriar, PlanoContaCriar, PlanoDeContribuicaoCriar, ReajusteCriar, FornecedorCriar,
     TituloCriar, SaidaRegistrar, TransferenciaCriar,
 )
-from app.schemas.titulos import BaixarTituloComChave, EntradaRegistrar, SaidaRegistrarComChave, TituloNovo
+from app.schemas.titulos import BaixarTituloComChave, EntradaRegistrar, NotaFiscalAnexar, SaidaRegistrarComChave, TituloNovo
 from app.security import exigir_alguma_permissao, exigir_permissao
 from app.services import armazenamento, auditoria_financeira, cpf_protegido, conciliacao, contabilidade, contribuicoes, estorno, lancamento_tardio, negociacao, pix as pix_service
 from app.services import titulos as titulos_service
@@ -649,6 +649,24 @@ def obter_titulo(id_titulo: int, db: Session = Depends(get_db), _usuario=Depends
     if not titulo:
         raise HTTPException(status_code=404, detail="Título não encontrado.")
     return titulos_service.detalhar_titulo(db, titulo)
+
+
+@router.post("/api/titulos/{id_titulo}/nota-fiscal", summary="Anexar a nota fiscal a um título já lançado (uma vez só)")
+def anexar_nota_fiscal(id_titulo: int, dados: NotaFiscalAnexar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
+    titulo = titulos_service.titulo_travado(db, id_titulo)
+    if not titulo:
+        raise HTTPException(status_code=404, detail="Título não encontrado.")
+    if titulo.nota_fiscal == dados.nota_fiscal:  # o mesmo envio que chegou de novo
+        return {"mensagem": "Nota fiscal anexada.", "nota_fiscal": titulo.nota_fiscal}
+    if titulo.nota_fiscal:
+        raise HTTPException(status_code=409, detail="Este título já tem a nota fiscal.")
+    _exigir_anexo_enviado(dados.nota_fiscal, "nota fiscal")
+    titulo.nota_fiscal = dados.nota_fiscal
+    registrar_auditoria(
+        db, usuario, "titulos_financeiros", lancamento_tardio.ACAO_ANEXAR_NOTA, id_registro_afetado=id_titulo,
+        dados_depois={"nota_fiscal": dados.nota_fiscal}, ip_origem=_ip_origem(request),
+    )
+    return {"mensagem": "Nota fiscal anexada.", "nota_fiscal": dados.nota_fiscal}
 
 
 @router.post("/api/entradas/registrar", summary="Registrar uma entrada que já aconteceu (lança o título A Receber e dá a baixa de uma vez, numa transação só)")

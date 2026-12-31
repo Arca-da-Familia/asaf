@@ -137,6 +137,7 @@ ROTULO_DA_TABELA: dict[str, str] = {
 ROTULO_DA_ACAO: dict[str, str] = {
     "ABERTO": "Aberto",
     "ABERTURA": "Abertura",
+    "ANEXAR_NOTA_FISCAL": "Nota fiscal anexada",
     "ANONIMIZADO": "Anonimização",
     "APLICACAO": "Aplicação",
     "APRESENTACAO_ESCRITA": "Apresentação escrita",

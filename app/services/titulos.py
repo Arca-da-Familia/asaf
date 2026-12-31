@@ -10,8 +10,8 @@ O que mora aqui:
     botão enquanto espera; o servidor confere de novo: a chave fica registrada na Auditoria junto com o título, e quem chega com ela outra vez (até 24
     horas depois) é recusado com 409. Dois envios ao mesmo tempo passam um de cada vez (uma trava no processo e, no Postgres, uma trava da transação
     pela chave), e o segundo já vê o primeiro gravado.
-  - `detalhar_titulo`: a página do título (`GET /api/titulos/{id}`): dados, quem recebe ou paga, categoria, a ORIGEM, as baixas, a nota fiscal, a
-    situação na Auditoria do Conselho Fiscal e as perguntas.
+  - `detalhar_titulo`: a página do título (`GET /api/titulos/{id}`): dados, quem recebe ou paga, categoria, a ORIGEM, as baixas, a nota fiscal, o
+    histórico, a situação na Auditoria do Conselho Fiscal e as perguntas.
   - `em_atraso`: pendente e vencido ANTES de hoje, no dia de Belém (`lancamento_tardio.hoje_da_associacao`), a mesma regra de
     `GET /api/financeiro/pendencias`."""
 import threading
@@ -34,9 +34,11 @@ from app.models.financeiro import (
 )
 from app.schemas.financeiro import BaixarTitulo
 from app.services import auditoria_financeira, contabilidade, contribuicoes, lancamento_tardio
-from app.services.calendario import fuso_da_associacao
+from app.services.calendario import dia_local, fuso_da_associacao
 from app.services.categoria_associado import recalcular_categoria_associado
+from app.services.compras import _nomes_dos_cargos
 from app.services.formato import reais
+from app.services.mandatos import mandatos_vigentes_do_associado
 
 ACAO_REGISTRAR_ENTRADA = "REGISTRAR_ENTRADA"
 ACAO_REGISTRAR_SAIDA = "REGISTRAR_SAIDA"
@@ -394,14 +396,72 @@ def origem_do_titulo(db: Session, titulo: TituloFinanceiro) -> dict:
     return {"tipo": "manual", "rotulo": "Lançado à mão", "detalhe": "Criado em Novo título."}
 
 
-def _nomes_de_usuarios(db: Session, ids: set[int]) -> dict[int, str]:
-    ids = {i for i in ids if i}
-    if not ids:
-        return {}
-    nomes = {a.id_usuario: a.nome_completo for a in db.query(Associado).filter(Associado.id_usuario.in_(ids)).all()}
-    for u in db.query(Usuario).filter(Usuario.id_usuario.in_(ids - set(nomes))).all():
-        nomes[u.id_usuario] = u.email
-    return nomes
+SEM_NOME_CADASTRADO = "Usuário sem nome cadastrado"
+
+
+def quem_fez(db: Session, id_usuario: Optional[int], quando: datetime) -> Optional[str]:
+    """O nome e o cargo (o que a pessoa tinha naquele momento) de quem fez um ato no título: "Fulana de Tal, 1º Tesoureiro". Nunca o e-mail da conta."""
+    if not id_usuario:
+        return None
+    associado = db.query(Associado).filter(Associado.id_usuario == id_usuario).first()
+    if not associado or not associado.nome_completo:
+        return SEM_NOME_CADASTRADO
+    cargos = {m.cargo_codigo for m in mandatos_vigentes_do_associado(db, associado.id_associado, quando)}
+    return f"{associado.nome_completo}, {_nomes_dos_cargos(db, cargos)}" if cargos else associado.nome_completo
+
+
+def historico_do_titulo(db: Session, titulo: TituloFinanceiro, criacao, lancado_por: Optional[str], origem: dict, lancamentos: list[LancamentoContabil]) -> list[dict]:
+    """O "Histórico deste título" (desenho aprovado, `fin-titulos`): quando foi lançado, se passou do vencimento sem baixa, a nota anexada depois, as
+    baixas e os estornos, do mais antigo para o mais novo e no dia em que cada coisa foi registrada (o de Belém)."""
+    fuso = fuso_da_associacao(db)
+    atos: list[tuple[date, int, str]] = []
+
+    def anotar(quando: datetime, id_usuario: Optional[int], ato: str, motivo: Optional[str] = None) -> None:
+        quem = quem_fez(db, id_usuario, quando)
+        atos.append((dia_local(quando, fuso), len(atos), ato + (f" por {quem}" if quem else "") + (f": {motivo}" if motivo else "")))
+
+    lancado_em = dia_local(criacao[1] if criacao else titulo.data_emissao, fuso) if criacao or titulo.data_emissao else None
+    if lancado_em:
+        de_onde = "" if origem["tipo"] == "manual" else f" ({origem['rotulo']})"
+        atos.append((lancado_em, 0, f"Lançado{f' por {lancado_por}' if lancado_por else ''}{de_onde}"))
+
+    # passou do vencimento: só se o título já existia nesse dia e a dívida não estava quitada (o renegociado e o cancelado não contam: a data em que
+    # deixaram de ser cobrados não fica no título)
+    pagos_em = [(l.data_competencia or l.data_lancamento).date() for l in lancamentos if not l.estornado]
+    if titulo.data_vencimento and lancado_em and lancado_em <= titulo.data_vencimento.date():
+        vencimento = titulo.data_vencimento.date()
+        atrasou = em_atraso(titulo, lancamento_tardio.hoje_da_associacao(db)) or (titulo.status == "Pago" and pagos_em and max(pagos_em) > vencimento)
+        if atrasou:
+            sem = "com saldo em aberto" if pagos_em and min(pagos_em) <= vencimento else "sem baixa"
+            atos.append((vencimento + timedelta(days=1), len(atos), f"Passou do vencimento {sem}"))
+
+    for id_usuario, quando in (
+        db.query(AuditLog.id_usuario, AuditLog.timestamp)
+        .filter(
+            AuditLog.tabela_afetada == TABELA_DOS_TITULOS, AuditLog.id_registro_afetado == titulo.id_titulo,
+            AuditLog.acao == lancamento_tardio.ACAO_ANEXAR_NOTA,
+        ).order_by(AuditLog.id_log).all()
+    ):
+        anotar(quando, id_usuario, "Nota fiscal anexada")
+
+    ids_dos_estornos = [l.id_lancamento_estorno for l in lancamentos if l.id_lancamento_estorno]
+    estornos = {
+        e.id_lancamento: e for e in db.query(LancamentoContabil).filter(LancamentoContabil.id_lancamento.in_(ids_dos_estornos)).all()
+    } if ids_dos_estornos else {}
+    for l in lancamentos:
+        valor, registrado = reais(contabilidade.valor_total_lancamento(l)), l.registrado_em or l.data_lancamento
+        credito = l.tipo_origem == "APLICACAO_CREDITO"
+        pago_em = (l.data_competencia or l.data_lancamento).date()
+        data = f", com data de {pago_em:%d/%m/%Y}" if l.data_competencia and pago_em != dia_local(registrado, fuso) else ""
+        forma = f" ({l.forma_pagamento})" if l.forma_pagamento and not credito else ""
+        anotar(registrado, l.id_usuario_lancamento, f"{'Crédito de' if credito else 'Baixa de'} {valor}{' usado' if credito else ''}{forma}{data}")
+        estorno = estornos.get(l.id_lancamento_estorno)
+        if estorno:
+            anotar(
+                estorno.registrado_em or estorno.data_lancamento, estorno.id_usuario_lancamento,
+                f"Crédito de {valor} estornado" if credito else f"Baixa de {valor} estornada", l.motivo_estorno,
+            )
+    return [{"data": dia.isoformat(), "texto": texto} for dia, _ordem, texto in sorted(atos)]
 
 
 def detalhar_titulo(db: Session, titulo: TituloFinanceiro) -> dict:
@@ -489,11 +549,11 @@ def detalhar_titulo(db: Session, titulo: TituloFinanceiro) -> dict:
         .order_by(AuditLog.id_log)
         .first()
     )
-    lancado_por = _nomes_de_usuarios(db, {criacao[0]}).get(criacao[0]) if criacao and criacao[0] else None
+    lancado_por = quem_fez(db, criacao[0], criacao[1]) if criacao else None
+    origem = origem_do_titulo(db, titulo)
 
     # a saída registrada (com nota fiscal): quantos dias do pagamento ao lançamento, e se passou do limite
-    pagamentos = lancamento_tardio.datas_de_pagamento(db, [titulo.id_titulo])
-    dias = lancamento_tardio.dias_ate_o_lancamento(titulo, pagamentos, fuso_da_associacao(db))
+    dias = lancamento_tardio.dias_por_titulo(db, [titulo]).get(titulo.id_titulo)
 
     return {
         "id_titulo": titulo.id_titulo, "tipo_titulo": titulo.tipo_titulo, "descricao": titulo.descricao, "status": titulo.status,
@@ -506,7 +566,7 @@ def detalhar_titulo(db: Session, titulo: TituloFinanceiro) -> dict:
         "associado": {"id_associado": associado.id_associado, "nome": associado.nome_completo} if associado else None,
         "fornecedor": {"id_fornecedor": fornecedor.id_fornecedor, "razao_social": fornecedor.razao_social} if fornecedor else None,
         "nota_fiscal": titulo.nota_fiscal, "competencia": titulo.competencia, "competencia_fim": titulo.competencia_fim,
-        "origem": origem_do_titulo(db, titulo),
+        "origem": origem, "historico": historico_do_titulo(db, titulo, criacao, lancado_por, origem, lancamentos),
         "baixas": baixas, "credito_disponivel": credito_disponivel,
         # o tipo da conta da categoria pede o comprovante na baixa? (catálogo `tipo_conta_contabil`; a baixa confere de novo no servidor)
         "exige_comprovante": bool(conta and contabilidade.exige_comprovante(db, conta.tipo)),
