@@ -115,10 +115,12 @@ def _titular_do_nucleo(db: Session, associado: Associado) -> Optional[Associado]
     """v3.2 - "cobrança por família": se este associado é um DEPENDENTE registrado de outra
     pessoa (`DependenteFamiliar.id_pessoa_vinculada`) e essa outra pessoa também é associado
     elegível, ele é o titular do núcleo - retorna esse titular (ou None se este associado não é
-    dependente de ninguém, ou se o "titular" não é ele mesmo um associado cobrável)."""
+    dependente de ninguém, ou se o "titular" não é ele mesmo um associado cobrável).
+    O cônjuge não é dependente aqui: no casal em que os dois são associados, cada um paga a sua
+    (decisão do Presidente, 30/12/2026)."""
     vinculo = (
         db.query(DependenteFamiliar)
-        .filter(DependenteFamiliar.id_pessoa_vinculada == associado.pessoa.id_pessoa)
+        .filter(DependenteFamiliar.id_pessoa_vinculada == associado.pessoa.id_pessoa, DependenteFamiliar.grau_parentesco.is_distinct_from("CONJUGE"))
         .order_by(DependenteFamiliar.id_dependente)
         .first()
     )
