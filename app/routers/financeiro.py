@@ -1405,12 +1405,13 @@ def pendencias_do_financeiro(db: Session = Depends(get_db), usuario=Depends(_per
     resumo_pix = doacao_online.resumo(db)
     pix_do_site = {"a_conferir": resumo_pix["a_conferir"], "vencidos": resumo_pix["expiradas"]}
 
-    # mensalidades em atraso: só contagens e a soma do que falta pagar, sem nome
+    # mensalidades em atraso, e a parcela vencida de um acordo (decisão do Presidente, 30/12/2026): só contagens e a soma do que falta pagar, sem nome
     em_atraso = db.query(
         func.count(TituloFinanceiro.id_titulo), func.count(func.distinct(TituloFinanceiro.id_associado)),
         func.coalesce(func.sum(TituloFinanceiro.saldo_devedor), 0),
     ).filter(
-        TituloFinanceiro.tipo_titulo == "A Receber", TituloFinanceiro.status == "Pendente", TituloFinanceiro.id_plano_contribuicao.isnot(None),
+        TituloFinanceiro.tipo_titulo == "A Receber", TituloFinanceiro.status == "Pendente",
+        TituloFinanceiro.id_plano_contribuicao.isnot(None) | TituloFinanceiro.id_negociacao_parcela.isnot(None),
         TituloFinanceiro.data_vencimento < inicio_de_hoje,
     ).one()
     mensalidades_em_atraso = {"titulos": em_atraso[0], "associados": em_atraso[1], "soma": Decimal(em_atraso[2] or 0)}
