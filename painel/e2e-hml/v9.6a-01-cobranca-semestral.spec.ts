@@ -106,7 +106,7 @@ async function previa(page: Page, competencia: string): Promise<Locator> {
   await expect(
     page.getByRole('heading', { name: 'Gerar Cobranças', level: 1 }),
   ).toBeVisible()
-  await page.getByPlaceholder('2026-10').fill(competencia)
+  await page.getByLabel('Mês da cobrança').selectOption(competencia)
   await page.getByRole('button', { name: 'Ver prévia' }).click()
   const painel = page.locator('div.rounded-md.border').filter({
     hasText: `Prévia — competência ${competencia}`,

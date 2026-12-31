@@ -49,7 +49,7 @@ test('importar em lote: CSV com uma linha boa, uma com CPF inválido e uma repet
       `${IMPORTADA_1};${cpf(1)};um.${RODADA}@homologacao.example.com;91911110001;01/01/1990;Efetivo`,
       `${IMPORTADA_2};${cpf(2)};dois.${RODADA}@homologacao.example.com;91911110002;02/02/1991;Efetivo`,
       `Linha Com CPF Invalido;123.456.789-00;x@homologacao.example.com;91911110003;03/03/1992;Efetivo`,
-      `${IMPORTADA_1} Repetida;${cpf(1)};tres.${RODADA}@homologacao.example.com;91911110004;01/01/1990;Efetivo`,
+      `${IMPORTADA_1};${cpf(1)};tres.${RODADA}@homologacao.example.com;91911110004;01/01/1990;Efetivo`,
     ].join('\r\n')
   fs.mkdirSync('prints-hml/tmp', { recursive: true })
   const arquivo = `prints-hml/tmp/importacao-${RODADA}.csv`
@@ -59,8 +59,11 @@ test('importar em lote: CSV com uma linha boa, uma com CPF inválido e uma repet
   await ver(page, info, 'importacao: colunas reconhecidas')
   await page.getByRole('button', { name: 'Continuar' }).click()
 
-  // validação: a linha de CPF inválido é barrada na tela; a repetida (mesmo CPF) aparece como duplicidade
-  await expect(page.getByText(/passaram na validação básica/)).toBeVisible()
+  // conferência: a linha de CPF inválido e a pessoa repetida na planilha ficam de fora, com o motivo e a linha
+  await expect(
+    page.getByText(/2 de 4 linha\(s\) prontas para entrar/),
+  ).toBeVisible()
+  await expect(page.getByText('É a mesma pessoa da linha 2.')).toBeVisible()
   await ver(page, info, 'importacao: revisao com erro e duplicidade')
   await page.getByRole('button', { name: 'Continuar' }).click()
   await expect(

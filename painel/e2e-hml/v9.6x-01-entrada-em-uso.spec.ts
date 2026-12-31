@@ -21,7 +21,8 @@ import {
 //  1. Contas financeiras: o saldo inicial (valor negativo recusado, conferência antes de gravar, uma vez por conta, correção por estorno), e o mês da
 //     conta fechando com o extrato;
 //  2. Novo associado e ficha: a data de entrada de quem já era associado, a do futuro recusada, a correção na Auditoria;
-//  3. Importar: a categoria escrita de outro jeito é aceita, a que não existe é apontada na prévia; e a cobrança de um mês passado deixa de fora quem
+//  3. Importar: a categoria escrita de outro jeito é aceita; a que não existe, a pessoa repetida e o contato que não vale são apontados na prévia, com a linha
+//     da planilha; a ficha de quem veio sem contato aceita a data de entrada; a cobrança começa no mês da regra do sistema e deixa de fora quem
 //     entrou depois (só a prévia: nada é gerado).
 // A conta financeira é só desta rodada: fechar o mês dela não trava nenhum outro roteiro.
 test.describe.configure({ mode: 'serial' })
@@ -238,7 +239,7 @@ test('data de entrada: a do futuro é recusada, a antiga fica na ficha, e a corr
   expect(vigia.problemas()).toEqual([])
 })
 
-test('importar: a categoria escrita de outro jeito é aceita, a que não existe é apontada antes de gravar; a cobrança do mês passado deixa de fora quem entrou depois', async ({
+test('importar: a categoria escrita de outro jeito é aceita, a que não existe é apontada antes de gravar; a ficha de quem veio sem contato aceita a data de entrada', async ({
   page,
 }, info) => {
   test.setTimeout(240_000)
@@ -250,13 +251,17 @@ test('importar: a categoria escrita de outro jeito é aceita, a que não existe 
   const nome = (k: string) => `Planilha ${k} Robo Entrada ${RODADA} de Teste`
   const linhas = [
     'Nome completo;CPF;E-mail;Telefone;Data de nascimento;Categoria;Data de entrada',
-    `${nome('Um')};${cpf(1)};;;;FUNDADOR;10/03/2015`,
+    `${nome('Um')};${cpf(1)};nao tem;99123;;FUNDADOR;10/03/2015`,
     `${nome('Dois')};${cpf(2)};;;;Sócio;10/03/2015`,
-    `${nome('Tres')};${cpf(3)};;;;;`,
+    ';;;;;;',
+    `${nome('Três')};${cpf(3)};;;;;`,
+    `${nome('Três')};${cpf(3)};;;;;`,
+    `${nome('Quatro')};${cpf(4)};;;;;01/01/1890`,
   ]
   fs.mkdirSync('prints-hml/tmp', { recursive: true })
   const arquivo = `prints-hml/tmp/entrada-${RODADA}.csv`
-  fs.writeFileSync(arquivo, linhas.join('\r\n'), 'utf-8')
+  // como o Excel em português salva (ANSI): os acentos têm de chegar certos
+  fs.writeFileSync(arquivo, linhas.join('\r\n'), 'latin1')
   await page.locator('input[type="file"]').setInputFiles(arquivo)
   await page.getByRole('button', { name: 'Continuar' }).click()
   const linha = (k: string) =>
@@ -264,8 +269,17 @@ test('importar: a categoria escrita de outro jeito é aceita, a que não existe 
   await expect(linha('Um')).toContainText('Fundador')
   await expect(linha('Um')).toContainText('10/03/2015')
   await expect(linha('Dois')).toContainText('A categoria “Sócio” não existe')
-  await expect(linha('Tres')).toContainText('Efetivo')
-  await expect(linha('Tres')).toContainText('hoje')
+  await expect(linha('Um')).toContainText('E-mail “nao tem” não vale')
+  await expect(linha('Um')).toContainText('Telefone “99123” não vale')
+  await expect(linha('Três').first()).toContainText('Efetivo')
+  await expect(linha('Três').first()).toContainText('hoje')
+  await expect(linha('Três').last()).toContainText(
+    'É a mesma pessoa da linha 5.',
+  )
+  await expect(
+    linha('Quatro').getByRole('cell', { name: '7', exact: true }),
+  ).toBeVisible()
+  await expect(linha('Quatro')).toContainText('antiga demais')
   await expect(
     page.getByText(/1 pessoa\(s\) sem a data de entrada/),
   ).toContainText(br(HOJE))
@@ -275,13 +289,87 @@ test('importar: a categoria escrita de outro jeito é aceita, a que não existe 
   await expect(page.getByText(/2 criado\(s\)/)).toBeVisible()
   await ver(page, info, 'importacao: so as duas certas foram criadas')
 
-  await page.goto('/financeiro/gerar-cobrancas')
-  await page.getByPlaceholder('2026-10').fill(MES_PASSADO)
-  await page.getByRole('button', { name: 'Ver prévia' }).click()
-  await expect(
-    page.getByText(/fora desta cobrança: a data de entrada é depois deste mês/),
-  ).toBeVisible({ timeout: 60_000 })
-  await expect(page.getByText(nome('Tres'))).toHaveCount(0)
-  await ver(page, info, 'cobranca do mes passado: quem entrou depois fica fora')
+  // quem veio sem contato nem endereço: a ficha aceita só a data de entrada
+  await page.goto('/associados')
+  await page.getByLabel('Filtrar').fill(nome('Um'))
+  await page.getByRole('link', { name: nome('Um'), exact: true }).click()
+  const entrada = page.getByLabel('Data de entrada na associação')
+  await expect(entrada).toHaveValue('2015-03-10')
+  await entrada.fill('2014-03-10')
+  const gravado = page.waitForResponse((r) => r.request().method() === 'PUT')
+  await page.getByRole('button', { name: 'Salvar alterações' }).click()
+  expect((await gravado).status()).toBe(200)
+  await page.reload()
+  await expect(entrada).toHaveValue('2014-03-10')
+  await ver(page, info, 'ficha sem contato: a data de entrada corrigida')
+  expect(vigia.problemas()).toEqual([])
+})
+
+test('início da cobrança: o mês anterior à regra não é cobrado; a cobrança do mês passado deixa de fora quem entrou depois', async ({
+  page,
+}, info) => {
+  test.setTimeout(240_000)
+  const vigia = vigiar(page)
+  await entrar(page, 'presidente')
+  const autorizacao = await autorizacaoDaSessao(page, '/regras')
+  const cab = { headers: { Authorization: autorizacao } }
+  const regra = page.locator('li[data-chave="INICIO_DA_COBRANCA"]')
+  const campoDaRegra = regra.getByRole('textbox')
+  await expect(campoDaRegra).toBeVisible()
+  const antes = await campoDaRegra.inputValue()
+  const gravar = async (valor: string) => {
+    await page.goto('/regras')
+    await expect(campoDaRegra).toBeVisible()
+    if ((await campoDaRegra.inputValue()) === valor) return
+    await campoDaRegra.fill(valor)
+    await regra.getByRole('button', { name: 'Salvar' }).click()
+    await expect(regra.getByText('Salvo.')).toBeVisible()
+  }
+  const mes = page.getByLabel('Mês da cobrança')
+  const opcao = (valor: string) => mes.locator(`option[value="${valor}"]`)
+  try {
+    await campoDaRegra.fill('janeiro')
+    await regra.getByRole('button', { name: 'Salvar' }).click()
+    await expect(regra.getByRole('alert')).toContainText('2027-01')
+    await ver(page, info, 'inicio da cobranca: so aceita um mes', {
+      paginaInteira: false,
+    })
+
+    await gravar(MES)
+    await page.goto('/financeiro/gerar-cobrancas')
+    await expect(opcao(MES)).toHaveCount(1)
+    await expect(opcao(MES_PASSADO)).toHaveCount(0)
+    const recusada = await page.request.post(
+      `${API_HML}/api/contribuicoes/gerar-cobrancas/`,
+      { ...cab, data: { competencia: MES_PASSADO, confirmar: false } },
+    )
+    expect(recusada.status(), await recusada.text()).toBe(400)
+    expect(await recusada.text()).toContain('a cobrança pelo sistema começa em')
+
+    await gravar(`${Number(MES.slice(0, 4)) - 1}-01`)
+    await page.goto('/financeiro/gerar-cobrancas')
+    await expect(opcao(MES_PASSADO)).toHaveCount(1)
+    await mes.selectOption(MES_PASSADO)
+    await page.getByRole('button', { name: 'Ver prévia' }).click()
+    await expect(
+      page.getByText(
+        /fora desta cobrança: a data de entrada é depois deste mês/,
+      ),
+    ).toBeVisible({ timeout: 60_000 })
+    await expect(
+      page.getByText(`Planilha Três Robo Entrada ${RODADA} de Teste`),
+    ).toHaveCount(0)
+    await ver(
+      page,
+      info,
+      'cobranca do mes passado: quem entrou depois fica fora',
+    )
+  } finally {
+    // a regra volta ao que era, para os outros roteiros
+    await page.request.put(`${API_HML}/api/configuracoes/INICIO_DA_COBRANCA`, {
+      ...cab,
+      data: { valor: antes },
+    })
+  }
   expect(vigia.problemas()).toEqual([])
 })

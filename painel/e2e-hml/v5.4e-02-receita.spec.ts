@@ -11,6 +11,7 @@ import {
 } from '@playwright/test'
 
 import {
+  API_HML,
   arrumarPlanosAtivos,
   autorizacaoDaSessao,
   garantirExercicio,
@@ -794,7 +795,7 @@ test.describe('A. Quem pode e o que cada tela da receita oferece', () => {
     }
 
     await page.goto('/financeiro/gerar-cobrancas')
-    await expect(campo(page, 'Competência (AAAA-MM)')).toBeVisible()
+    await expect(campo(page, 'Mês da cobrança')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Ver prévia' })).toBeVisible()
     await expect(
       page.getByRole('heading', {
@@ -1441,14 +1442,17 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     const vigia = vigiar(page)
     const a = exigirApoio()
     await entrarNoFinanceiro(page, 'tesoureiro')
-    await page.goto('/financeiro/gerar-cobrancas')
+    const autorizacao = await autorizacaoDaSessao(
+      page,
+      '/financeiro/gerar-cobrancas',
+    )
     await expect(
       page.getByRole('heading', { name: 'Gerar Cobranças', level: 1 }),
     ).toBeVisible()
     const formulario = page.locator('form').filter({
       has: page.getByRole('button', { name: 'Ver prévia' }),
     })
-    const competencia = campo(page, 'Competência (AAAA-MM)')
+    const competencia = campo(page, 'Mês da cobrança')
     const verPrevia = formulario.getByRole('button', { name: 'Ver prévia' })
     const painel = (c: string) =>
       page.locator('div.rounded-md.border').filter({
@@ -1473,55 +1477,32 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
       }
     }
 
-    // recusa 1: vazia e fora do formato (a tela barra, nem chega ao servidor)
+    // recusa 1: sem mês (a tela barra, nem chega ao servidor)
     await verPrevia.click()
     await expect(
-      formulario
-        .getByRole('alert')
-        .filter({ hasText: 'Use o formato AAAA-MM.' }),
+      formulario.getByRole('alert').filter({ hasText: 'Escolha o mês.' }),
     ).toHaveCount(1)
-    await competencia.fill('2026/10')
-    await verPrevia.click()
-    await expect(
-      formulario
-        .getByRole('alert')
-        .filter({ hasText: 'Use o formato AAAA-MM.' }),
-    ).toHaveCount(1)
-    await ver(page, info, 'competencia fora do formato: recusada')
+    await ver(page, info, 'sem escolher o mes: recusado')
 
-    // recusa 2: mês 13 (passa no formato, o servidor recusa)
-    await competencia.fill('2027-13')
-    const mesImpossivel = await disparar(
-      page,
-      chamada('POST', '/api/contribuicoes/gerar-cobrancas/'),
-      () => verPrevia.click(),
-    )
-    expect(mesImpossivel.status, resumo(mesImpossivel)).toBe(400)
-    await expect(
-      formulario
-        .getByRole('alert')
-        .filter({ hasText: 'Competência inválida - use o formato AAAA-MM.' }),
-    ).toHaveCount(1)
-    await ver(page, info, 'competencia 2027-13: recusada pelo servidor')
-
-    // recusa 3: competência de um ano distante (só se cobra do ano passado ao ano que vem)
-    await competencia.fill('1999-01')
-    const antiga = await disparar(
-      page,
-      chamada('POST', '/api/contribuicoes/gerar-cobrancas/'),
-      () => verPrevia.click(),
-    )
-    expect(antiga.status, resumo(antiga)).toBe(400)
-    await expect(
-      formulario.getByRole('alert').filter({
-        hasText:
-          /Competência 1999-01 fora do período aceito: use um mês de \d{4} a \d{4}\./,
-      }),
-    ).toHaveCount(1)
-    await ver(page, info, 'competencia de um ano distante: recusada')
+    // recusa 2: a lista só oferece mês de verdade e perto de hoje; quem mandar outro direto ao servidor é recusado
+    await expect(competencia.locator('option[value="1999-01"]')).toHaveCount(0)
+    for (const [mes, motivo] of [
+      ['2027-13', 'Competência inválida - use o formato AAAA-MM.'],
+      ['1999-01', 'Competência 1999-01 fora do período aceito'],
+    ] as const) {
+      const recusado = await page.request.post(
+        `${API_HML}/api/contribuicoes/gerar-cobrancas/`,
+        {
+          headers: { Authorization: autorizacao },
+          data: { competencia: mes, confirmar: false },
+        },
+      )
+      expect(recusado.status(), mes).toBe(400)
+      expect(await recusado.text()).toContain(motivo)
+    }
 
     // prévia da competência C1 (antes do reajuste): nada é gravado
-    await competencia.fill(C1)
+    await competencia.selectOption(C1)
     const previaDeC1 = await disparar(
       page,
       chamada('POST', '/api/contribuicoes/gerar-cobrancas/'),
@@ -1561,7 +1542,7 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     const outra = await page.context().newPage()
     const vigiaOutra = vigiar(outra)
     await outra.goto('/financeiro/gerar-cobrancas')
-    await campo(outra, 'Competência (AAAA-MM)').fill(C1)
+    await campo(outra, 'Mês da cobrança').selectOption(C1)
     await outra.getByRole('button', { name: 'Ver prévia' }).click()
     const confirmarOutra = outra.getByRole('button', {
       name: /^Confirmar geração de \d+ cobrança\(s\)$/,
@@ -1686,14 +1667,14 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     const gerar = form.getByRole('button', { name: 'Gerar cobrança em bloco' })
     const alerta = (texto: string) =>
       form.getByRole('alert').filter({ hasText: texto })
-    const mes = form.getByPlaceholder(/^Mês-gatilho/)
+    const mes = form.getByLabel('Primeiro mês do bloco')
     const escolherAssociadoEPlano = async () => {
       await escolher(seletorCom(form, 'Selecione o associado…'), a.bloco.nome)
       await escolher(seletorCom(form, 'Selecione o plano…'), PLANO)
     }
     const tentarGerar = (competencia: string) =>
       mes
-        .fill(competencia)
+        .selectOption(competencia)
         .then(() =>
           disparar(
             page,
@@ -1706,7 +1687,7 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     await gerar.click()
     await expect(alerta('Selecione o associado.')).toHaveCount(1)
     await expect(alerta('Selecione o plano.')).toHaveCount(1)
-    await expect(alerta('Use o formato AAAA-MM.')).toHaveCount(1)
+    await expect(alerta('Escolha o mês.')).toHaveCount(1)
     await ver(page, info, 'bloco vazio: recusado')
 
     // recusa 2: um mês que não é gatilho da campanha
@@ -1863,7 +1844,7 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     const formulario = page.locator('form').filter({
       has: page.getByRole('button', { name: 'Ver prévia' }),
     })
-    await campo(page, 'Competência (AAAA-MM)').fill(CB)
+    await campo(page, 'Mês da cobrança').selectOption(CB)
     await formulario.getByRole('button', { name: 'Ver prévia' }).click()
     const painel = page.locator('div.rounded-md.border').filter({
       hasText: `Prévia — competência ${CB}`,
