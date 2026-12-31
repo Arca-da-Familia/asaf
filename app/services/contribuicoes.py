@@ -5,11 +5,12 @@ crédito de associado. Reaproveita o `TituloFinanceiro`/`baixar_titulo` que já 
 v2.6/v3.0 - uma "Cobrança" é só um título "A Receber" que nasce em lote, nunca um conceito
 paralelo com sua própria baixa/estorno/auditoria."""
 import calendar
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Optional
 
 from fastapi import HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.auditoria import registrar_auditoria
@@ -20,6 +21,7 @@ from app.models.financeiro import (
     PlanoDeContribuicao, ReconhecimentoReceitaDiferida, TituloFinanceiro, ValorPlanoContribuicao,
 )
 from app.services import contabilidade
+from app.services.fuso import dia_em_belem, para_belem
 
 # v3.2 - status de arrolamento (catálogo `status_arrolamento`, v0.1/v0.2) que ainda geram
 # cobrança - "Desligado", "Licenciado" e "Suspenso (Estatuto)" não são cobrados enquanto durar a
@@ -30,6 +32,24 @@ STATUS_ELEGIVEIS_PARA_COBRANCA = {"Ativo - Em Dia", "Ativo - Inadimplente", "Em 
 # Título que já cobre os meses dele para a contribuição: qualquer um de um plano, menos o cancelado (o desligamento cancela o que não venceu; quem volta
 # é cobrado de novo). O renegociado cobre: a dívida passou para as parcelas, que ficam sem plano e por isso não contam aqui.
 COBRE_A_CONTRIBUICAO = (TituloFinanceiro.id_plano_contribuicao.isnot(None), TituloFinanceiro.status.is_distinct_from("Cancelado"))
+
+
+def mes_da_entrada(associado: Associado) -> str:
+    """ "AAAA-MM" do mês em que a pessoa entrou (dia de Belém): ninguém deve contribuição de mês anterior a ele. Sem data, o começo dos tempos."""
+    return para_belem(associado.data_admissao).strftime("%Y-%m") if associado.data_admissao else "0000-00"
+
+
+def exigir_entrada_sem_cobranca_anterior(db: Session, associado: Associado, entrada: date) -> None:
+    """A data de entrada não passa para depois de um mês já cobrado: a cobrança ficaria sem motivo."""
+    primeira = (
+        db.query(func.min(TituloFinanceiro.competencia))
+        .filter(TituloFinanceiro.id_associado == associado.id_associado, *COBRE_A_CONTRIBUICAO, TituloFinanceiro.competencia < f"{entrada:%Y-%m}").scalar()
+    )
+    if primeira:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Já existe cobrança de {_mes_ano_br(primeira)}, anterior a essa data de entrada. Confira a data; se ela estiver certa, cancele antes a cobrança no Financeiro.",
+        )
 
 
 def _mes_ano(competencia: str) -> tuple[int, int]:
@@ -197,6 +217,8 @@ def gerar_cobranca_bloco(
         raise HTTPException(status_code=400, detail=f"Associado com status '{associado.status_arrolamento}' não é elegível para cobrança.")
     if plano.categoria != associado.categoria:
         raise HTTPException(status_code=400, detail=f"O plano {plano.descricao} é da categoria {plano.categoria}, e este associado é da categoria {associado.categoria}.")
+    if competencia_inicio < mes_da_entrada(associado):
+        raise HTTPException(status_code=400, detail=f"Este associado entrou em {dia_em_belem(associado.data_admissao)}: ninguém é cobrado por mês anterior à entrada.")
     if meses_da_periodicidade(plano.periodicidade) != 1:
         # a conta abaixo é o valor do MÊS vezes os meses da campanha: o plano de vários meses já tem o valor próprio do período
         raise HTTPException(status_code=400, detail="O pagamento antecipado com desconto parte do valor mensal: escolha o plano mensal da categoria do associado.")
@@ -459,7 +481,8 @@ def gerar_cobrancas(
     O que não dá para cobrar vira AVISO na resposta (nunca some em silêncio): categoria com dois planos ativos da mesma periodicidade,
     periodicidade que o sistema não sabe cobrar, plano não mensal sem a conta de receita a reconhecer, plano sem valor cadastrado para o mês, e
     quem escolheu uma forma de pagamento que a categoria dele não tem, e o dependente cuja família não teve ninguém cobrado. O problema de um
-    plano nunca impede a cobrança dos outros."""
+    plano nunca impede a cobrança dos outros.
+    Quem entrou depois do mês gerado fica de fora (`total_antes_da_entrada`): o mês da entrada é o primeiro cobrado."""
     exigir_competencia_em_uso(competencia)
     data_referencia = data_vencimento_da_competencia(competencia, 1)  # só pra achar o valor vigente do mês
     planos = db.query(PlanoDeContribuicao).filter(PlanoDeContribuicao.ativo.is_(True)).order_by(PlanoDeContribuicao.id_plano).all()
@@ -534,7 +557,7 @@ def gerar_cobrancas(
     detalhes: list[dict] = []
     valor_total = Decimal("0")
     total_gerados = total_ja_existentes = total_dependentes_pulados = total_isentos_totais = total_cobertos_por_bloco = 0
-    total_com_plano_com_problema = 0
+    total_com_plano_com_problema = total_antes_da_entrada = 0
     sem_plano: dict[tuple[str, str], list[Associado]] = {}
     pulados: dict[int, tuple[Associado, int, int]] = {}  # dependente -> (ele, o titular que paga pela família, o plano)
 
@@ -553,6 +576,9 @@ def gerar_cobrancas(
             continue
         if associado.id_associado in cobertos_por_bloco:
             total_cobertos_por_bloco += 1
+            continue
+        if mes_da_entrada(associado) > competencia:
+            total_antes_da_entrada += 1
             continue
         if plano is None:
             # categoria sem plano nenhum (uma categoria que não contribui) segue sem cobrança e sem aviso, como sempre; o aviso é para quem
@@ -693,7 +719,7 @@ def gerar_cobrancas(
         "competencia": competencia, "confirmado": confirmar,
         "total_gerados": total_gerados, "total_ja_existentes": total_ja_existentes,
         "total_dependentes_pulados": total_dependentes_pulados, "total_isentos_totais": total_isentos_totais,
-        "total_cobertos_por_bloco": total_cobertos_por_bloco,
+        "total_cobertos_por_bloco": total_cobertos_por_bloco, "total_antes_da_entrada": total_antes_da_entrada,
         "valor_total": valor_total, "detalhes": detalhes, "avisos": avisos + avisos_da_receita, "associados_sem_plano": associados_sem_plano,
         "sem_cobranca": sem_cobranca, "receita_por_reconhecer": bool(avisos_da_receita),
         "reconhecimentos_receita_diferida": reconhecimentos_receita_diferida,

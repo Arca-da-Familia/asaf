@@ -2,6 +2,21 @@
 
 Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão está no `PLANO_PROJETO.md`.
 
+## v9.6x: entrada em uso
+
+- Cada conta financeira recebe, uma vez só, o saldo inicial: o dinheiro que ela já tinha quando os lançamentos começaram. Ele não conta como receita nem despesa, e o saldo e o fechamento do mês passam a bater com o extrato do banco.
+- O cadastro, a ficha e a planilha de importação aceitam a data de entrada de quem já era associado; a correção fica na Auditoria.
+- Ninguém é cobrado por mês anterior à sua entrada, mesmo quando a cobrança de um mês passado é gerada.
+- Na importação, a categoria que não existe e a data errada aparecem na linha antes de gravar; "EFETIVO" e "efetivo" são aceitos.
+
+## v9.6t, 31/12/2026: cargos e mandatos
+
+- Só o Presidente e o 1º Secretário em exercício registram e encerram mandatos (o 2º Secretário, quando não há 1º), e ninguém registra o próprio.
+- A Presidência nunca fica vaga: o mandato do Presidente só se encerra dizendo, no mesmo ato, quem assume.
+- Quem tem cargo na Diretoria ou no Conselho Fiscal só usa o sistema com o segundo passo do login cadastrado.
+- Antes de registrar um mandato que passa a outra pessoa o poder de registrar, a tela avisa, diz se ela já tem acesso e mostra a ordem certa.
+- Cinco tentativas erradas de entrar bloqueiam a conta por 15 minutos.
+
 ## Correção do dinheiro e da cobrança, 31/12/2026
 
 - Cada lançamento entra no exercício do ano da data dele. Na virada do ano, o que termina e o seguinte ficam abertos juntos.
@@ -11,6 +26,21 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - A saída registrada só aceita nota e comprovante enviados, e o mesmo envio repetido não é lançado duas vezes.
 - Gerar cobranças diz quem ficou sem cobrança e por quê, e o problema de um plano não impede a cobrança dos outros.
 - Quem é readmitido volta a ser cobrado pelo resto do período, sem perder o que já tinha pago; a parcela de uma negociação paga também vira receita.
+
+## Dinheiro dos eventos, 31/12/2026
+
+- Cancelar uma inscrição que não foi paga encerra a cobrança; se a pessoa já pagou, a secretaria vê um aviso com o valor para tratar com a tesouraria.
+- Quando o evento é cancelado, as cobranças em aberto são encerradas; se ele voltar, elas voltam.
+- A isenção concedida depois da inscrição muda a cobrança que ainda não foi paga, e a tela diz o valor novo.
+- Cada pagamento gera no máximo uma devolução; se o pagamento for estornado, a devolução é ajustada ou cancelada junto.
+- Na inscrição pelo site, o preço e a isenção de associado não valem: para usá-los, o associado se inscreve pelo painel ou com a secretaria.
+- A nova edição de um evento pago já nasce com a cobrança da anterior, e a tela lembra de conferir o preço.
+- O percentual padrão de devolução fica em Regras do sistema e só aceita de 0 a 100, com vírgula ou ponto.
+- O percentual de devolução de cada espaço também só aceita de 0 a 100.
+- Quem sai da lista de espera e ocupa a vaga de um evento pago recebe a cobrança da inscrição nessa hora.
+- Devolução que a ASAF ainda não pagou não conta mais como dívida do associado: não tira o voto nem muda a credencial.
+- O fechamento do evento conta tudo o que entrou e saiu das inscrições dele, com ou sem centro de custo, e é refeito se a tesouraria registrar algo depois.
+- A cobrança da inscrição mostra o número dela, para achar mais rápido.
 
 ## Rotinas, lembretes e Pix, 31/12/2026
 

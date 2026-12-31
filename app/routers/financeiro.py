@@ -42,10 +42,10 @@ from app.schemas.financeiro import (
     AplicarCreditoRequest, CampanhaDescontoAntecipadoCriar, CentroDeCustoCriar, ContaFinanceiraCriar,
     EstornoCriar, ExercicioAbrir, GerarCobrancaBlocoRequest, GerarCobrancasRequest, IsencaoCriar,
     NegociacaoDividaCriar, PlanoContaCriar, PlanoDeContribuicaoCriar, ReajusteCriar, FornecedorCriar,
-    TituloCriar, BaixarTitulo, SaidaRegistrar, TransferenciaCriar,
+    TituloCriar, BaixarTitulo, SaidaRegistrar, SaldoInicialCriar, TransferenciaCriar,
 )
 from app.security import exigir_alguma_permissao, exigir_permissao
-from app.services import armazenamento, auditoria_financeira, cpf_protegido, conciliacao, contabilidade, contribuicoes, estorno, lancamento_tardio, negociacao, pix as pix_service
+from app.services import armazenamento, auditoria_financeira, cpf_protegido, conciliacao, contabilidade, contribuicoes, estorno, lancamento_tardio, negociacao, pix as pix_service, saldo_inicial
 from app.services.busca import numero_que_cabe_no_banco
 from app.services.categoria_associado import recalcular_categoria_associado
 from app.services.formato import reais
@@ -302,6 +302,7 @@ def alternar_centro_custo(id_centro_custo: int, ativo: bool, request: Request, d
 def listar_contas_financeiras(db: Session = Depends(get_db), _usuario=Depends(_permissao_leitura_financeira)):
     contas_financeiras = db.query(ContaFinanceira).order_by(ContaFinanceira.id_conta_financeira).all()
     planos = {c.id_conta: c for c in db.query(PlanoDeContas).all()}
+    saldos_iniciais = saldo_inicial.por_conta(db)
     resultado = []
     for cf in contas_financeiras:
         plano = planos.get(cf.id_conta)
@@ -314,6 +315,7 @@ def listar_contas_financeiras(db: Session = Depends(get_db), _usuario=Depends(_p
             "banco": cf.banco, "agencia": cf.agencia, "numero_conta": cf.numero_conta,
             "ativo": cf.ativo,
             "saldo": contabilidade.saldo_conta(db, cf.id_conta),
+            "saldo_inicial": saldos_iniciais.get(cf.id_conta),
         })
     return resultado
 
@@ -341,6 +343,18 @@ def cadastrar_conta_financeira(dados: ContaFinanceiraCriar, request: Request, db
         ip_origem=_ip_origem(request),
     )
     return {"mensagem": "Conta financeira cadastrada.", "id_conta_financeira": nova.id_conta_financeira}
+
+
+@router.post("/api/contas-financeiras/{id_conta_financeira}/saldo-inicial", summary="Lançar o saldo inicial de uma Conta Financeira (uma vez por conta)")
+def lancar_saldo_inicial(id_conta_financeira: int, dados: SaldoInicialCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
+    lancamento = saldo_inicial.lancar(db, id_conta_financeira=id_conta_financeira, id_usuario=usuario.id_usuario, **dados.model_dump())
+    registrar_auditoria(
+        db, usuario, "contas_financeiras", "SALDO_INICIAL", id_registro_afetado=id_conta_financeira,
+        dados_depois={**dados.model_dump(), "id_lancamento": lancamento.id_lancamento, "numero_sequencial": lancamento.numero_sequencial},
+        ip_origem=_ip_origem(request), confirmar=False,
+    )
+    db.commit()
+    return {"mensagem": "Saldo inicial lançado.", "id_lancamento": lancamento.id_lancamento, "numero_sequencial": lancamento.numero_sequencial}
 
 
 # ==========================================
@@ -915,7 +929,7 @@ def estornar_lancamento_endpoint(id_lancamento: int, dados: EstornoCriar, reques
     estorno motivado (novo lançamento com cada partida invertida, mesmo valor) + o lançamento
     original marcado `estornado`, nunca removido - ambos ficam visíveis no razão contábil. O que nasceu do lançamento (crédito, receita reconhecida,
     doação) é desfeito junto, conforme a origem dele: app/services/estorno.py."""
-    original, lancado, desfeito = estorno.estornar(db, id_lancamento=id_lancamento, motivo=dados.motivo, id_usuario=usuario.id_usuario)
+    original, lancado, desfeito = estorno.estornar(db, id_lancamento=id_lancamento, motivo=dados.motivo, id_usuario=usuario.id_usuario, ip_origem=_ip_origem(request))
     registrar_auditoria(
         db, usuario, "lancamentos_contabeis", "ESTORNO", id_registro_afetado=original.id_lancamento,
         dados_antes={"estornado": False},

@@ -207,12 +207,14 @@ def criar_lancamento(
     return lancamento
 
 
-def estornar_lancamento(db: Session, *, original: LancamentoContabil, motivo: str, id_usuario: Optional[int] = None) -> LancamentoContabil:
+def estornar_lancamento(
+    db: Session, *, original: LancamentoContabil, motivo: str, id_usuario: Optional[int] = None, data_competencia: Optional[datetime] = None,
+) -> LancamentoContabil:
     """Imutabilidade: o lançamento original nunca é editado nem apagado. A correção é um novo
     lançamento com cada partida invertida (débito vira crédito e vice-versa, mesmo valor) - o
     original só ganha a marca `estornado`/`motivo_estorno`/`id_lancamento_estorno`, permanece
     visível e consultável para sempre. O estorno entra na data de HOJE (e no exercício de hoje): o período do original, talvez já fechado e conferido,
-    não é reescrito."""
+    não é reescrito. `data_competencia` muda essa data (só o saldo inicial usa: app/services/estorno.py)."""
     if original.estornado:
         raise HTTPException(status_code=400, detail="Este lançamento já foi estornado.")
     partidas_invertidas = [
@@ -223,7 +225,7 @@ def estornar_lancamento(db: Session, *, original: LancamentoContabil, motivo: st
         db,
         historico=f"Estorno do lançamento #{original.numero_sequencial}: {motivo}",
         tipo_origem="ESTORNO", partidas=partidas_invertidas,
-        id_titulo=original.id_titulo, id_usuario=id_usuario,
+        id_titulo=original.id_titulo, id_usuario=id_usuario, data_competencia=data_competencia,
     )
     original.estornado = True
     original.motivo_estorno = motivo

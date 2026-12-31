@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import { validarCpf } from '@/lib/cpf'
+import { hojeParaCampoDeData } from '@/lib/atendimentos'
 import { paraUtcIso } from '@/lib/datas'
 import { lerValorEmReais } from '@/lib/valores'
 
@@ -18,6 +19,15 @@ const inteiroPositivoOpcional = z.preprocess(
   z.coerce.number().int().positive().optional(),
 )
 const textoOpcional = z.preprocess(emBrancoVira, z.string().optional())
+// data do campo de data (aaaa-mm-dd), que se compara como texto
+const naoNoFuturo = (dia: string) => dia <= hojeParaCampoDeData()
+const dataDeEntrada = z.preprocess(
+  emBrancoVira,
+  z
+    .string()
+    .refine(naoNoFuturo, 'A data de entrada não pode estar no futuro.')
+    .optional(),
+)
 
 // v0.2.8 — schemas Zod compartilhados entre formulário (validação de entrada) e contrato de
 // API (validação da resposta em lib/api.ts). O objetivo: se o backend mudar/remover um campo,
@@ -54,6 +64,7 @@ export const associadoMasterSchema = z.object({
   cidade: z.string().min(1, 'Informe a cidade.'),
   estado: z.string().length(2, 'UF com 2 letras.'),
   data_nascimento: textoOpcional,
+  data_admissao: dataDeEntrada,
   estado_civil: z.string().optional(),
   profissao: z.string().optional(),
   naturalidade: z.string().optional(),
@@ -82,6 +93,7 @@ export const associadoEditarSchema = z.object({
   cidade: z.string().min(1, 'Informe a cidade.'),
   estado: z.string().length(2, 'UF com 2 letras.'),
   data_nascimento: textoOpcional,
+  data_admissao: dataDeEntrada,
   estado_civil: z.string().optional(),
   profissao: z.string().optional(),
   naturalidade: z.string().optional(),
@@ -288,6 +300,17 @@ export const mandatoCriarSchema = z.object({
 export const mandatoEncerrarSchema = z.object({
   motivo: z.enum(['Renúncia', 'Destituição', 'Impedimento temporário']),
   referencia_ato: z.string().optional(),
+  // v9.6t - só no mandato do Presidente: a Presidência nunca fica vaga, quem assume entra no mesmo ato.
+  quem_assume: z
+    .object({
+      forma: z.enum(['INTERINO', 'ELEITO']),
+      id_associado: z.coerce
+        .number()
+        .int({ message: 'Selecione quem assume a Presidência.' })
+        .min(1, 'Selecione quem assume a Presidência.'),
+      data_fim_previsto: textoOpcional,
+    })
+    .optional(),
 })
 
 // Usado por "Declarar conflito de interesse" (pages/Mandatos.tsx, v2.5.5).
@@ -676,6 +699,23 @@ export const negociacaoDividaCriarSchema = z.object({
 
 // Usado por "Razão Contábil" (pages/RazaoContabil.tsx, v2.5.10) - o backend também recusa
 // motivo com menos de 5 caracteres e lançamento já estornado (mensagem real é mostrada).
+export const saldoInicialSchema = z.object({
+  valor: z
+    .string()
+    .refine(
+      (v) => lerValorEmReais(v) !== null,
+      'Informe o saldo da conta, maior que zero (ex.: 1.250,40).',
+    ),
+  data: z
+    .string()
+    .min(1, 'Informe a data.')
+    .refine(naoNoFuturo, 'A data não pode estar no futuro.'),
+  id_conta_patrimonio: z.coerce
+    .number()
+    .positive({ message: 'Escolha a conta de patrimônio.' }),
+  origem: z.string().trim().min(3, 'Diga de onde vem este valor.').max(200),
+})
+
 export const estornoCriarSchema = z.object({
   motivo: z.string().min(5, 'Informe o motivo (mínimo 5 caracteres).'),
 })

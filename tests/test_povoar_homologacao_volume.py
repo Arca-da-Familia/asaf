@@ -36,6 +36,8 @@ MOTORISTA = textwrap.dedent(
     with SessaoLocal() as db, TestClient(app) as client:
         # a mesma ordem da homologação (v9.6s): o segundo passo é desligado ANTES de preencher, porque o servidor o cobra em toda rota
         ph._nome_do_banco = lambda _db: "asaf_hml"  # o SQLite descartável faz de conta que é o banco de teste
+        import app.security as seguranca
+        seguranca._nome_do_banco = lambda _db: "asaf_hml"  # v9.6t: e o servidor também o reconhece (a dispensa do segundo passo de quem tem cargo)
         ph.desligar_segundo_passo_do_ambiente_de_teste(db)
         ph.popular(client, db, admin_senha="Senha-De-Teste-Do-Volume-1", escrever=lambda *_: None)
         resultado = pv.povoar(client, db, escrever=saidas.append)
@@ -63,6 +65,9 @@ MOTORISTA = textwrap.dedent(
             "eventos_remarcados": contagem("select count(*) from eventos where status = 'Programado' and data_hora_inicio_anterior is not null"),
             "eventos_realizados": contagem("select count(*) from eventos where status = 'Realizado'"),
             "inscricoes": contagem("select count(*) from inscricoes"),
+            "evento_pago": [list(linha) for linha in db.execute(text(
+                "select tipo_titulo, status, cast(valor_original as integer), count(*) from titulos_financeiros where descricao like '%Jantar beneficente de teste%' "
+                "group by 1, 2, 3 order by 1, 2, 3"))],
             "reservas": contagem("select count(*) from reservas_espaco"),
             "semestrais": contagem("select count(*) from associados where periodicidade_contribuicao = 'Semestral'"),
             "planos_semestrais": contagem("select count(*) from planos_contribuicao where periodicidade = 'Semestral' and ativo"),
@@ -105,8 +110,10 @@ def test_o_que_foi_criado_bate_com_o_prometido(execucao):
     assert r["fornecedores"] == 3 and r["doacoes"] == 5, "4 do painel (3 em dinheiro + 1 em bens) + 1 confirmada a partir de uma doação do site"
     assert (r["intencoes_pendentes"], r["intencoes_confirmadas"], r["intencoes_nao_localizadas"]) == (1, 1, 1), "uma doação do site em cada situação (v5.6a)"
     assert r["atas"] >= 2 and r["atas_assinadas"] >= 1
-    assert r["projetos"] >= 3 + 2 and r["eventos"] >= 3 + 3 + 4 and r["inscricoes"] >= 30
+    assert r["projetos"] >= 3 + 2 and r["eventos"] >= 3 + 3 + 4 + 1 and r["inscricoes"] >= 30
     assert (r["eventos_cancelados"], r["eventos_adiados"], r["eventos_remarcados"], r["eventos_realizados"]) == (1, 1, 1, 1), "um evento de teste em cada situação (v5.5d)"
+    # o evento pago: a devolução de metade a pagar, a cobrança trocada pela isenção (a antiga encerrada), quem deve e quem pagou
+    assert r["evento_pago"] == [["A Pagar", "Pendente", 40, 1], ["A Receber", "Cancelado", 80, 1], ["A Receber", "Pago", 80, 3], ["A Receber", "Pendente", 40, 1], ["A Receber", "Pendente", 80, 1]]
     assert r["reservas"] == 3
     # v9.6a - o plano semestral (com a conta de receita a reconhecer) e 6 associados que pagam semestral, cobrados na cobrança do próximo mês
     assert r["planos_semestrais"] == 1 and r["semestrais"] == 6

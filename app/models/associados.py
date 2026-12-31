@@ -5,6 +5,7 @@ from sqlalchemy.ext.associationproxy import association_proxy
 
 from app.database import Base
 from app.models.pessoas import Pessoa
+from app.services.fuso import ao_meio_dia, hoje_em_belem
 
 class Associado(Base):
     """v1.0 (FASE 1) - dado pessoal (nome/CPF/contato/nascimento/etc.) mora em `Pessoa`, nunca
@@ -31,7 +32,8 @@ class Associado(Base):
     periodicidade_contribuicao = Column(String, nullable=False, default="Mensal", server_default="Mensal")
     status_arrolamento = Column(String, default="Ativo - Em Dia")
     observacoes_gerenciais = Column(String, nullable=True)
-    data_admissao = Column(DateTime, default=datetime.utcnow)
+    # a data de entrada na associação: a informada no cadastro ou na planilha; sem ela, o dia do cadastro
+    data_admissao = Column(DateTime, default=lambda: ao_meio_dia(hoje_em_belem()))
     id_usuario = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)
     # v1.2 - matrícula é número sequencial voltado pro humano (carteirinha, ofício, ata), nunca
     # o PK interno - atribuída na efetivação (ficha master direta ou filiação aprovada).

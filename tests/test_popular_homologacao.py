@@ -34,6 +34,8 @@ MOTORISTA = textwrap.dedent(
         presidente_exigia = lambda: db.execute(text("select exige_mfa from niveis_acesso where nome_nivel = 'Presidente'")).scalar()
         antes, presidente_antes = niveis_com_mfa(), presidente_exigia()
         ph._nome_do_banco = lambda _db: "asaf_hml"  # o SQLite descartável faz de conta que é o banco de teste
+        import app.security as seguranca
+        seguranca._nome_do_banco = lambda _db: "asaf_hml"  # v9.6t: e o servidor também o reconhece (a dispensa do segundo passo de quem tem cargo)
         afetados = ph.desligar_segundo_passo_do_ambiente_de_teste(db)
         resultado = ph.popular(client, db, admin_senha="Senha-De-Teste-Do-Roteiro-1", escrever=saidas.append,
                                senhas={{"secretario": "Secretaria-Senha-Do-Cofre-77", "tesoureiro": "Tesouraria-Senha-Do-Cofre-88",
@@ -87,7 +89,7 @@ def execucao(tmp_path_factory):
 def test_todas_as_areas_sao_criadas_sem_nenhuma_falha(execucao):
     dados, _ = execucao
     assert dados["resultado"]["falhas"] == [], dados["resultado"]["falhas"]
-    assert len(dados["resultado"]["feito"]) == 10  # v7.0d: + o relatório de impacto do atendimento social aprovado
+    assert len(dados["resultado"]["feito"]) == 11  # v9.6t: + a posse do Presidente e do 2º Secretário, registrada pelo 1º Secretário
 
 
 def test_o_que_foi_criado_bate_com_o_prometido(execucao):

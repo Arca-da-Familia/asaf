@@ -2,7 +2,7 @@
 hora de Belém: Parauapebas fica em America/Belem (UTC-3, sem horário de verão desde 2019). Este módulo é o único lugar que faz essa conversão para texto.
 
 Se o banco de fusos do sistema operacional faltar (imagem mínima), cai no deslocamento fixo de -3 horas: vale para qualquer data de 2019 em diante."""
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 try:
@@ -18,6 +18,15 @@ def para_belem(momento_utc: datetime) -> datetime:
     if momento_utc.tzinfo is None:
         momento_utc = momento_utc.replace(tzinfo=timezone.utc)
     return momento_utc.astimezone(FUSO_ASAF)
+
+
+def hoje_em_belem() -> date:
+    return para_belem(datetime.utcnow()).date()
+
+
+def ao_meio_dia(dia: date) -> datetime:
+    """O dia guardado numa coluna de data e hora: ao meio-dia ele é o mesmo dia em UTC e em Belém, para quem lê de um jeito ou do outro."""
+    return datetime.combine(dia, time(12))
 
 
 def dia_e_hora_em_belem(momento_utc: datetime) -> str:

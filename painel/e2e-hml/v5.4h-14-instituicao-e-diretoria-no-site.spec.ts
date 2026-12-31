@@ -22,7 +22,12 @@ const FACEBOOK = 'https://www.facebook.com/asaf.teste'
 // o que o Estatuto traz (o site mostra isto quando a Instituição não tem o dado)
 const FIXOS = ['17.631.942/0001-70', '(94) 98412-0703', 'asaf@asaf.org.br']
 
-type Dirigente = { orgao_codigo: string; cargo: string; nome: string }
+type Dirigente = {
+  orgao_codigo: string
+  cargo: string
+  nome: string
+  foto: Record<string, unknown> | null
+}
 
 const limpo = (texto: string) => texto.replace(/\s+/g, ' ')
 
@@ -149,11 +154,18 @@ test('a Diretoria do site lista todos os mandatos vigentes do sistema, por órg�
         'cargo_codigo',
         'data_fim_previsto',
         'data_inicio',
+        'foto',
         'nome',
         'orgao',
         'orgao_codigo',
       ].sort(),
     )
+    // v5.7c: a foto é só a de quem autorizou; dela saem o endereço, o tamanho e o texto alternativo, nunca o termo nem quem enviou
+    if (d.foto) {
+      expect(Object.keys(d.foto).sort()).toEqual(
+        ['alt', 'altura', 'arquivo', 'id_foto', 'largura', 'sha256'].sort(),
+      )
+    }
   }
   expect(vigia.problemas()).toEqual([])
 })

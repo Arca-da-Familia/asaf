@@ -122,6 +122,7 @@ const conta = (
   numero_conta: null,
   ativo,
   saldo,
+  saldo_inicial: null,
 })
 
 function guardarAberturas(vezesPorRota: Record<string, number>) {
