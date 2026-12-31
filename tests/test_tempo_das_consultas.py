@@ -26,6 +26,7 @@ from app.models.financeiro import ContaFinanceira, Exercicio, Fornecedor, Lancam
 from app.models.mandatos import DeclaracaoConflitoInteresse, Mandato
 from app.services import compras, contabilidade
 from app.services.mandatos import mandatos_vigentes_do_associado
+from tests.apoio_mandatos import com_segundo_passo
 from tests.test_documentos_institucionais import _usuario
 
 MILHOES = Decimal("70000000")  # faixas de valor que nenhum outro teste usa
@@ -295,6 +296,7 @@ def test_as_consultas_das_pendencias_nao_crescem_com_os_pedidos(client, cenario,
     c.criados.insert(c.criados.index(associado), associado.pessoa)
     c.novo(Mandato(id_associado=associado.id_associado, orgao_codigo="TEMPO", cargo_codigo=c.cargo_a, data_inicio=c.agora - timedelta(days=1),
                    data_fim_previsto=c.agora + timedelta(days=1)))
+    com_segundo_passo(db, associado.id_associado)  # v9.6t: quem tem cargo em vigor só entra com a verificação em duas etapas
     c.faixa(0, 1000, c.cargo_a)
     c.faixa(2000, 3000, c.cargo_b)
 
