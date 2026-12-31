@@ -13,7 +13,7 @@ As promessas que estes testes travam:
   6. quem só audita (`financeiro_auditar`, o Conselho Fiscal) não lista nem aprova.
 
 O banco dos testes é um só para a suíte inteira: os pedidos daqui moram em 2072 (a data é mudada direto no banco) e cada teste filtra pela
-própria marca na busca. As faixas de alçada daqui (711 a 764 e 1751 a 1759); os anos são 2072 e 2073 não cruzam as de nenhum outro teste."""
+própria marca na busca. As faixas de alçada daqui (711 a 769 e 1751 a 1759); os anos são 2072 e 2073 não cruzam as de nenhum outro teste."""
 import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -22,6 +22,7 @@ import pytest
 
 from app.models.associados import Associado
 from app.models.compras import DelegacaoAprovacao, SolicitacaoCompra
+from app.routers import financeiro as financeiro_router
 from app.services import compras as compras_service
 from tests.apoio_mandatos import liberar_cargo
 from tests.test_compras import _criar_alcada, _criar_conta, _criar_fornecedor, _criar_solicitacao, _criar_usuario_com_mandato
@@ -33,7 +34,7 @@ CHAVES_DE_ANTES = {
     "id_usuario_solicitante", "motivo_reprovacao", "id_titulo_gerado", "data_solicitacao",
 }
 CHAVES_NOVAS = {
-    "nome_solicitante", "cargo_solicitante", "fornecedor", "etapa", "aprovacoes", "exigidas", "alcada", "posso_aprovar", "faltam_cotacoes", "cotacoes", "titulo",
+    "nome_solicitante", "cargo_solicitante", "fornecedor", "etapa", "aprovacoes", "exigidas", "alcada", "posso_aprovar", "faltam_cotacoes", "cotacoes", "titulo", "falta_quem_assine",
 }
 
 
@@ -452,3 +453,21 @@ def test_lixo_nos_filtros_nao_quebra_nada(client, auth_headers):
     assert r.status_code == 200 and r.json()["itens"] == []
     # a tabela continua lá
     assert client.get(ROTA, headers=auth_headers).status_code == 200
+
+
+def test_quem_nao_tem_nome_cadastrado_aparece_sem_o_email(client, auth_headers, db, monkeypatch):
+    """A conta de acesso sem associado não tem nome: a tela diz isso, e o e-mail da pessoa não vai para lugar nenhum de Compras nem da Visão geral."""
+    conta, marca = _criar_conta(client, auth_headers, f"4.1.6.{uuid.uuid4().hex[:8]}", "Despesa"), _marca()
+    _criar_alcada(client, auth_headers, ["TESOUREIRO"], valor_minimo=765, valor_maximo=769)
+    _, tesoureiro = _criar_usuario_com_mandato(client, auth_headers, "TESOUREIRO")
+    id_pedido = _pedido(client, _usuario(db, "financeiro"), conta, marca, 767)
+    sem_nome = "Usuário sem nome cadastrado"
+
+    item = next(i for i in _lista(client, tesoureiro) if i["id_solicitacao"] == id_pedido)
+    assert (item["nome_solicitante"], item["cargo_solicitante"]) == (sem_nome, None)
+    quadro = _quadro(client, tesoureiro, mes=datetime.utcnow().strftime("%Y-%m"))
+    assert {"id_usuario": item["id_usuario_solicitante"], "nome": sem_nome} in quadro["solicitantes"]
+    assert not [s["nome"] for s in quadro["solicitantes"] if "@" in s["nome"]]
+    monkeypatch.setattr(financeiro_router, "_MAXIMO_DE_COMPRAS_NA_VISAO_GERAL", 100_000)  # o banco dos testes é um só
+    geral = client.get("/api/financeiro/pendencias", headers=tesoureiro).json()["compras_para_aprovar"]["itens"]
+    assert [i["solicitante"] for i in geral if i["id_solicitacao"] == id_pedido] == [sem_nome]
