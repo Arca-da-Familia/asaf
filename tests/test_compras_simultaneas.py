@@ -2,14 +2,17 @@
 Uma compra vira no máximo um título a pagar e termina com uma decisão só; e o que sai do mesmo centro de custo restrito (compras e
 remanejamentos) não passa, junto, do saldo dele. Roda no `validar-postgres.yml`; no SQLite, é pulado.
 
-As faixas daqui: 585 a 640 (nenhum outro teste usa)."""
+As faixas daqui: 585 a 634 (nenhum outro teste usa)."""
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.database import engine
+from app.main import app
 from app.models.compras import AprovacaoCompra, SolicitacaoCompra
-from app.models.financeiro import TituloFinanceiro
+from app.models.financeiro import CentroDeCusto, TituloFinanceiro
 from tests.test_cargos_simultaneos_v96t import _ao_mesmo_tempo
 from tests.test_compras import _criar_alcada, _criar_conta, _criar_solicitacao, _criar_usuario_com_mandato
 from tests.test_doacoes import _criar_centro_custo, _criar_conta as _criar_conta_de_doacao, _marcar_restrito
@@ -128,23 +131,38 @@ def test_duas_compras_ao_mesmo_tempo_nao_passam_do_saldo_do_centro_restrito(clie
         assert _saldo(client, auth_headers, centro) == 1000 - (625 if respostas[0].status_code == 200 else 626)
 
 
-@pytest.mark.parametrize("o_outro", ["uma compra", "outro remanejamento"])
-def test_o_remanejamento_ao_mesmo_tempo_nao_passa_do_saldo_da_origem(client, auth_headers, quem_assina, exercicio_financeiro_aberto, o_outro):
-    conta, tesoureiro, presidente = quem_assina
-    if o_outro == "uma compra":
-        _criar_alcada(client, auth_headers, ["TESOUREIRO", "PRESIDENTE"], valor_minimo=635, valor_maximo=640)
+def test_dois_remanejamentos_ao_mesmo_tempo_nao_passam_do_saldo_da_origem(client, auth_headers, quem_assina, exercicio_financeiro_aberto):
+    _conta, tesoureiro, presidente = quem_assina
     receita, caixa = (_criar_conta_de_doacao(client, auth_headers, tipo) for tipo in ("Receita", "Ativo"))
     destino = _criar_centro_custo(client, auth_headers)
     for _volta in range(VOLTAS):
         centro = _centro_com_saldo(client, auth_headers, receita, caixa)
-        if o_outro == "uma compra":
-            outro = _aprovar(_pedir_do_centro(client, auth_headers, conta, centro, 636), presidente)
-        else:
-            outro = _remanejar(presidente, centro, destino, 636)
-        respostas = _ao_mesmo_tempo(_remanejar(tesoureiro, centro, destino, 600), outro)
+        respostas = _ao_mesmo_tempo(_remanejar(tesoureiro, centro, destino, 600), _remanejar(presidente, centro, destino, 636))
         assert sorted(r.status_code for r in respostas) == [200, 400], [r.text for r in respostas]
         assert "insuficiente" in next(r for r in respostas if r.status_code == 400).json()["detail"]
         assert _saldo(client, auth_headers, centro) == 1000 - (600 if respostas[0].status_code == 200 else 636)
+
+
+def test_o_remanejamento_espera_a_compra_que_esta_sendo_aprovada_no_mesmo_centro(client, auth_headers, db, quem_assina, exercicio_financeiro_aberto):
+    """A ordem fixa: a compra já travou o centro e ainda não terminou de gravar. O remanejamento espera, e só então lê o saldo (e é recusado)."""
+    conta, tesoureiro, _presidente = quem_assina
+    receita, caixa = (_criar_conta_de_doacao(client, auth_headers, tipo) for tipo in ("Receita", "Ativo"))
+    centro, destino = _centro_com_saldo(client, auth_headers, receita, caixa), _criar_centro_custo(client, auth_headers)
+    pedido = _pedir_do_centro(client, auth_headers, conta, centro, 636)
+
+    db.query(CentroDeCusto).filter(CentroDeCusto.id_centro_custo == centro).with_for_update().one()
+    db.get(SolicitacaoCompra, pedido).status = "Aprovada"
+    db.flush()
+    with ThreadPoolExecutor(max_workers=1) as fila:
+        remanejamento = fila.submit(_remanejar(tesoureiro, centro, destino, 600), TestClient(app))
+        try:
+            with pytest.raises(TimeoutError):
+                remanejamento.result(timeout=3)
+        finally:
+            db.commit()  # a compra termina
+        r = remanejamento.result(timeout=30)
+    assert r.status_code == 400 and "insuficiente" in r.json()["detail"], r.text
+    assert _saldo(client, auth_headers, centro) == 1000 - 636
 
 
 def test_dois_remanejamentos_em_sentidos_contrarios_ao_mesmo_tempo_passam_os_dois(client, auth_headers, quem_assina, exercicio_financeiro_aberto):
