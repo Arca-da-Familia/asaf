@@ -12,6 +12,14 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - Gerar cobranças diz quem ficou sem cobrança e por quê, e o problema de um plano não impede a cobrança dos outros.
 - Quem é readmitido volta a ser cobrado pelo resto do período, sem perder o que já tinha pago; a parcela de uma negociação paga também vira receita.
 
+## Rotinas, lembretes e Pix, 31/12/2026
+
+- O lembrete de vencimento que não saiu no dia é enviado na rodada seguinte, uma vez só, e o texto só diz o que vale para aquela pessoa.
+- Quando a conta de e-mail falha, a rotina para e avisa, em vez de seguir como se tivesse enviado.
+- Todo dia o sistema confere se a cobrança do mês saiu para todos e avisa quem cuida das rotinas se faltou alguém.
+- O código Pix das cobranças e das doações segue à risca o padrão do Banco Central.
+- Antes de enviar e-mails, a rotina confere se o link "não quero mais receber" funciona; se não funcionar, nada é enviado.
+
 ## v9.6u, 30/12/2026: componentes atualizados e histórico do encarregado
 
 - No histórico do encarregado de dados, o ato que foi trocado por outro aparece como "Substituído", com a etiqueta certa.
