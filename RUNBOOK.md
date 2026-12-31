@@ -157,8 +157,9 @@ O que cada passo vermelho da **Tarefa Diária** pede:
   segredo que assina o link de descadastro; "a API não reconhece o link de descadastro": a chave do cofre é diferente da que está no Container App: ponha
   no cofre a chave que a API já usa, sem gerar uma nova (gerar outra, seção 7, tira todos do sistema); "não consegui perguntar à API" ou "a API respondeu"
   com um número: a API estava fora do ar ou com erro. Em todos esses casos nenhum e-mail saiu; vale também para o passo dos e-mails do mural na Tarefa Periódica. Nada se perde se for resolvido em até 2 dias: a rodada seguinte manda o que faltou.
-- **Conferir se a cobrança do mês saiu**: a rotina do dia 1 não rodou, ou deixou alguém de fora e o cadastro já foi acertado. Rode a **Tarefa Mensal** à mão (Run workflow) ou gere a cobrança
-  pela tela do Financeiro; repetir não cobra em dobro. O passo fica vermelho todo dia até a cobrança sair.
+- **Conferir se a cobrança do mês saiu**: a rotina do dia 1 não rodou, ou a última geração do mês deixou alguém de fora. "N associado(s) a cobrar": rode a **Tarefa
+  Mensal** à mão (Run workflow) ou gere a cobrança pela tela do Financeiro; repetir não cobra em dobro. "N associado(s) sem cobrança": o cadastro não deixa
+  cobrar; a prévia de **Gerar cobranças** diz quem são e por quê; acerte e gere de novo. O passo fica vermelho todo dia até a cobrança sair para todos.
 
 Uma rotina vermelha não para o sistema: abra a execução, leia o erro e, se não for passageiro (rede, Azure), corrija pelo caminho normal (homologação
 primeiro).
@@ -254,3 +255,75 @@ associados raramente estão todos clicando no mesmo instante; o que custa é a A
 é o maior degrau: o B2s só entra se a revisão trimestral mostrar que o B1ms não dá conta (seção 11.1), e ela avisa antes. Até 500 associados com o banco
 B1ms, a conta fica dentro do teto de US$ 100/mês da FASE 8; com o B2s, passa dele, e é decisão da Diretoria. Os pedidos à API (cota grátis de 2 milhões por
 mês, depois US$ 0,40 por milhão) e os arquivos custam centavos nessa escala.
+
+## 12. Registrar os cargos pela primeira vez (Diretoria e Conselho Fiscal)
+
+Quando: uma vez só, na produção, antes de a Diretoria começar a usar o sistema. Enquanto nenhum Presidente ou Secretário tiver entrado em exercício, quem
+registra os mandatos é quem cuida dos acessos (o administrador). **No instante em que o primeiro deles entra em exercício, o administrador deixa de
+registrar**, e daí em diante só registram o Presidente e o 1º Secretário (o 2º, quando não há 1º). Ninguém registra o próprio mandato. Por isso a ordem importa:
+
+1. **Antes de tudo:** tenha a ata de posse à mão e confira, em **Governança > Mandatos** (desmarque "Só vigentes"), que ainda não há mandato registrado.
+   **Se já houver algum, mesmo encerrado, pare e peça ajuda técnica:** o administrador pode não conseguir registrar os outros.
+2. **Dê acesso** ao 1º Secretário, ao Presidente e aos demais (**Associados > Conceder acesso**). Peça ao **1º Secretário** que entre, troque a senha
+   provisória e cadastre o segundo passo do login. Só siga quando ele confirmar que conseguiu. Sem o acesso dado, o sistema recusa o passo 4: a posse e o
+   encerramento nunca podem deixar para registrar mandatos só quem não tem conta, ou tem a conta desativada.
+3. **O administrador registra**, em **Governança > Mandatos > Registrar mandato**: o 1º e o 2º Vice-Presidente, o 1º e o 2º Tesoureiro e os três do Conselho
+   Fiscal. Confira nome, cargo e data de cada um.
+4. **Por último, o administrador registra o 1º Secretário.** A tela avisa que ele vai deixar de registrar; confira o nome antes de confirmar.
+5. **O 1º Secretário entra e registra, no mesmo dia,** o Presidente e o 2º Secretário. O Presidente cadastra o segundo passo quando entrar.
+
+Se o administrador for o próprio 1º Secretário, troque os papéis: o último que ele registra é o Presidente (com o acesso e o segundo passo já prontos), e o
+Presidente registra os dois Secretários. O 2º Secretário nunca é o primeiro dos três.
+
+**Nesta primeira vez, não use data de posse futura para o Presidente nem para os Secretários:** faça a carga no dia da posse ou depois. Uma posse marcada com
+a data errada não se desfaz pela tela.
+
+**As datas:** o mandato vale do começo do primeiro dia até o fim do último, no horário de Belém. **O mandato antigo termina no dia da posse do novo** (decisão do
+Presidente, 30/12/2026): registre as datas como estão na ata, o fim de um e o começo do outro no mesmo dia. Nesse dia só o novo vale:
+- posse registrada antes do dia: a troca acontece sozinha, à meia-noite em que o dia começa;
+- posse registrada no próprio dia: a troca acontece na hora do registro, e o que quem saiu fez até ali continua valendo;
+- sem ninguém registrado para depois, o antigo vale o último dia inteiro. Ele nunca vale além dele: registre a nova posse antes.
+
+O mandato registrado antes desta regra não precisa de acerto, com uma exceção: dois mandatos do mesmo cargo, um terminando no dia em que o outro começa. Nesse
+dia os dois constariam como "Vigente". Se for o caso, peça ajuda técnica antes; no próprio dia, **Encerrar mandato** no antigo deixa só o novo.
+
+**A troca do Presidente é feita por duas pessoas** (resposta do Presidente, 30/12/2026), pelo encerramento, pela posse do eleito ou pela Ata:
+1. quem registra mandatos preenche e usa **Pedir a troca**. Nada muda ainda, e o sino chama a Diretoria;
+2. outra pessoa da Diretoria Executiva, que não seja quem pediu nem quem vai assumir, entra com o login dela, abre **Meu perfil > Meus cargos** e usa
+   **Confirmar a troca** com a senha dela. Só então o mandato antigo termina e o novo começa.
+
+Quem confirma precisa ter **30 dias no cargo e com acesso ao sistema**, contados do dia em que foi registrado, e não pode ter recebido o cargo ou o acesso de
+quem pediu nos 30 dias antes do pedido. A tela mostra quem pode confirmar, a partir de quando e até que dia, e o sino chama a pessoa no dia. **No primeiro mês
+de uso ninguém tem os 30 dias:** o pedido fica à espera e o Presidente atual continua. Se o sistema recusar o pedido porque todos receberam o cargo ou o
+acesso de quem pede, ele diz a partir de que dia dá certo; antes disso, outra pessoa que registra mandatos pode fazer o pedido.
+
+**O pedido vence em 30 dias.** Vencido, nada muda: peça de novo. Os dois prazos ficam em **Regras do sistema**
+(`DIAS_PARA_CONFIRMAR_TROCA_DO_PRESIDENTE` e `DIAS_DE_VALIDADE_DA_TROCA_DO_PRESIDENTE`), com mínimo de 7 dias.
+
+**Na eleição de uma Diretoria inteira**, a Diretoria nova ainda não tem os 30 dias. Por isso, assim que houver eleitos e **antes do fim do mandato atual**,
+registre a posse do Presidente em **Governança > Mandatos**, com a data marcada, e peça a confirmação a alguém da Diretoria atual; os outros cargos entram
+pela ata. Se o mandato do Presidente acabar sem a confirmação, a ASAF fica sem Presidente no sistema até ela ser feita.
+
+Com a posse marcada para depois, a confirmação também precisa ser feita **antes do dia da posse**: enquanto falta, o sistema trata o cargo como sem sucessor. O
+primeiro Presidente do sistema (passo 5) e um mandato antigo, já vencido, cadastrado como histórico, não pedem a segunda pessoa. Quem pediu pode cancelar.
+Se o pedido é recusado porque nenhuma outra pessoa da Diretoria tem acesso, dê o acesso (**Associados > Conceder acesso**) ou registre antes quem ocupa outro cargo.
+
+**A mesma recusa vale para o desligamento e a junção de cadastros** (resposta do Presidente, 30/12/2026): o sistema não desativa a conta de quem é o único que
+registra mandatos. Registre antes quem fica no cargo, já com acesso, e só depois faça o desligamento ou a junção. E quem tem mandato em vigor, em qualquer
+cargo, só é desligado depois de deixá-lo: encerre o mandato em **Governança > Mandatos** (o do Presidente, com quem assume).
+
+**O que ela não cobre**, e a saída de cada caso:
+- **o mandato de quem tinha acesso terminou e só restou em exercício quem não tem conta:** **Associados > Conceder acesso** para essa pessoa; ela entra,
+  cadastra o segundo passo e registra os outros;
+- **todos os mandatos de quem registra terminaram sem a nova Diretoria registrada:** não há saída pela tela; peça ajuda técnica. Para não chegar a isso, confira
+  **Mandatos vencendo** e registre a nova Diretoria assim que a ata estiver pronta: a posse pode ser marcada com antecedência. O sino do painel avisa a Diretoria
+  a 90, 30, 7 e 1 dia do fim, enquanto não houver ninguém registrado para depois.
+
+**Como conferir:** a tela Mandatos mostra os dez cargos como "Vigente", com um só Presidente; o 1º Secretário e o Presidente veem o botão "Registrar mandato", e
+o administrador sem cargo não vê. A página **/diretoria/** do site mostra os nomes em 15 a 30 minutos.
+
+**Se algo saiu errado:**
+- Nos passos 3 a 5, com o 1º Secretário certo já em exercício: ele (ou o Presidente) encerra o mandato errado e registra de novo. O do Presidente só se
+  encerra com quem assume no mesmo ato.
+- **Pessoa errada registrada como 1º Secretário no passo 4:** o administrador já não consegue corrigir. Não tente outro caminho: peça ajuda técnica.
+- Ninguém com cargo consegue entrar: peça ajuda técnica.

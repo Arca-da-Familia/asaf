@@ -1,4 +1,5 @@
 import json
+import math
 import pyotp
 from datetime import datetime
 from typing import Optional
@@ -22,7 +23,10 @@ from app.models.associados import Associado, DocumentoAnexo, Endereco
 from app.models.core import CredencialWebAuthn, NivelAcesso, PermissaoSistema, TokenAcesso, Usuario, perfil_permissao
 from app.models.pessoas import Papel
 from app.services.ficha_360 import montar_ficha_360
+from app.services import tentativas_de_entrada
+from app.services.mandatos import REDIGIR_ATAS, REGISTRAR_MANDATOS, pode_registrar_mandatos, redige_atas_no_lugar_do_1o
 from app.services.matricula import proximo_numero_matricula
+from app.services.protecao_publica import ip_publico
 from app.schemas.auth import (
     AlterarSenhaRequest,
     BootstrapAdminRequest,
@@ -52,9 +56,12 @@ from app.schemas.auth import (
 )
 from app.security import (
     ACCESS_TOKEN_MINUTOS,
+    BLOQUEIO_MINUTOS,
     COOKIE_SECURE,
+    MAX_TENTATIVAS_LOGIN,
     REFRESH_COOKIE_NAME,
     REFRESH_TOKEN_DIAS,
+    SEM_ERROS,
     WEBAUTHN_ORIGIN,
     WEBAUTHN_RP_ID,
     WEBAUTHN_RP_NAME,
@@ -64,21 +71,21 @@ from app.security import (
     criar_webauthn_pending_token,
     decodificar_mfa_pending_token,
     decodificar_webauthn_pending_token,
+    devolver_tentativa,
     encerrar_as_sessoes_de_antes_da_troca_da_senha,
     exigir_permissao,
     gerar_codigos_recuperacao,
     get_current_user,
     hash_senha,
-    limpar_tentativas_falhas,
     nivel_efetivo_id,
     passo_totp_aceito,
     registrar_passo_totp,
-    registrar_tentativa_falha,
+    reservar_tentativa,
     revogar_codigos_recuperacao,
     revogar_refresh_token,
     segundo_passo_obrigatorio,
+    travar_se_a_senha_nao_mudou,
     usuario_cadastrando_o_segundo_passo,
-    usuario_esta_bloqueado,
     usuario_mesmo_com_pendencias,
     usuario_trocando_a_senha_provisoria,
     validar_refresh_token,
@@ -90,19 +97,32 @@ from app.security import (
 router = APIRouter(prefix="/auth", tags=["Autenticação"])
 
 
-def _finalizar_login(db: Session, usuario: Usuario, request: Request, response: Response, acao: str = "LOGIN") -> TokenResponse:
+def _travar_ou_recusar(db: Session, usuario: Usuario, versao: int, **valores) -> None:
+    """Quem já entrou e vai mudar uma credencial da conta (senha, aplicativo, passkey): se a senha mudou no meio do pedido, a sessão dele caiu."""
+    if not travar_se_a_senha_nao_mudou(db, usuario, versao, **valores):
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sessão expirada.")
+
+
+def _finalizar_login(
+    db: Session, usuario: Usuario, versao: int, request: Request, response: Response, acao: str = "LOGIN", recusa: str = "Sessão expirada.",
+) -> TokenResponse:
     """Emite a sessão completa (cookie de refresh + access token) e audita - compartilhado por
     /login, /login/mfa e /webauthn/login/concluir (os três terminam da mesma forma depois de
-    validar a credencial por caminhos diferentes)."""
-    registrar_auditoria(
-        db, usuario, "usuarios", acao, id_registro_afetado=usuario.id_usuario,
-        ip_origem=request.client.host if request.client else None,
-    )
+    validar a credencial por caminhos diferentes). `versao`: a das sessões, lida ANTES de conferir a credencial; se a senha mudou desde então,
+    a entrada é recusada (v9.6t)."""
+    ip = ip_publico(request)
+    # a trava, os erros zerados e o refresh entram na mesma transação (`criar_refresh_token` grava)
+    if not travar_se_a_senha_nao_mudou(db, usuario, versao, **SEM_ERROS):
+        db.rollback()
+        registrar_auditoria(db, None, "usuarios", "LOGIN_FALHA", id_registro_afetado=usuario.id_usuario, ip_origem=ip)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=recusa)
     refresh_token = criar_refresh_token(
         db, usuario,
-        request.client.host if request.client else None,
+        ip,
         request.headers.get("user-agent"),
     )
+    registrar_auditoria(db, usuario, "usuarios", acao, id_registro_afetado=usuario.id_usuario, ip_origem=ip)
     response.set_cookie(
         key=REFRESH_COOKIE_NAME,
         value=refresh_token,
@@ -115,7 +135,7 @@ def _finalizar_login(db: Session, usuario: Usuario, request: Request, response: 
     # foi gravado no cookie HttpOnly - repeti-lo aqui anularia a proteção contra XSS que o
     # HttpOnly existe para dar.
     return TokenResponse(
-        access_token=criar_access_token(usuario),
+        access_token=criar_access_token(usuario, versao_da_sessao=versao),
         refresh_token=None,
         expires_in_minutos=ACCESS_TOKEN_MINUTOS,
         senha_provisoria=usuario.senha_provisoria,
@@ -134,46 +154,58 @@ def _buscar_usuario_por_cpf(db: Session, cpf: str) -> Usuario:
     return usuario
 
 
-def _recusar_se_bloqueado(usuario: Usuario) -> None:
+def _recusar_por_tentativas(segundos: int, saida: str = "") -> None:
     """A mesma recusa (429) nos três caminhos de entrada: senha, segundo passo e passkey."""
-    if usuario_esta_bloqueado(usuario):
-        segundos = max(1, int((usuario.bloqueado_ate - datetime.utcnow()).total_seconds()))
-        minutos = max(1, (segundos + 59) // 60)
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Muitas tentativas de login. Tente novamente em {minutos} min.",
-            headers={"Retry-After": str(segundos)},
-        )
+    segundos = max(1, segundos)
+    raise HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail=f"Muitas tentativas de login. Tente novamente em {(segundos + 59) // 60} min.{saida}",
+        headers={"Retry-After": str(segundos)},
+    )
+
+
+def _segundos_do_bloqueio(usuario: Usuario) -> int:
+    return math.ceil((usuario.bloqueado_ate - datetime.utcnow()).total_seconds()) if usuario.bloqueado_ate else 0
+
+
+def _contar_tentativa_ou_recusar(db: Session, usuario: Usuario) -> None:
+    """O segundo passo, a passkey e a senha de quem já entrou contam na CONTA, antes de se conferir qualquer coisa (v9.6t, ver `reservar_tentativa`): o
+    limite vale também para requisições ao mesmo tempo. A senha da entrada conta por origem (`tentativas_de_entrada`)."""
+    if not reservar_tentativa(db, usuario):
+        _recusar_por_tentativas(_segundos_do_bloqueio(usuario))
 
 
 @router.post("/login", response_model=TokenResponse, summary="Login por CPF + senha")
 def login(dados: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    ip = ip_publico(request)
+    espera = tentativas_de_entrada.reservar(db, cpf=dados.cpf, ip=ip)
+    if espera:
+        _recusar_por_tentativas(espera, " Para não esperar, use \"Esqueci a minha senha\".")
     usuario = _buscar_usuario_por_cpf(db, dados.cpf)
+    if _segundos_do_bloqueio(usuario) > 0:  # os códigos errados do segundo passo, que só tenta quem sabe a senha
+        _recusar_por_tentativas(_segundos_do_bloqueio(usuario))
 
-    _recusar_se_bloqueado(usuario)
-
+    versao = usuario.versao_da_sessao or 0  # veio do banco junto com o hash que vai ser conferido
     if not usuario.ativo or not verificar_senha(dados.senha, usuario.senha_hash or ""):
-        registrar_tentativa_falha(db, usuario)
         registrar_auditoria(
-            db, None, "usuarios", "LOGIN_FALHA", id_registro_afetado=usuario.id_usuario,
-            ip_origem=request.client.host if request.client else None,
+            db, None, "usuarios", "LOGIN_FALHA", id_registro_afetado=usuario.id_usuario, ip_origem=ip,
         )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="CPF ou senha inválidos.")
+    tentativas_de_entrada.esquecer(db, cpf=dados.cpf, ip=ip)
+    db.commit()
 
     if usuario.mfa_ativado:
-        # v9.6s (achado A2): com o segundo passo, a senha certa NÃO zera as tentativas erradas - só o acerto completo (o código, em
-        # /login/mfa). Antes, quem sabia a senha refazia este passo a cada 4 códigos errados e nunca chegava ao bloqueio.
+        # v9.6s (achado A2): a senha certa NÃO zera os códigos errados do segundo passo, contados na conta - só o acerto completo (em /login/mfa).
         return TokenResponse(
             access_token="",
             expires_in_minutos=0,
             requer_mfa=True,
-            login_temp_token=criar_mfa_pending_token(usuario),
+            login_temp_token=criar_mfa_pending_token(usuario, versao),
         )
 
-    limpar_tentativas_falhas(db, usuario)
     # NUNCA ecoar o refresh token no corpo (ver DECISOES_CONGELADAS.md seção 4.2) - o header
     # Set-Cookie já carrega, e devolvê-lo aqui também anularia a proteção do HttpOnly contra XSS.
-    return _finalizar_login(db, usuario, request, response)
+    return _finalizar_login(db, usuario, versao, request, response, recusa="CPF ou senha inválidos.")
 
 
 @router.post("/login/mfa", response_model=TokenResponse, summary="2º passo do login (código TOTP ou de recuperação)")
@@ -184,23 +216,20 @@ def login_mfa(dados: LoginMFARequest, request: Request, response: Response, db: 
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="MFA inválido.")
     # v9.6s (achado A2 da revisão de 23/11/2026): este passo contava o erro mas não olhava o bloqueio, e o acerto zerava o bloqueio. Agora a
     # conta bloqueada recebe aqui a MESMA recusa do 1º passo, antes de conferir qualquer código, e nunca é desbloqueada por este caminho.
-    _recusar_se_bloqueado(usuario)
+    _contar_tentativa_ou_recusar(db, usuario)
 
     if dados.codigo_recuperacao:
         # Código de recuperação substitui o TOTP (v0.2.2d) - é de uso único, queimado no uso.
         if not verificar_codigo_recuperacao(db, usuario, dados.codigo_recuperacao):
-            registrar_tentativa_falha(db, usuario)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Código de recuperação inválido.")
     else:
         # v9.6s (achado A2): o código do aplicativo vale UMA vez - só a janela de 30 s maior que a do último código aceito, gravada com uma
         # condição no banco (duas requisições ao mesmo tempo com o mesmo código: só uma entra).
         passo = passo_totp_aceito(usuario.mfa_secret, dados.codigo_totp, usuario.mfa_ultimo_passo_totp)
         if passo is None or not registrar_passo_totp(db, usuario, passo):
-            registrar_tentativa_falha(db, usuario)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Código TOTP inválido.")
 
-    limpar_tentativas_falhas(db, usuario)
-    return _finalizar_login(db, usuario, request, response)
+    return _finalizar_login(db, usuario, payload.get("versao_da_sessao", 0), request, response)  # a versão do 1º passo, o da senha
 
 
 @router.post("/refresh", response_model=TokenResponse, summary="Renova o access token")
@@ -208,12 +237,12 @@ def refresh(request: Request, dados: Optional[RefreshRequest] = None, db: Sessio
     refresh_token = (dados.refresh_token if dados else None) or request.cookies.get(REFRESH_COOKIE_NAME)
     if not refresh_token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token ausente.")
-    usuario = validar_refresh_token(db, refresh_token)
+    usuario, versao = validar_refresh_token(db, refresh_token)
     # O corpo nunca ecoa o refresh token de volta - quem chamou já tem o valor (no próprio
     # cookie, ou no corpo que acabou de enviar); repeti-lo aqui só ampliaria à toa a superfície
     # de exposição do token a qualquer script que leia esta resposta.
     return TokenResponse(
-        access_token=criar_access_token(usuario),
+        access_token=criar_access_token(usuario, versao_da_sessao=versao),
         refresh_token=None,
         expires_in_minutos=ACCESS_TOKEN_MINUTOS,
         senha_provisoria=usuario.senha_provisoria,
@@ -258,7 +287,12 @@ def me(usuario: Usuario = Depends(usuario_mesmo_com_pendencias), db: Session = D
         from app.services.mandatos import permissoes_por_mandatos_vigentes
 
         codigos_de_permissao |= permissoes_por_mandatos_vigentes(db, associado.id_associado)
-    mfa_obrigatorio = segundo_passo_obrigatorio(db, usuario)  # v9.6s: a mesma regra que o servidor cobra em toda rota (nível REAL)
+    # v9.6t: não é permissão que se atribua a um nível; o servidor a calcula pelo cargo em exercício, e o painel mostra (ou não) os botões de mandato
+    if pode_registrar_mandatos(db, usuario):
+        codigos_de_permissao.add(REGISTRAR_MANDATOS)
+    if redige_atas_no_lugar_do_1o(db, usuario):
+        codigos_de_permissao.add(REDIGIR_ATAS)
+    mfa_obrigatorio = segundo_passo_obrigatorio(db, usuario)  # v9.6s: a mesma regra que o servidor cobra em toda rota (nível REAL ou cargo)
 
     impersonando = None
     if usuario.id_nivel_impersonado and nivel_efetivo and nivel_real:
@@ -360,6 +394,7 @@ def mfa_confirmar(
     totp = pyotp.TOTP(usuario.mfa_secret)
     if not totp.verify(dados.codigo_totp, valid_window=1):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Código TOTP inválido.")
+    _travar_ou_recusar(db, usuario, usuario.versao_da_sessao or 0)
     usuario.mfa_ativado = True
     db.commit()
     # Gera os códigos de recuperação (v0.2.2d) e devolve em texto UMA única vez.
@@ -382,6 +417,7 @@ def mfa_reset(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Usuário não encontrado.")
     alvo.mfa_ativado = False
     alvo.mfa_secret = None
+    alvo.recebeu_acesso(admin.id_usuario)
     db.commit()
     revogar_codigos_recuperacao(db, alvo)
     registrar_auditoria(
@@ -447,27 +483,45 @@ def _associado_do_usuario(db: Session, usuario: Usuario) -> Associado:
     return associado
 
 
+def conferir_a_senha_atual(db: Session, usuario: Usuario, senha: str, recusa: str, dizer_o_que_resta: bool = False) -> int:
+    """Quem já entrou e confirma a própria senha: o erro conta no mesmo limite da entrada (v9.6t). Devolve a versão das sessões lida junto com a senha."""
+    _contar_tentativa_ou_recusar(db, usuario)
+    versao = usuario.versao_da_sessao or 0
+    if not usuario.senha_hash or not verificar_senha(senha, usuario.senha_hash):
+        restam = MAX_TENTATIVAS_LOGIN - (usuario.tentativas_falhas or 0)
+        if dizer_o_que_resta and restam > 0:
+            recusa += f" Resta{'m' if restam > 1 else ''} {restam} tentativa{'s' if restam > 1 else ''}."
+        elif dizer_o_que_resta:
+            recusa += f" Foram muitas tentativas: espere {BLOQUEIO_MINUTOS} minutos para tentar de novo. Até lá, também não dá para entrar no sistema."
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=recusa)
+    devolver_tentativa(db, usuario)
+    return versao
+
+
 @router.post("/senha/alterar", summary="Troca a própria senha (exige a senha atual)")
 def alterar_senha(
     dados: AlterarSenhaRequest, request: Request, usuario: Usuario = Depends(usuario_trocando_a_senha_provisoria), db: Session = Depends(get_db),
 ):
-    if not usuario.senha_hash or not verificar_senha(dados.senha_atual, usuario.senha_hash):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Senha atual incorreta.")
+    versao = conferir_a_senha_atual(db, usuario, dados.senha_atual, "Senha atual incorreta.")
     erro = validar_senha_forte(dados.senha_nova)
     if erro:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=erro)
     # trocar pela mesma não troca nada (e, com a senha provisória, ela continuaria sendo a que a secretaria conhece)
     if dados.senha_nova == dados.senha_atual:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A senha nova precisa ser diferente da atual.")
-    usuario.senha_hash = hash_senha(dados.senha_nova)
+    nova = hash_senha(dados.senha_nova)
+    _travar_ou_recusar(db, usuario, versao, **SEM_ERROS)  # v9.6t: de duas trocas ao mesmo tempo, só a primeira vale
+    usuario.senha_hash = nova
+    if usuario.senha_provisoria:
+        usuario.recebeu_acesso()  # até aqui, a senha era conhecida por quem deu o acesso
     usuario.senha_provisoria = False
     # v9.6s (I1): todo access token de antes da troca deixa de valer (inclusive o que alguém tirou com a senha provisória) e as outras sessões
     # caem; fica só a sessão corrente (o refresh do cookie), na mesma transação da senha nova.
-    encerrar_as_sessoes_de_antes_da_troca_da_senha(db, usuario, request.cookies.get(REFRESH_COOKIE_NAME))
+    versao = encerrar_as_sessoes_de_antes_da_troca_da_senha(db, usuario, request.cookies.get(REFRESH_COOKIE_NAME))
     db.commit()
     registrar_auditoria(db, usuario, "usuarios", "SENHA_ALTERADA", id_registro_afetado=usuario.id_usuario)
     # o token desta sessão, já da versão nova: quem trocou a senha segue no painel sem passar pela renovação
-    return {"mensagem": "Senha alterada com sucesso.", "access_token": criar_access_token(usuario), "expires_in_minutos": ACCESS_TOKEN_MINUTOS}
+    return {"mensagem": "Senha alterada com sucesso.", "access_token": criar_access_token(usuario, versao_da_sessao=versao), "expires_in_minutos": ACCESS_TOKEN_MINUTOS}
 
 
 @router.get("/perfil", response_model=PerfilResponse, summary="Dados cadastrais do próprio associado")
@@ -584,8 +638,7 @@ def revogar_sessao(id_token: int, request: Request, usuario: Usuario = Depends(g
 def mfa_desativar(dados: MFADesativarRequest, usuario: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
     if not usuario.mfa_ativado:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="MFA não está ativado.")
-    if not usuario.senha_hash or not verificar_senha(dados.senha, usuario.senha_hash):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Senha incorreta.")
+    conferir_a_senha_atual(db, usuario, dados.senha, "Senha incorreta.")
     if not usuario.mfa_secret or not pyotp.TOTP(usuario.mfa_secret).verify(dados.codigo_totp, valid_window=1):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Código TOTP inválido.")
     usuario.mfa_ativado = False
@@ -600,8 +653,7 @@ def mfa_desativar(dados: MFADesativarRequest, usuario: Usuario = Depends(get_cur
 def mfa_regerar_recuperacao(dados: MFARegenerarRequest, usuario: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
     if not usuario.mfa_ativado:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="MFA não está ativado.")
-    if not usuario.senha_hash or not verificar_senha(dados.senha, usuario.senha_hash):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Senha incorreta.")
+    conferir_a_senha_atual(db, usuario, dados.senha, "Senha incorreta.")
     codigos = gerar_codigos_recuperacao(db, usuario)
     registrar_auditoria(db, usuario, "usuarios", "MFA_RECUPERACAO_REGERADA", id_registro_afetado=usuario.id_usuario)
     return MFAConfirmarResponse(mensagem="Códigos de recuperação regerados.", codigos_recuperacao=codigos)
@@ -684,6 +736,7 @@ def webauthn_registrar_concluir(
         apelido=dados.apelido or "Dispositivo sem nome",
         transports=",".join(dados.credencial.get("response", {}).get("transports") or []) or None,
     )
+    _travar_ou_recusar(db, usuario, usuario.versao_da_sessao or 0)
     db.add(credencial)
     db.commit()
     db.refresh(credencial)
@@ -771,7 +824,8 @@ def webauthn_login_concluir(dados: WebAuthnLoginConcluirRequest, request: Reques
     usuario = db.query(Usuario).filter(Usuario.id_usuario == credencial.id_usuario).first()
     if usuario is None or not usuario.ativo:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Passkey inválida.")
-    _recusar_se_bloqueado(usuario)
+    _contar_tentativa_ou_recusar(db, usuario)
+    versao = usuario.versao_da_sessao or 0
 
     try:
         verificado = webauthn.verify_authentication_response(
@@ -784,7 +838,6 @@ def webauthn_login_concluir(dados: WebAuthnLoginConcluirRequest, request: Reques
             require_user_verification=True,
         )
     except InvalidAuthenticationResponse as exc:
-        registrar_tentativa_falha(db, usuario)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=f"Passkey inválida: {exc}")
 
     # contador_assinatura detecta autenticador clonado: um valor que não avança (ou recua) em
@@ -803,5 +856,4 @@ def webauthn_login_concluir(dados: WebAuthnLoginConcluirRequest, request: Reques
     credencial.ultimo_uso_em = datetime.utcnow()
     db.commit()
 
-    limpar_tentativas_falhas(db, usuario)
-    return _finalizar_login(db, usuario, request, response, acao="LOGIN_PASSKEY")
+    return _finalizar_login(db, usuario, versao, request, response, acao="LOGIN_PASSKEY")

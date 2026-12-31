@@ -8,6 +8,7 @@ import {
   iniciaisDoNome,
   montarComposicao,
   presidenteDaDiretoria,
+  rotuloDoCargo,
   substitutoDoEncarregado,
 } from '../src/lib/diretoria'
 
@@ -23,7 +24,18 @@ const membro = (
   nome,
   data_inicio: '2026-02-10',
   data_fim_previsto: '2030-02-10',
+  interino: false,
   foto: null,
+})
+
+describe('rotuloDoCargo', () => {
+  it('diz "interino" só para quem está no cargo provisoriamente', () => {
+    const vice = membro('DIRETORIA_EXECUTIVA', 'PRESIDENTE', 'Ana')
+    expect(rotuloDoCargo('Presidente', vice)).toBe('Presidente')
+    expect(rotuloDoCargo('Presidente', { ...vice, interino: true })).toBe(
+      'Presidente (interino)',
+    )
+  })
 })
 
 describe('montarComposicao', () => {

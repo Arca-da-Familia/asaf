@@ -2198,6 +2198,7 @@ export type Mandato = {
   data_fim_previsto: string
   data_fim_efetivo: string | null
   motivo_encerramento: string | null
+  tem_declaracao_de_renuncia?: boolean
   ato_origem: string | null
   vigente: boolean
 }
@@ -2216,7 +2217,98 @@ export function listarMandatos(filtros?: {
   return apiFetch(`/api/mandatos/${query ? `?${query}` : ''}`)
 }
 
-export function criarMandato(dados: MandatoCriarInput): Promise<Mandato> {
+/** A troca do Presidente que espera a confirmação de outra pessoa da Diretoria (o servidor diz o que quem está logado pode fazer). */
+export type TrocaDoPresidente = {
+  id_troca: number
+  motivo: string
+  forma: 'ELEITO' | 'INTERINO'
+  referencia_ato: string | null
+  pedida_em: string
+  quem_sai: string | null
+  quem_assume: string
+  quem_pediu: string | null
+  data_inicio: string | null
+  data_fim_previsto: string | null
+  id_mandato_da_declaracao: number | null
+  // quem pode ser a segunda pessoa; sem `a_partir_de`, já pode confirmar
+  confirmam: { nome: string; a_partir_de: string | null }[]
+  confirmar_ate: string
+  pode_confirmar: boolean
+  pode_recusar: boolean
+  pode_cancelar: boolean
+}
+
+export function obterTrocaDoPresidente(): Promise<{
+  troca: TrocaDoPresidente | null
+}> {
+  return apiFetch('/api/mandatos/troca-da-presidencia')
+}
+
+export function confirmarTrocaDoPresidente(
+  idTroca: number,
+  senha: string,
+): Promise<{
+  quem_assumiu: Mandato & { nome: string }
+  foto_apagada: boolean
+}> {
+  return apiFetch(`/api/mandatos/troca-da-presidencia/${idTroca}/confirmar`, {
+    method: 'POST',
+    body: JSON.stringify({ senha }),
+  })
+}
+
+export function recusarTrocaDoPresidente(
+  idTroca: number,
+  motivo: string,
+): Promise<{ mensagem: string }> {
+  return apiFetch(`/api/mandatos/troca-da-presidencia/${idTroca}/recusar`, {
+    method: 'POST',
+    body: JSON.stringify({ motivo }),
+  })
+}
+
+export function cancelarTrocaDoPresidente(
+  idTroca: number,
+): Promise<{ mensagem: string }> {
+  return apiFetch(`/api/mandatos/troca-da-presidencia/${idTroca}/cancelar`, {
+    method: 'POST',
+  })
+}
+
+export type MeuCargo = {
+  id_mandato: number
+  cargo: string
+  data_inicio: string
+  data_fim_previsto: string
+  da_presidencia: boolean
+  /** Só na Presidência: o Vice-Presidente que assume se o Presidente renunciar. */
+  quem_assume: string | null
+}
+
+export function listarMeusCargos(): Promise<MeuCargo[]> {
+  return apiFetch('/api/mandatos/meus')
+}
+
+export function renunciarAoCargo(
+  idMandato: number,
+  dados: { declaracao: string; senha: string },
+): Promise<{ situacao: 'ENCERRADO' | 'AGUARDANDO'; foto_apagada?: boolean }> {
+  return apiFetch(`/api/mandatos/${idMandato}/renunciar`, {
+    method: 'POST',
+    body: JSON.stringify(dados),
+  })
+}
+
+export function lerDeclaracaoDeRenuncia(
+  idMandato: number,
+): Promise<{ declaracao: string }> {
+  return apiFetch(`/api/mandatos/${idMandato}/declaracao-de-renuncia`)
+}
+
+/** A posse do Presidente devolve o pedido de troca, que ainda espera a segunda pessoa. */
+export function criarMandato(
+  dados: MandatoCriarInput,
+): Promise<Mandato | { troca_pedida: TrocaDoPresidente }> {
   return apiFetch('/api/mandatos/', {
     method: 'POST',
     body: JSON.stringify(dados),
@@ -2233,9 +2325,23 @@ export function listarMandatosVencendo(
 
 export function encerrarMandato(
   idMandato: number,
-  dados: { motivo: string; referencia_ato?: string },
+  dados: {
+    motivo: string
+    referencia_ato?: string
+    // v9.6t - obrigatório no mandato do Presidente, e só nele
+    quem_assume?: {
+      forma: 'INTERINO' | 'ELEITO'
+      id_associado: number
+      data_fim_previsto?: string
+    }
+  },
 ): Promise<
-  Mandato & { vaga_aberta: boolean; pendencia?: string; foto_apagada?: boolean }
+  | (Mandato & {
+      vaga_aberta: boolean
+      pendencia?: string
+      foto_apagada?: boolean
+    })
+  | { troca_pedida: TrocaDoPresidente }
 > {
   return apiFetch(`/api/mandatos/${idMandato}/encerrar`, {
     method: 'POST',

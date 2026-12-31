@@ -30,6 +30,7 @@ from app.models.core import AuditLog, Catalogo, NivelAcesso, OpcaoCatalogo, Perm
 from app.models.mandatos import Mandato
 from app.models.privacidade import DESCARTADO, RASCUNHO, SUBSTITUIDO, VIGENTE, AtoDoEncarregado
 from app.services import encarregado
+from tests.apoio_mandatos import com_segundo_passo
 from tests.test_conselho_fiscal import _criar_associado, _headers
 
 _PDF = b"%PDF-1.4\n%assinado\n"
@@ -47,6 +48,7 @@ def _mandato(db, associado, cargo: str, inicio: datetime, dias: int = 365) -> Ma
     )
     db.add(mandato)
     db.commit()
+    com_segundo_passo(db, associado.id_associado)  # v9.6t: quem tem cargo só opera com ele
     return mandato
 
 
@@ -260,11 +262,11 @@ def test_o_banco_nao_aceita_dois_atos_aguardando_nem_dois_vigentes(db, sem_atos)
         assert db.query(AtoDoEncarregado).filter(AtoDoEncarregado.situacao == situacao).count() == 0
 
 
-def test_o_mandato_que_termina_conta_ate_a_vespera_do_fim_em_belem(db):
+def test_o_mandato_que_termina_conta_ate_o_fim_do_ultimo_dia_em_belem(db):
     vice, _ = _criar_associado(db, _nome("Vice Que Sai"))
     _mandato(db, vice, "VICE_PRESIDENTE", datetime(2170, 1, 1), dias=365)  # fim previsto 01/01/2171
-    assert encarregado.quem_e_hoje(db, datetime(2171, 1, 1, 1, 30))[1]["nome"] == vice.nome_completo, "22h30 do dia 31 em Belém: ainda vale"
-    assert encarregado.quem_e_hoje(db, datetime(2171, 1, 1, 3, 30))[1] is None, "o dia do fim previsto em Belém: já não vale"
+    assert encarregado.quem_e_hoje(db, datetime(2171, 1, 2, 1, 30))[1]["nome"] == vice.nome_completo, "22h30 do último dia em Belém: ainda vale"
+    assert encarregado.quem_e_hoje(db, datetime(2171, 1, 2, 3, 30))[1] is None, "o dia seguinte em Belém: já não vale"
 
 
 def test_o_pdf_traz_o_texto_guardado_e_quebra_a_pagina(db):

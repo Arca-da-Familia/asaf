@@ -12,13 +12,14 @@ from app.models.associados import Associado
 from app.models.core import NivelAcesso, Usuario
 from app.models.mandatos import Mandato
 from app.models.pessoas import Pessoa
-from tests.apoio_mandatos import liberar_cargo
+from app.database import SessaoLocal
+from tests.apoio_mandatos import dar_posse_direto, liberar_cargo
 from app.routers import publico
 from app.security import hash_senha
 
 _ISO = "%Y-%m-%dT%H:%M:%S"
 # v5.7c: `foto` só traz alguma coisa para quem autorizou o uso da imagem (ver tests/test_foto_da_diretoria.py); sem foto autorizada é `None`
-CAMPOS_DIRETORIA = {"orgao_codigo", "orgao", "cargo_codigo", "cargo", "nome", "data_inicio", "data_fim_previsto", "foto"}
+CAMPOS_DIRETORIA = {"orgao_codigo", "orgao", "cargo_codigo", "cargo", "nome", "data_inicio", "data_fim_previsto", "interino", "foto"}
 CAMPOS_PROJETO = {
     "id_projeto", "nome", "descricao", "tipo_codigo", "tipo", "status_codigo", "status",
     "publico_alvo", "data_inicio", "data_fim_prevista", "destaque",
@@ -48,13 +49,9 @@ def _dirigente(db, nome: str, cpf: str, email: str, telefone: str) -> Associado:
 
 
 def _dar_posse(client, auth_headers, associado, orgao, cargo, inicio="2026-01-01", fim=None):
-    corpo = {"id_associado": associado.id_associado, "orgao_codigo": orgao, "cargo_codigo": cargo, "data_inicio": inicio}
-    if fim:
-        corpo["data_fim_previsto"] = fim
     liberar_cargo(client, auth_headers, orgao, cargo)
-    r = client.post("/api/mandatos/", headers=auth_headers, json=corpo)
-    assert r.status_code == 200, r.text
-    return r.json()["id_mandato"]
+    with SessaoLocal() as db:
+        return dar_posse_direto(db, associado.id_associado, cargo, orgao, date.fromisoformat(inicio), date.fromisoformat(fim) if fim else None)
 
 
 # ==========================================

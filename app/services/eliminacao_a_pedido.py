@@ -70,7 +70,8 @@ FICAM: dict[str, tuple[str, str]] = {
         "questionamentos_lancamento", "delegacoes_aprovacao")},
     **{t: _ATAS for t in (
         "votos_abertos", "comprovantes_voto_secreto", "credenciamentos_assembleia", "habilitados_assembleia", "impugnacoes_votacao",
-        "justificativas_falta_assembleia", "adesoes_peticao", "declaracoes_conflito_interesse", "mandatos", "historico_cargos", "atos_do_encarregado")},
+        "justificativas_falta_assembleia", "adesoes_peticao", "declaracoes_conflito_interesse", "mandatos", "trocas_da_presidencia",
+        "historico_cargos", "atos_do_encarregado")},
     **{t: _SOCIAL for t in ("beneficiarios", "beneficiarios_projeto", "registros_atendimento", "encaminhamentos_rede_externa")},
     "consentimentos": ("PROVA_DE_CONSENTIMENTO", "A prova do consentimento fica pelo prazo dela (LGPD, art. 8º, § 2º)."),
     "termos_adesao_voluntario": ("OUTRO", "O termo de adesão é a prova do serviço voluntário (Lei 9.608/1998); a rotina apaga as referências 5 anos depois do fim."),
@@ -129,7 +130,7 @@ def vinculos_vivos(db: Session, id_pessoa: int, agora: datetime) -> list[str]:
             motivos.append(f"o desligamento só vale a partir de {dia_em_belem(x.data_desligamento)}")
     ids_associado = [x.id_associado for x in associados]
     if ids_associado:
-        if any(m.vigente(agora) or m.data_inicio > agora for m in db.query(Mandato).filter(Mandato.id_associado.in_(ids_associado))
+        if any(m.vigente(agora) or m.comeca_em > agora for m in db.query(Mandato).filter(Mandato.id_associado.in_(ids_associado))
                if m.data_fim_efetivo is None or m.data_fim_efetivo > agora):
             motivos.append("tem mandato vigente (ou que vai começar) na Diretoria ou no Conselho Fiscal")
         if db.query(TituloFinanceiro.id_titulo).filter(TituloFinanceiro.id_associado.in_(ids_associado), TituloFinanceiro.status == "Aberto").first():

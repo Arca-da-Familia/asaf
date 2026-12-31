@@ -28,6 +28,15 @@ def obter_configuracao(db: Session, chave: str, padrao: Optional[str] = None) ->
     return valor
 
 
+def numero(db: Session, chave: str, padrao: int, minimo: int) -> int:
+    """A configuração como número inteiro. O que não é número, ou está abaixo do mínimo, vale o padrão."""
+    try:
+        valor = int(float(str(obter_configuracao(db, chave, str(padrao))).strip()))
+    except (TypeError, ValueError, OverflowError):
+        return padrao
+    return valor if valor >= minimo else padrao
+
+
 def invalidar_cache_configuracao(chave: Optional[str] = None) -> None:
     if chave is None:
         _cache.clear()

@@ -1,7 +1,7 @@
 import { startRegistration } from '@simplewebauthn/browser'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
-import { useNavigate } from 'react-router'
+import { useNavigate, useSearchParams } from 'react-router'
 import { ChevronDown } from 'lucide-react'
 import { z } from 'zod'
 
@@ -10,6 +10,7 @@ import { PreferenciasDeEmail } from '@/components/comunicacao/PreferenciasDeEmai
 import { EmptyState } from '@/components/feedback/EmptyState'
 import { ErroCampo, FormShell } from '@/components/forms/FormShell'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { MeusCargos, useMeusCargos } from '@/components/mandatos/MeusCargos'
 import { MeusPedidosDoTitular } from '@/components/privacidade/MeusPedidosDoTitular'
 import { Button } from '@/components/ui/button'
 import {
@@ -70,6 +71,7 @@ type Aba =
   | 'documentos'
   | 'linha-do-tempo'
   | 'emails'
+  | 'cargos'
   | 'meus-dados'
 
 function DadosForm({ perfil }: { perfil: Perfil }) {
@@ -174,6 +176,13 @@ function DadosForm({ perfil }: { perfil: Perfil }) {
 }
 
 export function PerfilPage() {
+  // O aviso do sino sobre a troca do Presidente traz `?parte=cargos`: só então uma parte já vem aberta (a dos cargos).
+  const [parametros] = useSearchParams()
+  const parte = parametros.get('parte') === 'cargos' ? 'cargos' : null
+  return <PartesDoPerfil key={parte} jaAberta={parte} />
+}
+
+function PartesDoPerfil({ jaAberta }: { jaAberta: Aba | null }) {
   const navigate = useNavigate()
   const { data: me } = useMe()
   const { data: perfil, isLoading: perfilCarregando } = useQuery({
@@ -184,7 +193,10 @@ export function PerfilPage() {
   // v9.5b - desenho escolhido pelo Presidente (rodada 3, 13/11): cada parte do perfil numa lista suspensa, em duas colunas no notebook. Todas começam FECHADAS:
   // nas palavras dele, "não deixa aberto os dados para qualquer um ver se abre o notebook; a pessoa seleciona os dados que quer ver". Cada parte só busca os
   // seus dados quando é aberta (como as antigas abas). Os nomes das partes são os mesmos das abas de antes.
-  const [abertas, setAbertas] = useState<Set<Aba>>(new Set())
+  const [abertas, setAbertas] = useState<Set<Aba>>(
+    new Set(jaAberta ? [jaAberta] : []),
+  )
+  const { data: meusCargos } = useMeusCargos()
   const alternar = (id: Aba) =>
     setAbertas((atual) => {
       const nova = new Set(atual)
@@ -267,6 +279,10 @@ export function PerfilPage() {
           ))}
         </div>
         <div className="flex flex-col gap-3">
+          {/* quem renuncia e fica sem cargo continua vendo a parte aberta, com o resultado */}
+          {meusCargos?.length || abertas.has('cargos')
+            ? parte('cargos', 'Meus cargos', () => <MeusCargos />)
+            : null}
           {parte('linha-do-tempo', 'Linha do tempo', () => (
             <LinhaDoTempoSection />
           ))}

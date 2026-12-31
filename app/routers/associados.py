@@ -221,6 +221,7 @@ def conceder_acesso(id_associado: int, dados: ConcederAcessoCriar, db: Session =
         raise HTTPException(status_code=404, detail="Nível de acesso não encontrado.")
 
     novo_usuario = Usuario(email=dados.email, senha_hash=hash_senha(dados.senha_provisoria), id_nivel=id_nivel, senha_provisoria=True)
+    novo_usuario.recebeu_acesso(usuario_secretaria.id_usuario)
     db.add(novo_usuario)
     try:
         db.flush()

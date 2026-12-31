@@ -33,8 +33,10 @@ from app.auditoria import registrar_auditoria
 from app.models.associados import Associado, DependenteFamiliar, Endereco
 from app.models.core import Usuario
 from app.models.linha_do_tempo import EventoLinhaDoTempo
+from app.models.mandatos import Mandato
 from app.models.pessoas import Papel, Pessoa
 from app.models.voluntariado import Funcionario, TermoAdesaoVoluntario
+from app.services.mandatos import esperar_a_vez_nos_mandatos, momentos_sem_quem_registre, recusar_se_ninguem_mais_registrar, recusar_se_tem_cargo
 
 _CAMPOS_PESSOAIS = [
     "cpf", "data_nascimento", "email_contato", "telefone_whatsapp",
@@ -554,6 +556,7 @@ def _aplicar_desligamento(db: Session, mantido: Associado, id_operador: Optional
     canceladas. Diferenças de propósito: nunca o acesso de quem está juntando, e nunca uma cobrança já paga em parte (dinheiro nunca some)."""
     from app.models.financeiro import TituloFinanceiro
 
+    recusar_se_tem_cargo(db, mantido.id_associado)  # os mandatos do juntado já passaram para este cadastro
     db.query(Papel).filter(Papel.id_pessoa == mantido.id_pessoa, Papel.tipo_papel == "associado").update({"ativo": False})
     if mantido.id_usuario and mantido.id_usuario != id_operador:
         db.query(Usuario).filter(Usuario.id_usuario == mantido.id_usuario).update({"ativo": False})
@@ -684,6 +687,11 @@ def _juntar_associados(
         contagens["acesso_ao_painel_desligado"] = sai.id_usuario
     if fica is not None and fica.id_usuario != mantido.id_usuario:
         contagens["acesso_ao_painel_passou"] = 1
+    da_conta = mantido if fica is not None and fica.id_usuario == mantido.id_usuario else absorvido
+    if fica is not None and db.query(Mandato.id_mandato).filter(
+        Mandato.id_associado == (absorvido if da_conta is mantido else mantido).id_associado
+    ).first():
+        fica.recebeu_acesso(id_operador)  # a conta de um cadastro passa a valer para os cargos do outro
     mantido.id_usuario = fica.id_usuario if fica is not None else mantido.id_usuario
     absorvido.id_usuario = None
     db.flush()
@@ -722,6 +730,9 @@ def mesclar_pessoas(
     if id_pessoa_mantida == id_pessoa_absorvida:
         raise HTTPException(status_code=400, detail="Não é possível mesclar uma pessoa consigo mesma.")
 
+    esperar_a_vez_nos_mandatos(db)  # a junção leva mandatos e pode desativar uma conta (ver `recusar_se_ninguem_mais_registrar`)
+    agora = datetime.utcnow()
+    sem_quem_registre = momentos_sem_quem_registre(db, agora)
     mantida = _buscar_pessoa_ou_404(db, id_pessoa_mantida)
     absorvida = _buscar_pessoa_ou_404(db, id_pessoa_absorvida)
 
@@ -794,6 +805,7 @@ def mesclar_pessoas(
             db, mantida, absorvida, associado_mantida, associado_absorvida, funcionario_mantida, funcionario_absorvida,
             linhas, escolhas, contagens, trazidos, usuario,
         )
+        recusar_se_ninguem_mais_registrar(db, sem_quem_registre, agora)
         db.commit()
     except HTTPException:
         db.rollback()  # recusa no meio (pagamento em dobro, voto repetido): nada foi gravado

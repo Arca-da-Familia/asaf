@@ -180,10 +180,11 @@ ATIVIDADES: tuple[Atividade, ...] = (
         "processos disciplinares e a foto da Diretoria publicada no site (com autorização de imagem).",
         ("ART7_II", "ART7_V", "ART7_I"), ("AZURE", "GITHUB"),
         ("adesoes_peticao", "comprovantes_voto_secreto", "credenciamentos_assembleia", "deliberacoes", "habilitados_assembleia", "impugnacoes_votacao",
-         "justificativas_falta_assembleia", "mandatos", "declaracoes_conflito_interesse", "votos_abertos", "atas", "ocorrencias_sessao",
-         "pareceres_prestacao_contas", "fotos_da_diretoria", "processos_disciplinares", "manifestacoes_diretoria_disciplinar"),
+         "justificativas_falta_assembleia", "mandatos", "trocas_da_presidencia", "declaracoes_conflito_interesse", "votos_abertos", "atas", "ocorrencias_sessao",
+         "pareceres_prestacao_contas", "fotos_da_diretoria", "processos_disciplinares", "manifestacoes_diretoria_disciplinar"), ("declaracoes_de_renuncia",),
         arquivos=True, publicado_no_site=True,
-        medidas="O voto secreto não é ligado a quem votou; a foto da Diretoria só com autorização e apagada ao fim do mandato.",
+        medidas="O voto secreto não é ligado a quem votou; a foto da Diretoria só com autorização e apagada ao fim do mandato; o texto de quem renuncia a um "
+                "cargo só é lido pela pessoa e por quem registra mandatos, e cada leitura fica na Auditoria.",
     ),
     Atividade(
         "PROJETOS_EVENTOS", "Projetos, eventos e inscrições",
@@ -328,6 +329,7 @@ ROTINAS_DO_GITHUB: dict[str, tuple[str, ...]] = {
     "scripts/aplicar_retencao_de_dados.py": ("ACESSO", "ATENDIMENTO", "CADASTRO", "DOACOES", "COMUNICACAO", "VISITANTE", "CONSENTIMENTOS", "PROJETOS_EVENTOS",
                                              "VOLUNTARIADO"),
     "scripts/avisar_fim_de_experiencia.py": ("CADASTRO",),
+    "scripts/avisar_mandatos_vencendo.py": ("GOVERNANCA",),
     "scripts/avisar_prazos_de_atendimento.py": ("ATENDIMENTO",),
     "scripts/conferir_cobranca_do_mes.py": ("FINANCEIRO",),  # só confere e imprime a contagem
     "scripts/enviar_emails_de_avisos.py": ("COMUNICACAO",),

@@ -760,6 +760,7 @@ function BlocoDocumentoAssinado({
 export function AtaAssembleiaPage() {
   const { id } = useParams<{ id: string }>()
   const idAssembleia = Number(id)
+  const { data: eu } = useMe()
   const queryClient = useQueryClient()
   // `?ata=<id>` abre uma versão específica (a original, depois de uma retificação); sem ele, a mais recente da assembleia
   const [busca] = useSearchParams()
@@ -821,7 +822,10 @@ export function AtaAssembleiaPage() {
           { rotulo: 'Governança', href: '/governanca' },
           {
             rotulo: `Assembleia ${assembleia.tipo}`,
-            href: `/governanca/${idAssembleia}`,
+            // o 2º Secretário no lugar do 1º só faz a ata: não abre a tela da assembleia
+            href: eu?.permissoes.includes('governanca')
+              ? `/governanca/${idAssembleia}`
+              : undefined,
           },
           { rotulo: 'Ata' },
         ]}

@@ -271,17 +271,36 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       '"Nova assembleia" cadastra uma assembleia; "Petições de convocação" reúne os pedidos de convocação feitos por um quinto dos associados ativos.',
     ],
   },
+  '/governanca/:id/ata': {
+    paraQue:
+      'A ata de uma assembleia: o texto gerado da sessão, as deliberações e o documento assinado.',
+    passos: [
+      'Sem ata ainda, use "Gerar ata"; no rascunho, escreva o "Relato da secretaria", clique em "Salvar relato" e depois em "Travar registro interno (numerar)".',
+      '"Registrar deliberação" guarda cada decisão da assembleia, com o tipo e o texto; "Concluir" marca a decisão como cumprida e "Revogar" pede o motivo.',
+      'Concluir uma eleição dá posse ao eleito: escolha a pessoa, o órgão, o cargo e o início do mandato, e clique em "Concluir deliberação".',
+      'Em "Documento oficial", escolha o arquivo assinado e clique em "Anexar documento".',
+    ],
+    atencao:
+      'Só o Presidente ou o 1º Secretário em exercício conclui uma eleição, e ninguém a conclui com o próprio mandato: na reeleição de um deles, quem conclui é o outro. Sem 1º Secretário em exercício, o 2º Secretário faz a ata e conclui a eleição no lugar dele.',
+  },
   '/governanca/mandatos': {
     paraQue:
       'Quem ocupa cada cargo nos órgãos da associação: posse, encerramento e conflito de interesse.',
     passos: [
       '"Mandatos vencendo" mostra os mandatos que terminam no prazo escolhido (de 30 a 365 dias).',
       'Para dar posse, use "Registrar mandato" com associado, órgão, cargo e "Data de início"; "Data de fim previsto (opcional)" em branco usa a duração padrão do mandato.',
+      'O mandato vale do começo do primeiro dia até o fim do último, no horário de Belém. O mandato antigo termina no dia da posse do novo, e nesse dia só o novo vale: use as datas da ata.',
+      'Na primeira vez, com nenhum cargo registrado, siga a ordem: os Vice-Presidentes, os Tesoureiros e o Conselho Fiscal; por último o 1º Secretário, já com acesso ao sistema, que registra o Presidente e o 2º Secretário.',
       '"Encerrar mandato" pede o motivo (Renúncia, Destituição ou Impedimento temporário) e "Confirmar encerramento".',
+      'O mandato do Presidente só se encerra com quem assume no mesmo ato: um Vice-Presidente, interinamente, ou o novo Presidente eleito.',
+      'Quem quer deixar o próprio cargo renuncia em Meu perfil > Meus cargos; o texto que a pessoa escreveu aparece aqui, no mandato encerrado, para quem registra mandatos.',
+      'A troca do Presidente é feita por duas pessoas: "Pedir a troca" deixa o pedido no alto da tela, e outra pessoa da Diretoria, que não seja quem pediu nem quem assume, usa "Confirmar a troca" com a senha dela. Até lá nada muda.',
+      'Quem confirma tem pelo menos 30 dias no cargo e com acesso ao sistema, e não os recebeu de quem pediu nesse prazo. A tela diz quem pode confirmar, a partir de quando e até que dia; sem confirmação em 30 dias, o pedido vence e é preciso pedir de novo.',
+      'Na eleição de uma Diretoria inteira, peça a posse do Presidente aqui, alguns dias antes do fim do mandato, enquanto a Diretoria atual ainda confirma; os outros cargos entram pela ata.',
       '"Declarar conflito" registra um conflito de interesse; "Encerrar" o encerra.',
     ],
     atencao:
-      'Quem fica sem nenhum mandato tem a foto do site apagada; se voltar a ter mandato, é preciso enviar a foto de novo.',
+      'Só o Presidente e o 1º Secretário em exercício registram e encerram mandatos (o 2º Secretário, quando não há 1º em exercício), e ninguém registra o próprio. O sistema recusa a posse ou o encerramento que deixaria para registrar só quem não tem acesso ao sistema: use "Conceder acesso" antes. Quem fica sem nenhum mandato tem a foto do site apagada; se voltar a ter mandato, é preciso enviar a foto de novo.',
   },
   '/projetos': {
     paraQue:

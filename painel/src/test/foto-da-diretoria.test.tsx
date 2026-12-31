@@ -27,6 +27,7 @@ const api = vi.hoisted(() => ({
   listarConflitosInteresse: vi.fn(),
   listarAssociados: vi.fn(),
   listarOpcoesCatalogo: vi.fn(),
+  obterTrocaDoPresidente: vi.fn(),
 }))
 vi.mock('@/lib/api', async (original) => ({
   ...(await original<typeof import('@/lib/api')>()),
@@ -627,6 +628,7 @@ describe('Tela Mandatos: onde o bloco aparece', () => {
     api.listarOpcoesCatalogo.mockResolvedValue([])
     api.listarMandatosVencendo.mockResolvedValue([])
     api.listarConflitosInteresse.mockResolvedValue([])
+    api.obterTrocaDoPresidente.mockResolvedValue({ troca: null })
   })
 
   it('só quem tem mandato vigente ganha o bloco, e uma vez só por pessoa (a foto é da pessoa, não do mandato)', async () => {

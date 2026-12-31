@@ -30,7 +30,7 @@ from app.auditoria import registrar_auditoria
 from app.models.associados import Associado
 from app.models.core import AuditLog, PermissaoSistema, Usuario
 from app.models.nova_senha import CodigoDeNovaSenha
-from app.services import comunicacao, notificacoes
+from app.services import comunicacao, notificacoes, tentativas_de_entrada
 from app.services.protecao_publica import limitar_taxa_por_ip
 
 LOG = logging.getLogger("asaf.esqueci_a_senha")
@@ -244,9 +244,12 @@ def trocar_senha(db: Session, *, cpf: str, codigo: str, senha_nova: str, ip: str
         db.rollback()
         raise HTTPException(status_code=400, detail=MENSAGEM_DO_CODIGO_INVALIDO)
     usuario.senha_hash = security.hash_senha(senha_nova)
+    if usuario.senha_provisoria:
+        usuario.recebeu_acesso()  # até aqui, a senha era conhecida por quem deu o acesso
     usuario.senha_provisoria = False
     usuario.tentativas_falhas = 0
     usuario.bloqueado_ate = None
+    tentativas_de_entrada.esquecer(db, cpf=cpf)  # quem errou a senha até ter de esperar entra logo com a nova
     # nenhuma sessão se renova (os refresh caem) e nenhum access token de antes da troca vale mais (v9.6s, I1 da revisão de portão)
     security.encerrar_as_sessoes_de_antes_da_troca_da_senha(db, usuario)
     registrar_auditoria(db, usuario, "usuarios", "SENHA_TROCADA_PELO_CODIGO", id_registro_afetado=usuario.id_usuario, ip_origem=ip)  # o commit único
@@ -260,6 +263,9 @@ def limpar_vencidos(db: Session, agora: Optional[datetime] = None) -> int:
 
     limite = (agora or datetime.utcnow()) - timedelta(days=1)
     total = db.query(CodigoDeNovaSenha).filter(CodigoDeNovaSenha.criado_em < limite).delete(synchronize_session=False)
-    total += db.query(TentativaAcessoPublico).filter(TentativaAcessoPublico.rota.like("nova-senha-%"), TentativaAcessoPublico.criado_em < limite).delete(synchronize_session=False)
+    for prefixo in ("nova-senha-", tentativas_de_entrada.PREFIXO):  # e as senhas erradas ao entrar, que só contam por 24 horas
+        total += db.query(TentativaAcessoPublico).filter(
+            TentativaAcessoPublico.rota.like(prefixo + "%"), TentativaAcessoPublico.criado_em < limite,
+        ).delete(synchronize_session=False)
     db.commit()
     return total

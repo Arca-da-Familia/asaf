@@ -175,12 +175,14 @@ CLASSIFICACAO: dict[str, Tabela] = {
     # ---------------------------------------------------------------- acesso ao painel e Auditoria
     "usuarios": Tabela(colunas={
         "email": P, "senha_hash": P, "mfa_secret": P, "ativo": P, "data_criacao": NP, "tentativas_falhas": NP, "bloqueado_ate": NP, "mfa_ativado": NP,
-        "senha_provisoria": NP, "mfa_ultimo_passo_totp": NP, "versao_da_sessao": NP,
+        "senha_provisoria": NP, "mfa_ultimo_passo_totp": NP, "versao_da_sessao": NP, "acesso_desde": NP,
+        "id_usuario_deu_acesso": NP,
     }),
     "tokens_acesso": Tabela(colunas={"ip_origem": P, "user_agent": P}),
     "audit_log": Tabela(colunas={"ip_origem": P, "dados_antes": LIVRE, "dados_depois": LIVRE}),
     # ---------------------------------------------------------------- Diretoria, governança, documentos
-    "mandatos": Tabela(titulares=(DIRIGENTE,), colunas={"motivo_encerramento": P}),
+    "mandatos": Tabela(titulares=(DIRIGENTE,), colunas={"motivo_encerramento": P, "declaracao_de_renuncia": LIVRE}),
+    "trocas_da_presidencia": Tabela(titulares=(DIRIGENTE,), colunas={"motivo": P, "motivo_recusa": LIVRE}),
     "fotos_da_diretoria": Tabela(titulares=(DIRIGENTE,), nao_herda_crianca=True, colunas={"arquivo_nome": P, "alt": P, "autorizacao_imagem": M}),
     "declaracoes_conflito_interesse": Tabela(titulares=(DIRIGENTE,), colunas={"descricao": LIVRE}),
     "atos_do_encarregado": Tabela(titulares=(DIRIGENTE,), colunas={

@@ -28,6 +28,7 @@ NAO_SAO_LISTA = (
         "/api/privacidade/titulares/relatorio",
         "/api/publico/doacao", "/api/publico/doacao/pix", "/api/publico/instituicao", "/api/publico/eventos/consentimento-lgpd",
         "/api/publico/atendimentos/prazos", "/api/publico/descadastro", "/api/visitante/minha-conta",
+        "/api/mandatos/troca-da-presidencia",
         "/api/meu-treinamento-de-privacidade", "/api/minhas-preferencias-de-comunicacao/",
     },
 )
@@ -40,6 +41,7 @@ DO_PROPRIO_USUARIO = (
     {
         "/api/meus-avisos/", "/api/minhas-notificacoes/", "/api/meus-pedidos-do-titular", "/api/minhas-assembleias", "/api/eventos/minhas-inscricoes",
         "/api/voluntariado/meu-historico-horas", "/api/voluntariado/minha-escala", "/auth/sessoes", "/auth/webauthn/credenciais", "/auth/me/documentos",
+        "/api/mandatos/meus",
     },
 )
 CADASTRO_PEQUENO = (

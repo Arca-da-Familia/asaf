@@ -12,7 +12,7 @@ import pytest
 from app.models.associados import Associado
 from app.models.core import AuditLog, ConfiguracaoInstitucional
 from app.models.financeiro import LembreteMensalidadeEnviado, PlanoDeContas, PlanoDeContribuicao, TituloFinanceiro
-from app.services import comunicacao, contas_a_pagar, lembretes, preferencias_de_comunicacao
+from app.services import comunicacao, contas_a_pagar, contribuicoes, lembretes, preferencias_de_comunicacao
 from tests.test_cobranca_periodicidade import _escolher, _gerar, _plano
 from tests.test_contribuicoes import _criar_conta
 from tests.test_lembretes import _criar_titulo_a_receber
@@ -364,7 +364,20 @@ def test_quem_ficou_sem_lembrete_por_falta_de_email_e_contado_sem_nome(client, a
 # --- T6 (parte técnica): o mês que ficou sem cobrança aparece ----------------------------------------------------------------------------------------------
 
 
-def test_o_mes_sem_a_cobranca_do_dia_1_deixa_a_conferencia_vermelha_ate_a_cobranca_sair(client, auth_headers, db, conta, monkeypatch):
+@pytest.fixture
+def so_os_do_teste(db):
+    """A conferência olha TODOS os associados: os que outros testes deixaram sem plano saem da cobrança durante o teste."""
+    antes = dict(db.query(Associado.id_associado, Associado.status_arrolamento).filter(Associado.status_arrolamento.in_(contribuicoes.STATUS_ELEGIVEIS_PARA_COBRANCA)).all())
+    db.query(Associado).filter(Associado.id_associado.in_(antes)).update({"status_arrolamento": "Desligado"})
+    db.commit()
+    yield
+    db.rollback()
+    for id_associado, status in antes.items():
+        db.query(Associado).filter(Associado.id_associado == id_associado).update({"status_arrolamento": status})
+    db.commit()
+
+
+def test_o_mes_sem_a_cobranca_do_dia_1_deixa_a_conferencia_vermelha_ate_a_cobranca_sair(client, auth_headers, db, conta, monkeypatch, so_os_do_teste):
     from scripts import conferir_cobranca_do_mes as roteiro
 
     categoria = f"CategoriaConferencia{conta}"
@@ -394,7 +407,7 @@ def test_o_mes_sem_a_cobranca_do_dia_1_deixa_a_conferencia_vermelha_ate_a_cobran
     assert no_dia(2)[0] == 0
 
 
-def test_a_geracao_que_deixou_gente_sem_cobranca_nao_cala_a_conferencia(client, auth_headers, db, conta, monkeypatch):
+def test_a_geracao_que_deixou_gente_sem_cobranca_nao_cala_a_conferencia(client, auth_headers, db, conta, monkeypatch, so_os_do_teste):
     from scripts import conferir_cobranca_do_mes as roteiro
 
     categoria = f"CategoriaConferenciaFalta{conta}"
@@ -404,7 +417,10 @@ def test_a_geracao_que_deixou_gente_sem_cobranca_nao_cala_a_conferencia(client, 
     db.commit()
     assert sum(_gerar(client, auth_headers, "2087-08")["sem_cobranca"].values()) >= 1
     monkeypatch.setattr(comunicacao, "hoje", lambda: date(2087, 8, 5))
-    assert _rodar(roteiro)[0] == 0  # ainda não há como cobrar: quem acusou foi a própria rotina do dia 1
+    for dia in (5, 28):  # enquanto ninguém acerta o cadastro, a conferência diz que falta gente, todo dia, e sem o nome
+        monkeypatch.setattr(comunicacao, "hoje", lambda dia=dia: date(2087, 8, dia))
+        codigo, impresso = _rodar(roteiro)
+        assert codigo == 1 and "1 associado(s) sem cobrança" in impresso and "nada pendente" not in impresso and associado.nome_completo not in impresso, impresso
 
     associado.periodicidade_contribuicao = "Mensal"  # o cadastro foi acertado, mas ninguém gerou de novo
     db.commit()
@@ -412,6 +428,46 @@ def test_a_geracao_que_deixou_gente_sem_cobranca_nao_cala_a_conferencia(client, 
     assert codigo == 1 and "08/2087" in impresso
     _gerar(client, auth_headers, "2087-08")
     assert _rodar(roteiro)[0] == 0
+
+
+def test_sem_geracao_nenhuma_e_so_com_cadastro_por_acertar_a_conferencia_avisa(client, auth_headers, db, conta, monkeypatch, so_os_do_teste):
+    from scripts import conferir_cobranca_do_mes as roteiro
+
+    categoria = f"CategoriaConferenciaCadastro{conta}"
+    _plano(client, auth_headers, categoria=categoria, periodicidade="Mensal", valor=90, conta_receita=conta)
+    db.get(Associado, _criar_associado(client, categoria=categoria)["id_associado"]).periodicidade_contribuicao = "Semestral"
+    db.commit()
+    monkeypatch.setattr(comunicacao, "hoje", lambda: date(2085, 5, 7))
+    codigo, impresso = _rodar(roteiro)
+    assert codigo == 1 and "1 associado(s) sem cobrança" in impresso and "a cobrar" not in impresso, impresso
+
+
+def test_a_conferencia_vale_pela_ultima_geracao_do_mes(client, auth_headers, db, conta, monkeypatch, so_os_do_teste):
+    from scripts import conferir_cobranca_do_mes as roteiro
+
+    categoria = f"CategoriaConferenciaUltima{conta}"
+    _plano(client, auth_headers, categoria=categoria, periodicidade="Mensal", valor=90, conta_receita=conta)
+    _criar_associado(client, categoria=categoria)
+    monkeypatch.setattr(comunicacao, "hoje", lambda: date(2086, 11, 9))
+    assert not _gerar(client, auth_headers, "2086-11")["sem_cobranca"]
+    assert _rodar(roteiro)[0] == 0
+
+    # a primeira geração saiu completa; a seguinte deixou gente de fora
+    novo = db.get(Associado, _criar_associado(client, categoria=categoria)["id_associado"])
+    novo.periodicidade_contribuicao = "Semestral"
+    db.commit()
+    assert _gerar(client, auth_headers, "2086-11")["sem_cobranca"]
+    codigo, impresso = _rodar(roteiro)
+    assert codigo == 1 and "sem cobrança" in impresso, impresso
+    novo.periodicidade_contribuicao = "Mensal"
+    db.commit()
+    codigo, impresso = _rodar(roteiro)
+    assert codigo == 1 and "1 associado(s) a cobrar" in impresso, impresso
+
+    # e o contrário: a primeira deixou gente de fora, a última saiu completa; quem entra depois não acende a conferência
+    _gerar(client, auth_headers, "2086-11")
+    _criar_associado(client, categoria=categoria)
+    assert _rodar(roteiro) == (0, "[conferir-cobranca] cobrança de 11/2086: nada pendente\n")
 
 
 def test_quem_entra_depois_de_uma_geracao_completa_nao_acende_a_conferencia(client, auth_headers, db, conta, monkeypatch):

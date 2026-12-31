@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode } from 'react'
-import { Navigate, Outlet, Route, Routes } from 'react-router'
+import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router'
 
 import { ErrorBoundary } from '@/components/feedback/ErrorBoundary'
 import { Shell } from '@/components/layout/Shell'
@@ -563,6 +563,33 @@ export function RequireAnyPermission({
     return <Navigate to="/403" replace state={{ permissao: permissions[0] }} />
   }
   return <>{children}</>
+}
+
+// O 2º Secretário, sem 1º Secretário em exercício, registra mandatos e faz as atas sem ter `governanca` (Estatuto, art. 22): de toda a Governança, ele só
+// abre estas telas (e, sem `redigir_atas`, só "Mandatos").
+const TELAS_DE_QUEM_FAZ_A_ATA =
+  /^\/governanca(\/(atas|deliberacoes|\d+\/ata))?\/?$/
+
+export function GovernancaOuSoMandatos() {
+  const { data, isLoading } = useMe()
+  const { pathname } = useLocation()
+  if (isLoading) return null
+  if (
+    !data?.permissoes.includes('governanca') &&
+    data?.permissoes.includes('registrar_mandatos') &&
+    pathname !== '/governanca/mandatos' &&
+    !(
+      data.permissoes.includes('redigir_atas') &&
+      TELAS_DE_QUEM_FAZ_A_ATA.test(pathname)
+    )
+  ) {
+    return <Navigate to="/governanca/mandatos" replace />
+  }
+  return (
+    <RequireAnyPermission permissions={['governanca', 'registrar_mandatos']}>
+      <Outlet />
+    </RequireAnyPermission>
+  )
 }
 
 function App() {
@@ -1211,14 +1238,7 @@ function App() {
                 />
               </Route>
             </Route>
-            <Route
-              path="/governanca"
-              element={
-                <RequirePermission permission="governanca">
-                  <Outlet />
-                </RequirePermission>
-              }
-            >
+            <Route path="/governanca" element={<GovernancaOuSoMandatos />}>
               <Route
                 index
                 element={

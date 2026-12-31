@@ -81,7 +81,7 @@ class MeResponse(BaseModel):
     email: Optional[str] = None
     nivel: Optional[str] = None
     mfa_ativado: bool
-    # v0.2.2 - o nível exige MFA (configurável no catálogo) e o usuário ainda não ativou.
+    # v0.2.2 - o nível exige MFA (configurável no catálogo), ou a pessoa tem cargo ativo (v9.6t), e o usuário ainda não ativou.
     mfa_obrigatorio: bool = False
     mfa_pendente: bool = False
     # achado da v6.2d: a senha dada pela secretaria em "Conceder acesso" é provisória; enquanto não for trocada, o painel só abre a tela de troca

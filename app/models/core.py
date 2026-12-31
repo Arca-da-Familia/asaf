@@ -1,4 +1,6 @@
 from datetime import datetime
+from typing import Optional
+
 from sqlalchemy import Column, Integer, String, Boolean, ForeignKey, DateTime, Table, UniqueConstraint, Text, JSON
 from sqlalchemy.dialects.postgresql import JSONB
 
@@ -183,6 +185,16 @@ class Usuario(Base):
     # de versão anterior deixa de valer (`_usuario_do_token`). Sem isso, o token tirado antes da troca (inclusive por quem conhecia a senha
     # provisória) seguia valendo até vencer. Token sem a versão (emitido antes desta versão do sistema) vale como 0.
     versao_da_sessao = Column(Integer, nullable=False, default=0, server_default="0")
+    # Desde quando a pessoa tem ESTE acesso e que conta o deu (ver `recebeu_acesso`). Vazio: desde a criação da conta.
+    acesso_desde = Column(DateTime, nullable=True)
+    id_usuario_deu_acesso = Column(Integer, nullable=True)  # só o número da conta
+
+    def recebeu_acesso(self, de: Optional[int] = None) -> None:
+        """Outra pessoa deu ou devolveu o acesso (`de`), ou a própria trocou a senha provisória: o tempo de acesso, que conta para ser a segunda pessoa
+        da troca do Presidente, recomeça (`app/services/troca_da_presidencia.py`)."""
+        self.acesso_desde = datetime.utcnow()
+        if de is not None:
+            self.id_usuario_deu_acesso = de
 
 class TokenAcesso(Base):
     __tablename__ = "tokens_acesso"

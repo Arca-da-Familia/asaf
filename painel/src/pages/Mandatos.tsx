@@ -2,9 +2,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { z } from 'zod'
 
+import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { ErroCampo, FormShell } from '@/components/forms/FormShell'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { DeclaracaoDeRenuncia } from '@/components/mandatos/DeclaracaoDeRenuncia'
 import { FotoDaDiretoria } from '@/components/mandatos/FotoDaDiretoria'
+import { TrocaDoPresidente } from '@/components/mandatos/TrocaDoPresidente'
 import { Button } from '@/components/ui/button'
 import {
   criarMandato,
@@ -16,13 +19,17 @@ import {
   listarMandatos,
   listarMandatosVencendo,
   listarOpcoesCatalogo,
+  type AssociadoListagem,
+  type Mandato,
 } from '@/lib/api'
+import { hojeParaCampoDeData } from '@/lib/atendimentos'
 import { formatarData, formatarDia } from '@/lib/datas'
 import {
   declaracaoConflitoCriarSchema,
   mandatoCriarSchema,
   mandatoEncerrarSchema,
 } from '@/lib/schemas'
+import { useMe } from '@/lib/use-me'
 
 // v2.5.5 (FASE 2.5 - Painel) - Mandatos/órgãos (backend v2.1) e conflito de interesse (Art. 20,
 // §único) nunca tiveram tela própria: só apareciam embutidos dentro da conclusão de uma
@@ -30,24 +37,142 @@ import {
 // registrar posse fora de uma eleição (ex.: recomposição por vacância, Art. 26), encerrar
 // mandato antecipadamente e declarar/encerrar conflito de interesse - sem duplicar nenhuma
 // regra que o backend já valida.
+// v9.6t (decisão do Presidente, 25/11/2026) - quem registra e encerra mandato é o Presidente ou o 1º Secretário em exercício: o servidor diz quem é em
+// `permissoes` (`registrar_mandatos`), e os botões só aparecem para eles. O mandato do Presidente só se encerra com quem assume no mesmo ato.
+const VICE_PRESIDENTES = ['VICE_PRESIDENTE', 'VICE_PRESIDENTE_2']
+
+function daPresidencia(m: Mandato) {
+  return (
+    m.orgao_codigo === 'DIRETORIA_EXECUTIVA' && m.cargo_codigo === 'PRESIDENTE'
+  )
+}
+
+type DadosDoMandato = z.infer<typeof mandatoCriarSchema>
+
+const REGISTRADORES = ['PRESIDENTE', 'SECRETARIO', 'VICE_SECRETARIO']
+
+/** Os cargos da Diretoria em exercício que registram mandatos (a mesma regra do servidor, `pode_registrar_mandatos`). */
+const registradoresEmExercicio = (mandatos: Mandato[]) =>
+  mandatos.filter(
+    (m) =>
+      m.vigente &&
+      m.orgao_codigo === 'DIRETORIA_EXECUTIVA' &&
+      REGISTRADORES.includes(m.cargo_codigo),
+  )
+
+/** Com esta posse, quem está registrando deixa de poder registrar? Acontece na primeira carga (quem registra não tem cargo), com o 2º Secretário que
+ * registra o 1º e com quem registra o próprio sucessor no dia em que o seu mandato termina. O mandato que já terminou é só histórico; sem a data do fim, a tela avisa por garantia. */
+function deixaDeRegistrar(
+  dados: DadosDoMandato,
+  mandatos: Mandato[],
+  idDeQuemRegistra: number | null | undefined,
+): boolean {
+  if (
+    dados.orgao_codigo !== 'DIRETORIA_EXECUTIVA' ||
+    !REGISTRADORES.includes(dados.cargo_codigo) ||
+    (dados.data_fim_previsto &&
+      dados.data_fim_previsto <= hojeParaCampoDeData())
+  )
+    return false
+  const meus = registradoresEmExercicio(mandatos)
+    .filter((m) => m.id_associado === idDeQuemRegistra)
+    .filter(
+      (m) =>
+        m.cargo_codigo !== dados.cargo_codigo ||
+        m.data_fim_previsto.slice(0, 10) !== dados.data_inicio,
+    )
+    .map((m) => m.cargo_codigo)
+  if (meus.length === 0) return true
+  return (
+    meus.every((c) => c === 'VICE_SECRETARIO') &&
+    dados.cargo_codigo === 'SECRETARIO'
+  )
+}
+
+function ConfirmarQuePassaAdiante({
+  dados,
+  mandatos,
+  associados,
+  onResposta,
+}: {
+  dados: DadosDoMandato
+  mandatos: Mandato[]
+  associados: AssociadoListagem[]
+  onResposta: (registrar: boolean) => void
+}) {
+  const pessoa = associados.find((a) => a.id_associado === dados.id_associado)
+  const nome = pessoa?.nome_completo ?? 'a pessoa escolhida'
+  const semAcesso = pessoa?.tem_acesso === false
+  const desligada = pessoa?.status_arrolamento === 'Desligado'
+  const comCargo = registradoresEmExercicio(mandatos)
+  const desde =
+    dados.data_inicio > hojeParaCampoDeData()
+      ? `A partir de ${formatarDia(dados.data_inicio)}`
+      : 'A partir deste registro'
+  return (
+    <ConfirmDialog
+      aberto
+      onAbertoChange={(aberto) => !aberto && onResposta(false)}
+      titulo="Você vai deixar de registrar mandatos"
+      descricao={
+        <>
+          {desde}, quem registra e encerra mandatos é {nome}, e você deixa de
+          poder.
+          <span className="mt-2 block">
+            {desligada
+              ? `${nome} não entra no sistema: o cadastro está como Desligado. Cancele e, em Associados, use "Readmitir associado" antes.`
+              : semAcesso
+                ? `${nome} ainda não tem acesso ao sistema. Cancele e, em Associados, use "Conceder acesso" antes.`
+                : `Confira se ${nome} já entrou no sistema, trocou a senha provisória e cadastrou o segundo passo do login.`}
+          </span>
+          {comCargo.length === 0 && (
+            <span className="mt-2 block">
+              A ordem certa: primeiro os Vice-Presidentes, os Tesoureiros e o
+              Conselho Fiscal; por último, o 1º Secretário (ou o Presidente, se
+              o 1º Secretário for você). Quem ficou por último entra no sistema
+              e registra os que faltam.
+            </span>
+          )}
+        </>
+      }
+      rotuloConfirmar="Registrar mesmo assim"
+      onConfirmar={() => onResposta(true)}
+    />
+  )
+}
+
+const TROCA_PEDIDA =
+  'Pedido de troca do Presidente feito. Ele está no alto desta tela e só vale depois que outra pessoa da Diretoria confirmar.'
+
 function BlocoEncerrarMandato({
-  idMandato,
+  mandato: aEncerrar,
+  mandatos,
+  associados,
   onFechar,
   onEncerrado,
 }: {
-  idMandato: number
+  mandato: Mandato
+  mandatos: Mandato[]
+  associados: AssociadoListagem[]
   onFechar: () => void
-  onEncerrado: (pendencia: string | null, fotoApagada: boolean) => void
+  onEncerrado: (resposta: Awaited<ReturnType<typeof encerrarMandato>>) => void
 }) {
   const queryClient = useQueryClient()
+  const vices = new Set(
+    mandatos
+      .filter((m) => m.vigente && m.orgao_codigo === aEncerrar.orgao_codigo)
+      .filter((m) => VICE_PRESIDENTES.includes(m.cargo_codigo))
+      .map((m) => m.id_associado),
+  )
   const encerrar = useMutation({
     mutationFn: (v: z.infer<typeof mandatoEncerrarSchema>) =>
-      encerrarMandato(idMandato, v),
+      encerrarMandato(aEncerrar.id_mandato, v),
     onSuccess: (mandato) => {
       queryClient.invalidateQueries({ queryKey: ['mandatos'] })
+      queryClient.invalidateQueries({ queryKey: ['troca-do-presidente'] })
       queryClient.invalidateQueries({ queryKey: ['mandatos-vencendo'] })
       // o bloco fecha ao encerrar, então o aviso da vacância (Art. 26) sobe para a tela em vez de morrer junto com ele
-      onEncerrado(mandato.pendencia ?? null, mandato.foto_apagada === true)
+      onEncerrado(mandato)
       onFechar()
     },
   })
@@ -55,7 +180,13 @@ function BlocoEncerrarMandato({
   return (
     <FormShell<z.infer<typeof mandatoEncerrarSchema>>
       schema={mandatoEncerrarSchema}
-      defaultValues={{ motivo: 'Renúncia', referencia_ato: '' }}
+      defaultValues={{
+        motivo: 'Renúncia',
+        referencia_ato: '',
+        quem_assume: daPresidencia(aEncerrar)
+          ? { forma: 'INTERINO', id_associado: 0, data_fim_previsto: '' }
+          : undefined,
+      }}
       onSubmit={(v) => encerrar.mutateAsync(v)}
       className="mt-2 v3-space-y-2 rounded-md border border-border bg-muted/20 p-3"
     >
@@ -77,13 +208,78 @@ function BlocoEncerrarMandato({
             placeholder="Referência do ato (opcional)"
             className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
           />
+          {daPresidencia(aEncerrar) && (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <p className="text-sm sm:col-span-2">
+                A Presidência não fica vaga: informe quem assume no mesmo ato. A
+                troca só vale depois que outra pessoa da Diretoria confirmar.
+              </p>
+              <div className="min-w-0">
+                <select
+                  {...form.register('quem_assume.forma', {
+                    onChange: () =>
+                      form.setValue('quem_assume.id_associado', 0),
+                  })}
+                  aria-label="Como assume a Presidência"
+                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                >
+                  <option value="INTERINO">Vice-Presidente interino</option>
+                  <option value="ELEITO">Novo Presidente eleito</option>
+                </select>
+              </div>
+              <div className="min-w-0">
+                <select
+                  {...form.register('quem_assume.id_associado')}
+                  aria-label="Quem assume a Presidência"
+                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                >
+                  <option value="0">Selecione quem assume…</option>
+                  {associados
+                    .filter(
+                      (a) =>
+                        a.id_associado !== aEncerrar.id_associado &&
+                        (form.watch('quem_assume.forma') === 'ELEITO' ||
+                          vices.has(a.id_associado)),
+                    )
+                    .map((a) => (
+                      <option key={a.id_associado} value={a.id_associado}>
+                        {a.nome_completo}
+                      </option>
+                    ))}
+                </select>
+                <ErroCampo
+                  mensagem={
+                    form.formState.errors.quem_assume?.id_associado?.message
+                  }
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="text-sm font-medium">
+                  Fim do mandato de quem assume (opcional)
+                </label>
+                <input
+                  type="date"
+                  {...form.register('quem_assume.data_fim_previsto')}
+                  className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                />
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Em branco: o interino vai até o fim do mandato de quem sai; o
+                  eleito, pela duração padrão do mandato.
+                </p>
+              </div>
+            </div>
+          )}
           <p className="text-xs text-muted-foreground">
             Quem fica sem nenhum mandato tem a foto do site apagada junto: a
             foto só existe enquanto há mandato.
           </p>
           <div className="flex gap-2">
             <Button type="submit" size="sm" disabled={encerrar.isPending}>
-              {encerrar.isPending ? 'Encerrando…' : 'Confirmar encerramento'}
+              {encerrar.isPending
+                ? 'Enviando…'
+                : daPresidencia(aEncerrar)
+                  ? 'Pedir a troca'
+                  : 'Confirmar encerramento'}
             </Button>
             <Button
               type="button"
@@ -100,12 +296,18 @@ function BlocoEncerrarMandato({
   )
 }
 
-function BlocoMandatos() {
+function BlocoMandatos({ daGovernanca }: { daGovernanca: boolean }) {
   const [apenasVigentes, setApenasVigentes] = useState(true)
   const [idParaEncerrar, setIdParaEncerrar] = useState<number | null>(null)
   const [mostrarNovo, setMostrarNovo] = useState(false)
-  const [avisoDaVacancia, setAvisoDaVacancia] = useState<string | null>(null)
+  const [aviso, setAviso] = useState<string | null>(null)
   const [avisoDaFoto, setAvisoDaFoto] = useState(false)
+  const [aConfirmar, setAConfirmar] = useState<{
+    dados: DadosDoMandato
+    responder: (registrar: boolean) => void
+  } | null>(null)
+  const { data: eu } = useMe()
+  const registra = !!eu?.permissoes.includes('registrar_mandatos')
   const queryClient = useQueryClient()
 
   const { data: mandatos, isLoading: carregandoMandatos } = useQuery({
@@ -143,17 +345,31 @@ function BlocoMandatos() {
     // Campos opcionais em branco chegam do formulário como '' (react-hook-form nunca deixa
     // undefined um input registrado) - backend espera ausência do campo (ou null), não uma
     // string vazia tentando virar data (mesmo padrão já usado em BlocoPauta::criarItemPauta).
-    mutationFn: (v: z.infer<typeof mandatoCriarSchema>) =>
+    mutationFn: (v: DadosDoMandato) =>
       criarMandato({
         ...v,
         data_fim_previsto: v.data_fim_previsto || undefined,
         ato_origem: v.ato_origem || undefined,
       }),
-    onSuccess: () => {
+    onSuccess: (resposta) => {
+      setAviso('troca_pedida' in resposta ? TROCA_PEDIDA : null)
       queryClient.invalidateQueries({ queryKey: ['mandatos'] })
+      queryClient.invalidateQueries({ queryKey: ['troca-do-presidente'] })
+      queryClient.invalidateQueries({ queryKey: ['me'] }) // v9.6t: na primeira carga, a posse do Presidente ou do Secretário tira de quem carrega
       setMostrarNovo(false)
     },
   })
+
+  async function registrarMandato(dados: DadosDoMandato) {
+    if (deixaDeRegistrar(dados, mandatos ?? [], eu?.id_associado)) {
+      const registrar = await new Promise<boolean>((responder) =>
+        setAConfirmar({ dados, responder }),
+      )
+      setAConfirmar(null)
+      if (!registrar) return
+    }
+    await criar.mutateAsync(dados)
+  }
 
   return (
     <section className="rounded-xl border border-border bg-card p-6">
@@ -168,17 +384,26 @@ function BlocoMandatos() {
             />
             Só vigentes
           </label>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setMostrarNovo((v) => !v)}
-          >
-            {mostrarNovo ? 'Cancelar' : 'Registrar mandato'}
-          </Button>
+          {registra && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setMostrarNovo((v) => !v)}
+            >
+              {mostrarNovo ? 'Cancelar' : 'Registrar mandato'}
+            </Button>
+          )}
         </div>
       </div>
 
-      {mostrarNovo && (
+      {eu && !registra && (
+        <p className="mb-3 text-sm text-muted-foreground">
+          Só o Presidente e o 1º Secretário em exercício registram e encerram
+          mandatos (o 2º Secretário, quando não há 1º Secretário em exercício).
+        </p>
+      )}
+
+      {registra && mostrarNovo && (
         <FormShell<z.infer<typeof mandatoCriarSchema>>
           schema={mandatoCriarSchema}
           defaultValues={{
@@ -189,7 +414,7 @@ function BlocoMandatos() {
             data_fim_previsto: '',
             ato_origem: '',
           }}
-          onSubmit={(v) => criar.mutateAsync(v)}
+          onSubmit={registrarMandato}
           className="mb-4 grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2"
         >
           {(form) => (
@@ -290,12 +515,21 @@ function BlocoMandatos() {
         </FormShell>
       )}
 
-      {avisoDaVacancia && (
+      {aConfirmar && (
+        <ConfirmarQuePassaAdiante
+          dados={aConfirmar.dados}
+          mandatos={mandatos ?? []}
+          associados={associados ?? []}
+          onResposta={aConfirmar.responder}
+        />
+      )}
+
+      {aviso && (
         <p
           role="status"
           className="mb-3 rounded-md border border-amber-600/30 bg-amber-600/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-400"
         >
-          Vaga aberta: {avisoDaVacancia}
+          {aviso}
         </p>
       )}
 
@@ -336,22 +570,25 @@ function BlocoMandatos() {
             </p>
             <p className="text-xs text-muted-foreground">
               {formatarDia(m.data_inicio)} até{' '}
-              {m.data_fim_efetivo
-                ? formatarData(m.data_fim_efetivo)
+              {/* sem motivo, o fim gravado é só o da posse de quem sucede, no mesmo dia do fim previsto */}
+              {m.data_fim_efetivo && m.motivo_encerramento
+                ? `${formatarData(m.data_fim_efetivo)} (encerramento antecipado) - ${m.motivo_encerramento}`
                 : formatarDia(m.data_fim_previsto)}
-              {m.data_fim_efetivo && ' (encerramento antecipado)'}
-              {m.motivo_encerramento && ` - ${m.motivo_encerramento}`}
             </p>
-            {mandatoDaFoto.get(m.id_associado) === m.id_mandato && (
-              <FotoDaDiretoria
-                idAssociado={m.id_associado}
-                nome={
-                  nomesPorId.get(m.id_associado) ??
-                  `Associado #${m.id_associado}`
-                }
-              />
+            {daGovernanca &&
+              mandatoDaFoto.get(m.id_associado) === m.id_mandato && (
+                <FotoDaDiretoria
+                  idAssociado={m.id_associado}
+                  nome={
+                    nomesPorId.get(m.id_associado) ??
+                    `Associado #${m.id_associado}`
+                  }
+                />
+              )}
+            {registra && !m.vigente && m.tem_declaracao_de_renuncia && (
+              <DeclaracaoDeRenuncia idMandato={m.id_mandato} />
             )}
-            {m.vigente && idParaEncerrar !== m.id_mandato && (
+            {registra && m.vigente && idParaEncerrar !== m.id_mandato && (
               <Button
                 variant="outline"
                 size="sm"
@@ -361,13 +598,20 @@ function BlocoMandatos() {
                 Encerrar mandato
               </Button>
             )}
-            {idParaEncerrar === m.id_mandato && (
+            {registra && idParaEncerrar === m.id_mandato && (
               <BlocoEncerrarMandato
-                idMandato={m.id_mandato}
+                mandato={m}
+                mandatos={mandatos ?? []}
+                associados={associados ?? []}
                 onFechar={() => setIdParaEncerrar(null)}
-                onEncerrado={(pendencia, fotoApagada) => {
-                  setAvisoDaVacancia(pendencia)
-                  setAvisoDaFoto(fotoApagada)
+                onEncerrado={(resposta) => {
+                  if ('troca_pedida' in resposta) return setAviso(TROCA_PEDIDA)
+                  setAviso(
+                    resposta.pendencia
+                      ? `Vaga aberta: ${resposta.pendencia}`
+                      : null,
+                  )
+                  setAvisoDaFoto(resposta.foto_apagada === true)
                 }}
               />
             )}
@@ -601,6 +845,8 @@ function BlocoConflitoInteresse() {
 }
 
 export function MandatosPage() {
+  const { data: eu } = useMe()
+  const daGovernanca = !!eu?.permissoes.includes('governanca')
   return (
     <>
       <PageHeader
@@ -611,9 +857,11 @@ export function MandatosPage() {
           { rotulo: 'Mandatos' },
         ]}
       />
-      <BlocoMandatosVencendo />
-      <BlocoMandatos />
-      <BlocoConflitoInteresse />
+      {/* v9.6t: o 2º Secretário no lugar do 1º registra mandatos sem ter o resto da Governança */}
+      <TrocaDoPresidente className="mb-6" />
+      {daGovernanca && <BlocoMandatosVencendo />}
+      <BlocoMandatos daGovernanca={daGovernanca} />
+      {daGovernanca && <BlocoConflitoInteresse />}
     </>
   )
 }

@@ -73,6 +73,8 @@ export type ItemModulo = {
   fim?: boolean // NavLink "end" - só a rota exata fica ativa, não qualquer sub-rota
   // v5.4a - só mostra o item a quem tem esta permissão (ex.: quem só aprova não vê "Novo documento").
   permissao?: string
+  // outras permissões que também mostram o item (como no módulo)
+  permissoesAlternativas?: string[]
   // v9.5c - o grupo do item na coluna do módulo (lista suspensa). Os módulos ganham grupos um a um, na rodada de desenho de cada um; sem grupo, a lista
   // fica como sempre foi (components/layout/MenuDoModulo.tsx).
   grupo?: string
@@ -131,7 +133,11 @@ export function itensVisiveis(
   permissoes: string[],
 ): ItemModulo[] {
   return (modulo.itens ?? []).filter(
-    (item) => !item.permissao || permissoes.includes(item.permissao),
+    (item) =>
+      !item.permissao ||
+      [item.permissao, ...(item.permissoesAlternativas ?? [])].some((p) =>
+        permissoes.includes(p),
+      ),
   )
 }
 
@@ -514,31 +520,40 @@ export const modulos: Modulo[] = [
     area: 'associacao',
     descricao: 'Assembleias, atas e mandatos',
     permissao: 'governanca',
+    permissoesAlternativas: ['registrar_mandatos'], // v9.6t: quem só registra mandatos vê só o item "Mandatos" (e as atas, com `redigir_atas`)
     icone: Landmark,
     itens: [
       {
         rota: '/governanca',
+        permissao: 'governanca',
+        permissoesAlternativas: ['redigir_atas'], // o 2º Secretário no lugar do 1º
         rotulo: 'Assembleias',
         icone: Gavel,
         fim: true,
       },
       {
         rota: '/governanca/nova',
+        permissao: 'governanca',
         rotulo: 'Nova assembleia',
         icone: CalendarPlus,
       },
       {
         rota: '/governanca/peticoes',
+        permissao: 'governanca',
         rotulo: 'Petições de convocação',
         icone: Handshake,
       },
       {
         rota: '/governanca/atas',
+        permissao: 'governanca',
+        permissoesAlternativas: ['redigir_atas'],
         rotulo: 'Atas',
         icone: FileText,
       },
       {
         rota: '/governanca/deliberacoes',
+        permissao: 'governanca',
+        permissoesAlternativas: ['redigir_atas'],
         rotulo: 'Deliberações pendentes',
         icone: ListChecks,
       },
@@ -549,16 +564,19 @@ export const modulos: Modulo[] = [
       },
       {
         rota: '/governanca/estatuto',
+        permissao: 'governanca',
         rotulo: 'Regras do Estatuto',
         icone: Scale,
       },
       {
         rota: '/governanca/disciplina',
+        permissao: 'governanca',
         rotulo: 'Disciplina',
         icone: ShieldAlert,
       },
       {
         rota: '/governanca/dissolucao',
+        permissao: 'governanca',
         rotulo: 'Dissolução',
         icone: Building2,
       },

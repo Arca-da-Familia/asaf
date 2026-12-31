@@ -31,6 +31,7 @@ from app.models.doacoes import Doacao
 from app.models.financeiro import TituloFinanceiro
 from app.models.filiacao import APROVADA, PropostaDeSocio, PropostaFiliacao
 from app.models.intencoes_de_doacao import CONFIRMADA, IntencaoDeDoacao
+from app.models.mandatos import Mandato
 from app.models.notificacoes_painel import NotificacaoPainel
 from app.models.protecao_publica import TentativaAcessoPublico
 from app.services import retencao_participacao
@@ -177,6 +178,14 @@ def _consentimentos_encerrados(db: Session, agora: datetime, dias: int) -> int:
     return n
 
 
+def _declaracoes_de_renuncia(db: Session, agora: datetime, dias: int) -> int:
+    """O texto de quem renunciou a um cargo: 5 anos depois do fim do mandato, apaga. O mandato, o motivo ("Renúncia") e as datas ficam (registro dos atos)."""
+    n = db.query(Mandato).filter(Mandato.declaracao_de_renuncia.isnot(None), Mandato.data_fim_efetivo < agora - timedelta(days=dias)).update(
+        {"declaracao_de_renuncia": None}, synchronize_session=False)
+    db.commit()
+    return n
+
+
 def _leitura_de_avisos(db: Session, agora: datetime, dias: int) -> int:
     """v6.1 - a prova de leitura de um aviso do mural (quem recebeu, leu e confirmou): o prazo da lei (5 anos) depois de o aviso sair do mural; o aviso e os totais ficam."""
     from app.services.comunicacao import apagar_leituras_vencidas
@@ -194,6 +203,7 @@ REGRAS: tuple[Regra, ...] = (
     Regra("associado_desligado", "Associado desligado", "PRAZO_RETENCAO_DESLIGADO_DIAS", 1825, _associado_desligado),
     Regra("leitura_de_avisos", "Quem recebeu, leu e confirmou um aviso do mural", "PRAZO_RETENCAO_LEITURA_DE_AVISOS_DIAS", 1825, _leitura_de_avisos),
     Regra("consentimentos_encerrados", "Prova de consentimento encerrado (revogado ou acabado)", "PRAZO_RETENCAO_CONSENTIMENTOS_DIAS", 1825, _consentimentos_encerrados),
+    Regra("declaracoes_de_renuncia", "Texto de quem renunciou a um cargo", "PRAZO_RETENCAO_RENUNCIA_DIAS", 1825, _declaracoes_de_renuncia),
     # v7.1d - anonimizam a pessoa e mantêm as contagens (a ordem importa: o voluntário e o participante encerram o papel antes de o associado desligado ser conferido de novo
     # na próxima rodada; cada regra só anonimiza quem não tem outro vínculo)
     Regra("inscricoes_e_presencas", "Inscrições e presenças em evento", "PRAZO_RETENCAO_INSCRICOES_DIAS", 1825, retencao_participacao.inscricoes_e_presencas),

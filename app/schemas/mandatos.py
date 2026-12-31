@@ -1,5 +1,5 @@
 from datetime import date
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, field_validator
 
@@ -23,9 +23,18 @@ class MandatoCriar(BaseModel):
         return v.strip().upper()
 
 
+class QuemAssumeAPresidencia(BaseModel):
+    """v9.6t - quem assume no mesmo ato em que o mandato do Presidente se encerra: o novo eleito ou um Vice-Presidente, interino (Estatuto, art. 21)."""
+    id_associado: int
+    forma: Literal["ELEITO", "INTERINO"]
+    # Opcional: o eleito usa DURACAO_MANDATO_ANOS; o interino, o fim do mandato de quem saiu.
+    data_fim_previsto: Optional[date] = None
+
+
 class MandatoEncerrar(BaseModel):
     motivo: str
     referencia_ato: Optional[str] = None
+    quem_assume: Optional[QuemAssumeAPresidencia] = None
 
     @field_validator("motivo")
     @classmethod
@@ -33,6 +42,33 @@ class MandatoEncerrar(BaseModel):
         if v not in MOTIVOS_ENCERRAMENTO_ANTECIPADO:
             raise ValueError(f"Motivo deve ser um de: {', '.join(sorted(MOTIVOS_ENCERRAMENTO_ANTECIPADO))}.")
         return v
+
+
+class ConfirmarComSenha(BaseModel):
+    senha: str
+
+
+class Renunciar(BaseModel):
+    declaracao: str
+    senha: str
+
+    @field_validator("declaracao")
+    @classmethod
+    def validar_declaracao(cls, v):
+        if not 5 <= len(v.strip()) <= 4000:
+            raise ValueError("Escreva por que você renuncia (de 5 a 4.000 letras).")
+        return v.strip()
+
+
+class RecusarTroca(BaseModel):
+    motivo: str
+
+    @field_validator("motivo")
+    @classmethod
+    def validar_motivo(cls, v):
+        if not 3 <= len(v.strip()) <= 500:
+            raise ValueError("Escreva o motivo da recusa (de 3 a 500 letras).")
+        return v.strip()
 
 
 class DeclaracaoConflitoInteresseCriar(BaseModel):
