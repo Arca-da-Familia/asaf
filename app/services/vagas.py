@@ -186,6 +186,7 @@ def _alterar_status_na_mesma_operacao(db: Session, *, id_inscricao: int, novo_st
     if vai_ocupar and not ocupava:
         _cobrar_quem_ocupou_a_vaga(db, atualizada)
     elif not vai_ocupar:
+        _passar_cobranca_adiante(db, atualizada)
         _encerrar_cobranca(db, atualizada)
 
     promovida = None
@@ -201,6 +202,12 @@ def _cobrar_quem_ocupou_a_vaga(db: Session, inscricao: Inscricao) -> None:
     evento = servico_status_do_evento.evento_do_contexto(db, inscricao.contexto_tipo, inscricao.id_contexto)
     if evento is not None:
         cobranca_evento.cobrar_inscricao(db, evento=evento, inscricao=inscricao)
+
+
+def _passar_cobranca_adiante(db: Session, inscricao: Inscricao) -> None:
+    from app.services import cobranca_evento
+
+    cobranca_evento.passar_cobranca_adiante(db, inscricao)
 
 
 def _encerrar_cobranca(db: Session, inscricao: Inscricao) -> None:
@@ -360,6 +367,7 @@ def _cancelar_na_mesma_operacao(db: Session, *, token_cancelamento: str) -> tupl
 
     # primeiro o cancelamento (quem já estava cancelado para aqui); quem pagou recebe de volta mesmo que tenha ido para a lista de espera
     cancelada = servico_inscricao.cancelar_por_token(db, token_cancelamento=token_cancelamento, gravar=False)
+    _passar_cobranca_adiante(db, cancelada)
     titulo_reembolso = _reembolsar_inscricao_se_devido(db, inscricao=cancelada, contexto_tipo=contexto_tipo, id_contexto=id_contexto)
     _encerrar_cobranca(db, cancelada)
 
@@ -393,6 +401,7 @@ def expirar_promocoes_vencidas(db: Session) -> list[dict]:
             if cobranca is not None and reembolso_cancelamento.valor_pago(db, cobranca) > 0 and reembolso_cancelamento.devolucao_de(db, cobranca) is None:
                 continue  # pagou a inscrição: a vaga é dele, mesmo sem ter aberto o link para confirmar
             servico_inscricao.alterar_status(db, id_inscricao=id_inscricao, novo_status=CANCELADO, gravar=False)
+            _passar_cobranca_adiante(db, insc)
             _encerrar_cobranca(db, insc)
             liberar_vaga(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
             promovido = promover_proximo_da_espera(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
