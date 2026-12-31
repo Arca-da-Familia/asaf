@@ -9,6 +9,10 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    # v9.6u: nesta ação, a etiqueta v1 (2021) ficou mais velha que o ramo v1 (2024), que é o oficial e o que usamos. O Dependabot segue a
+    # etiqueta e proporia voltar atrás. A versão nova dela se confere à mão, a cada lote de atualização.
+    ignore:
+      - dependency-name: "Azure/static-web-apps-deploy"
     groups:
       actions:
         patterns: ["*"]
