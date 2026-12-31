@@ -122,13 +122,12 @@ def conceder_isencao(
 
 
 
-def encerrar_cobranca_da_inscricao(db: Session, inscricao: Inscricao, *, se_nada_foi_pago: bool = False) -> None:
-    """A inscrição foi cancelada (ou voltou à lista de espera, com `se_nada_foi_pago`): ninguém fica devendo por ela. A devolução do que já foi pago é registrada ANTES (ela olha
-    quanto entrou)."""
+def encerrar_cobranca_da_inscricao(db: Session, inscricao: Inscricao) -> None:
+    """A inscrição foi cancelada ou voltou à lista de espera: ninguém fica devendo por ela (quem volta a ter vaga deve só o que falta, `cobrar_inscricao`). A devolução do que já
+    foi pago é registrada ANTES (ela olha quanto entrou)."""
     titulo = reembolso_cancelamento.travar_titulo(db, inscricao.id_titulo_cobranca)
-    if titulo is None or (se_nada_foi_pago and reembolso_cancelamento.valor_pago(db, titulo) > 0):
-        return
-    reembolso_cancelamento.encerrar_cobranca(db, titulo)
+    if titulo is not None:
+        reembolso_cancelamento.encerrar_cobranca(db, titulo)
 
 
 def reabrir_cobranca_da_inscricao(db: Session, *, evento: Evento, inscricao: Inscricao) -> None:
