@@ -1159,14 +1159,7 @@ def cadastrar_isencao_contribuicao(dados: IsencaoCriar, request: Request, db: Se
         percentual_desconto=dados.percentual_desconto, data_inicio=dados.data_inicio or datetime.utcnow(),
         data_fim=dados.data_fim, id_usuario_aprovador=usuario.id_usuario,
     )
-    db.add(nova_isencao)
-    db.commit()
-    db.refresh(nova_isencao)
-    registrar_auditoria(
-        db, usuario, "isencoes_contribuicao", "CREATE", id_registro_afetado=nova_isencao.id_isencao,
-        dados_depois={"id_associado": nova_isencao.id_associado, "motivo": nova_isencao.motivo, "percentual_desconto": str(nova_isencao.percentual_desconto)},
-        ip_origem=_ip_origem(request),
-    )
+    contribuicoes.registrar_isencao(db, nova_isencao, usuario=usuario, ip_origem=_ip_origem(request))
     return {"mensagem": "Isenção cadastrada.", "id_isencao": nova_isencao.id_isencao}
 
 

@@ -390,7 +390,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'Na aba "Planos", veja o valor de cada plano e quando ele é cobrado; "Reajustar" cria um valor novo a partir de uma data (o anterior fica no histórico).',
       'Plano semestral pede a "Conta de receita a reconhecer (Passivo)": o valor do semestre entra nela e vira receita mês a mês.',
       'Cada categoria tem um plano ativo por forma de pagamento: para trocar, "Desativar" o atual e cadastrar o novo (nada é apagado).',
-      'Na aba "Isenções", registre o desconto de um associado, com o motivo e o período.',
+      'Na aba "Isenções", registre o desconto de um associado, com o motivo e o período. Ele vale nos meses do período: no semestral, só esses meses saem da conta. A cobrança que ainda não venceu muda na hora; a que já venceu não muda.',
       'Na aba "Desconto por pagamento antecipado", fica a campanha decidida em assembleia.',
     ],
   },
