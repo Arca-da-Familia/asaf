@@ -563,6 +563,13 @@ test.describe('no celular', () => {
     await expect(passo('Passo 3 de 3 · Já foi recebido?')).toBeVisible()
     await semRolagemLateral(page, 'novo título no celular, passo 3')
     await ver(page, info, 'celular: novo titulo, passo 3')
+    // nenhuma resposta vem marcada: um toque a mais no "Continuar" não cria nada, e o botão só funciona depois da escolha
+    const resposta = form.getByRole('radiogroup', { name: 'Já foi recebido?' })
+    await expect(resposta.getByRole('radio', { checked: true })).toHaveCount(0)
+    await expect(
+      form.getByRole('button', { name: 'Criar título' }),
+    ).toBeDisabled()
+    await resposta.getByText('Não, vai vencer', { exact: true }).click()
     const [criacao] = await Promise.all([
       page.waitForResponse(
         (r) =>

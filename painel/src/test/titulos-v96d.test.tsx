@@ -1391,9 +1391,15 @@ describe('o novo título', () => {
     expect(
       screen.getByRole('radiogroup', { name: 'Já foi recebido?' }),
     ).toBeInTheDocument()
+    // nada vem marcado, e o botão espera a resposta
+    for (const resposta of ['Não, vai vencer', 'Sim, já entrou'])
+      expect(screen.getByRole('radio', { name: resposta })).not.toBeChecked()
     expect(
-      screen.getByRole('button', { name: 'Criar título' }),
+      screen.getByText('Escolha uma das respostas para terminar.'),
     ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Criar título' })).toBeDisabled()
+    await u.click(screen.getByRole('radio', { name: 'Não, vai vencer' }))
+    expect(screen.getByRole('button', { name: 'Criar título' })).toBeEnabled()
     await u.click(screen.getByRole('button', { name: 'Voltar' }))
     expect(
       screen.getByRole('heading', { name: 'Passo 2 de 3 · Valor e de quem' }),

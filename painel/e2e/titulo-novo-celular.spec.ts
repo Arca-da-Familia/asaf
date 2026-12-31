@@ -146,22 +146,53 @@ for (const [nome, apertar] of Object.entries(jeitos)) {
   })
 }
 
-test('dois toques seguidos no "Continuar" do passo 2 também não enviam', async ({
+// o segundo toque cai no lugar onde estava o "Continuar" (lá nasce o botão de criar): sem a resposta da pessoa ele não cria nada, demore quanto demorar
+for (const espera of [100, 500, 1000, 2000]) {
+  test(`um segundo toque ${espera} ms depois do "Continuar" do passo 2 não cria o título`, async ({
+    page,
+  }) => {
+    const envios = await abrirNovaEntrada(page)
+    await chegarAoFimDoPasso2(page)
+    const caixa = (await page
+      .getByRole('button', { name: 'Continuar' })
+      .boundingBox())!
+    const [x, y] = [caixa.x + caixa.width / 2, caixa.y + caixa.height / 2]
+    await page.touchscreen.tap(x, y)
+    await page.waitForTimeout(espera)
+    await page.touchscreen.tap(x, y)
+    await expect(passo3(page)).toBeVisible()
+    await page.waitForTimeout(1500)
+    expect(envios).toEqual([])
+    await expect(passo3(page)).toBeVisible()
+
+    const resposta = page.getByRole('radiogroup', { name: 'Já foi recebido?' })
+    await expect(resposta.getByRole('radio', { checked: true })).toHaveCount(0)
+    const criar = page.getByRole('button', { name: 'Criar título' })
+    await expect(criar).toBeDisabled()
+
+    // só com a resposta o botão funciona, e cria uma vez
+    await resposta.getByText('Não, vai vencer').tap()
+    await criar.tap()
+    await expect(page).toHaveURL(/\/financeiro\/titulos\/77$/)
+    expect(envios.map((e) => e.caminho)).toEqual(['/api/titulos/'])
+  })
+}
+
+test('voltar e continuar de novo pergunta outra vez "Já foi recebido?"', async ({
   page,
 }) => {
   const envios = await abrirNovaEntrada(page)
   await chegarAoFimDoPasso2(page)
-  const caixa = (await page
-    .getByRole('button', { name: 'Continuar' })
-    .boundingBox())!
-  const [x, y] = [caixa.x + caixa.width / 2, caixa.y + caixa.height / 2]
-  await page.touchscreen.tap(x, y)
-  await page.waitForTimeout(120)
-  await page.touchscreen.tap(x, y)
+  await page.getByRole('button', { name: 'Continuar' }).tap()
+  await page.getByText('Não, vai vencer').tap()
+  await page.getByRole('button', { name: 'Voltar' }).tap()
+  await page.getByRole('button', { name: 'Continuar' }).tap()
   await expect(passo3(page)).toBeVisible()
-  await page.waitForTimeout(1500)
+  await expect(page.getByRole('radio', { checked: true })).toHaveCount(0)
+  await expect(
+    page.getByRole('button', { name: 'Criar título' }),
+  ).toBeDisabled()
   expect(envios).toEqual([])
-  await expect(passo3(page)).toBeVisible()
 })
 
 test('Enter num campo do passo 1 ou 2 continua, mesmo com tudo já preenchido', async ({

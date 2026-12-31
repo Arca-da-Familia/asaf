@@ -58,7 +58,7 @@ const esquemaDoNovo = z
     de_quem: z.enum(['ninguem', 'associado', 'fornecedor']),
     id_associado: z.string(),
     id_fornecedor: z.string(),
-    ja_pago: z.enum(['nao', 'sim']),
+    ja_pago: z.enum(['', 'nao', 'sim']), // vazio: ainda sem resposta (o último passo do celular)
     data_pagamento: z.string(),
     forma_pagamento: z.string(),
     id_contrapartida: z.string(),
@@ -73,6 +73,13 @@ const esquemaDoNovo = z
       falta('id_associado', 'Escolha o associado.')
     if (v.de_quem === 'fornecedor' && !Number(v.id_fornecedor))
       falta('id_fornecedor', 'Escolha o fornecedor.')
+    if (!v.ja_pago)
+      falta(
+        'ja_pago',
+        v.tipo === 'A Receber'
+          ? 'Diga se já foi recebido.'
+          : 'Diga se já foi pago.',
+      )
     if (v.ja_pago !== 'sim') return
     const entrada = v.tipo === 'A Receber'
     if (!v.data_pagamento)
@@ -139,8 +146,6 @@ export function TituloNovoPage() {
   const queryClient = useQueryClient()
   const celular = useEhCelular()
   const [passo, setPasso] = useState(1)
-  // logo que o último passo aparece, o botão de enviar espera um instante: quem deu dois toques no "Continuar" não envia sem ler a pergunta
-  const [acabouDeChegar, setAcabouDeChegar] = useState(false)
   const [chave] = useState(novaChaveDeEnvio)
   const enviando = useRef(false)
   const { subindo, aoSubir } = useAnexosSubindo()
@@ -272,8 +277,8 @@ export function TituloNovoPage() {
     const ok = await form.trigger(CAMPOS_DO_PASSO[passo] ?? [])
     if (!ok) return
     setPasso(passo + 1) // e não `p + 1`: dois toques seguidos andam um passo só
-    setAcabouDeChegar(true)
-    setTimeout(() => setAcabouDeChegar(false), 400)
+    // o último passo sempre chega sem resposta marcada, e o botão de criar só funciona depois dela: um toque a mais no "Continuar" não cria nada
+    if (passo === 2) form.setValue('ja_pago', '')
     requestAnimationFrame(() => tituloDoPasso.current?.focus())
   }
 
@@ -316,7 +321,8 @@ export function TituloNovoPage() {
             const tipo = form.watch('tipo')
             const entrada = tipo === 'A Receber'
             const deQuem = form.watch('de_quem')
-            const jaPago = form.watch('ja_pago') === 'sim'
+            const resposta = form.watch('ja_pago')
+            const jaPago = resposta === 'sim'
             const ocupado = form.formState.isSubmitting
             const categorias = (contas ?? []).filter(
               (c) =>
@@ -553,7 +559,12 @@ export function TituloNovoPage() {
                     </label>
                   ))}
                 </div>
-                {!jaPago ? (
+                <ErroCampo mensagem={erros.ja_pago?.message} />
+                {!resposta ? (
+                  <p className="text-sm text-muted-foreground">
+                    Escolha uma das respostas para terminar.
+                  </p>
+                ) : !jaPago ? (
                   <p className="text-sm text-muted-foreground">
                     O título fica em aberto; quando o dinheiro{' '}
                     {entrada ? 'entrar' : 'sair'}, use "Dar baixa".
@@ -774,7 +785,7 @@ export function TituloNovoPage() {
                       <Button
                         key="enviar"
                         type="submit"
-                        disabled={ocupado || subindo || acabouDeChegar}
+                        disabled={ocupado || subindo || !resposta}
                         className="min-h-11 flex-1"
                       >
                         {!ocupado && !subindo && <Check aria-hidden="true" />}
@@ -796,7 +807,7 @@ export function TituloNovoPage() {
                     </Button>
                     <Button
                       type="submit"
-                      disabled={ocupado || subindo}
+                      disabled={ocupado || subindo || !resposta}
                       className="min-h-11 sm:min-h-9"
                     >
                       {!ocupado && !subindo && <Check aria-hidden="true" />}
