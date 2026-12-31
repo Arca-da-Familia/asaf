@@ -1,7 +1,7 @@
 // v9.6d - a caixa da nota fiscal no título aberto (desenho aprovado, `fin-titulos`): tracejada enquanto falta, verde quando já está. O arquivo escolhido
 // só vale depois de "Guardar a nota fiscal": é a hora de conferir, porque a nota guardada não se troca por aqui.
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Check, FileText } from 'lucide-react'
+import { Check, Upload } from 'lucide-react'
 import { useState } from 'react'
 
 import {
@@ -55,7 +55,7 @@ export function NotaFiscalDoTitulo({
   return (
     <div className={cn(CAIXA, 'border-dashed border-input bg-background')}>
       <span className={cn(BOLINHA, 'border border-border bg-card')}>
-        <FileText aria-hidden="true" />
+        <Upload aria-hidden="true" />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <Anexo
@@ -68,6 +68,7 @@ export function NotaFiscalDoTitulo({
             setCaminho(novo)
           }}
           aoSubir={aoSubir}
+          className="sm:max-w-xs"
         />
         {caminho && (
           <>
