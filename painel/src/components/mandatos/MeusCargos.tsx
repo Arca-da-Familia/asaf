@@ -91,11 +91,11 @@ export function MeusCargos() {
             {resultado}
           </p>
         )}
-        <div className="v3-space-y-2">
+        <div className="divide-y divide-border">
           {(cargos ?? []).map((c) => (
             <div
               key={c.id_mandato}
-              className="rounded-md border border-border p-3 text-sm"
+              className="py-3 text-sm first:pt-0 last:pb-0"
             >
               <p className="font-medium">{c.cargo}</p>
               <p className="text-xs text-muted-foreground">

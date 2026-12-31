@@ -27,6 +27,8 @@ const TROCA: api.TrocaDoPresidente = {
   data_inicio: null,
   data_fim_previsto: null,
   id_mandato_da_declaracao: null,
+  confirmam: [{ nome: 'Daniel de Teste', a_partir_de: null }],
+  confirmar_ate: '2027-01-30',
   pode_confirmar: true,
   pode_recusar: true,
   pode_cancelar: false,
@@ -53,6 +55,28 @@ const botoes = async () =>
 beforeEach(() => vi.resetAllMocks())
 
 describe('a troca do Presidente em duas pessoas', () => {
+  it('diz quem pode confirmar, desde quando e até que dia', async () => {
+    abrir({
+      confirmam: [
+        { nome: 'Daniel de Teste', a_partir_de: null },
+        { nome: 'Elisa de Teste', a_partir_de: '2027-01-20T13:00:00' },
+      ],
+    })
+    expect(
+      await screen.findByText(
+        'Daniel de Teste, Elisa de Teste (a partir de 20/01/2027)',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText('30/01/2027')).toBeInTheDocument()
+  })
+
+  it('sem ninguém que possa confirmar, diz o que fazer', async () => {
+    abrir({ confirmam: [], pode_cancelar: true })
+    expect(
+      await screen.findByText('Ninguém agora: cancele e peça de novo'),
+    ).toBeInTheDocument()
+  })
+
   it('sem troca à espera, ou para quem não pode vê-la, nada aparece', async () => {
     abrir(null)
     await waitFor(() => expect(api.obterTrocaDoPresidente).toHaveBeenCalled())

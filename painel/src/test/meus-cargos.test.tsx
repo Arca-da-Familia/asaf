@@ -148,6 +148,8 @@ describe('Meus cargos, em Meu perfil', () => {
         data_inicio: null,
         data_fim_previsto: null,
         id_mandato_da_declaracao: 1,
+        confirmam: [{ nome: 'Daniel de Teste', a_partir_de: null }],
+        confirmar_ate: '2027-01-30',
         pode_confirmar: true,
         pode_recusar: true,
         pode_cancelar: false,

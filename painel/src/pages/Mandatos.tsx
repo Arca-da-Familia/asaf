@@ -214,7 +214,7 @@ function BlocoEncerrarMandato({
                 A Presidência não fica vaga: informe quem assume no mesmo ato. A
                 troca só vale depois que outra pessoa da Diretoria confirmar.
               </p>
-              <div>
+              <div className="min-w-0">
                 <select
                   {...form.register('quem_assume.forma', {
                     onChange: () =>
@@ -223,13 +223,11 @@ function BlocoEncerrarMandato({
                   aria-label="Como assume a Presidência"
                   className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
                 >
-                  <option value="INTERINO">
-                    Vice-Presidente, interinamente
-                  </option>
+                  <option value="INTERINO">Vice-Presidente interino</option>
                   <option value="ELEITO">Novo Presidente eleito</option>
                 </select>
               </div>
-              <div>
+              <div className="min-w-0">
                 <select
                   {...form.register('quem_assume.id_associado')}
                   aria-label="Quem assume a Presidência"

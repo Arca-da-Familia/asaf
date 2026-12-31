@@ -295,6 +295,8 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'O mandato do Presidente só se encerra com quem assume no mesmo ato: um Vice-Presidente, interinamente, ou o novo Presidente eleito.',
       'Quem quer deixar o próprio cargo renuncia em Meu perfil > Meus cargos; o texto que a pessoa escreveu aparece aqui, no mandato encerrado, para quem registra mandatos.',
       'A troca do Presidente é feita por duas pessoas: "Pedir a troca" deixa o pedido no alto da tela, e outra pessoa da Diretoria, que não seja quem pediu nem quem assume, usa "Confirmar a troca" com a senha dela. Até lá nada muda.',
+      'Quem confirma tem pelo menos 30 dias no cargo e com acesso ao sistema, e não os recebeu de quem pediu nesse prazo. A tela diz quem pode confirmar, a partir de quando e até que dia; sem confirmação em 30 dias, o pedido vence e é preciso pedir de novo.',
+      'Na eleição de uma Diretoria inteira, peça a posse do Presidente aqui, alguns dias antes do fim do mandato, enquanto a Diretoria atual ainda confirma; os outros cargos entram pela ata.',
       '"Declarar conflito" registra um conflito de interesse; "Encerrar" o encerra.',
     ],
     atencao:

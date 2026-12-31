@@ -124,6 +124,19 @@ export function TrocaDoPresidente({ className }: { className?: string }) {
               ...(troca.referencia_ato
                 ? [['Referência do ato', troca.referencia_ato]]
                 : []),
+              ['Confirmar até', formatarDia(troca.confirmar_ate)],
+              [
+                'Quem pode confirmar',
+                troca.confirmam
+                  .map(
+                    (p) =>
+                      p.nome +
+                      (p.a_partir_de
+                        ? ` (a partir de ${formatarData(p.a_partir_de)})`
+                        : ''),
+                  )
+                  .join(', ') || 'Ninguém agora: cancele e peça de novo',
+              ],
             ].map(([rotulo, valor]) => (
               <div key={rotulo}>
                 <dt className="text-muted-foreground">{rotulo}</dt>

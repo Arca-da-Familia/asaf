@@ -2230,6 +2230,9 @@ export type TrocaDoPresidente = {
   data_inicio: string | null
   data_fim_previsto: string | null
   id_mandato_da_declaracao: number | null
+  // quem pode ser a segunda pessoa; sem `a_partir_de`, já pode confirmar
+  confirmam: { nome: string; a_partir_de: string | null }[]
+  confirmar_ate: string
   pode_confirmar: boolean
   pode_recusar: boolean
   pode_cancelar: boolean
