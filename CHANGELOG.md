@@ -9,6 +9,7 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - Mensalidade ou semestre gerado depois do dia de vencimento do plano vence 10 dias depois de gerado, e a prévia já mostra a data: ninguém nasce em atraso por causa da rotina.
 - Quem saiu continua devendo só o que já devia, e a devolução que a ASAF deve a ele não se perde. Do falecido, cobranças e lembretes param na hora; nada se apaga, e tudo volta se o falecimento foi lançado por engano.
 - Quem pagou uma inscrição, foi para a lista de espera e teve o pagamento desfeito não fica devendo nada.
+- No casal em que os dois são associados, cada um paga a sua contribuição, mesmo no plano com cobrança por família.
 
 ## v9.6t, 31/12/2026: cargos e mandatos
 

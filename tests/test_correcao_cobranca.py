@@ -234,7 +234,7 @@ def test_t5_a_familia_sem_ninguem_cobrado_e_acusada_ate_o_dependente_ser_isento_
     _criar_plano(client, auth_headers, receita, categoria=categoria, valor_inicial=90, cobranca_por_nucleo_familiar=True)
     titular, dependente = [_associado(client, auth_headers, categoria) for _ in range(2)]
     pessoa = {a.id_associado: a.id_pessoa for a in db.query(Associado).filter(Associado.categoria == categoria).all()}
-    r = client.post(f"/api/pessoas/{pessoa[titular]}/dependentes", json={"id_pessoa_vinculada": pessoa[dependente], "grau_parentesco": "CONJUGE"}, headers=auth_headers)
+    r = client.post(f"/api/pessoas/{pessoa[titular]}/dependentes", json={"id_pessoa_vinculada": pessoa[dependente], "grau_parentesco": "FILHO_A"}, headers=auth_headers)
     assert r.status_code == 200, r.text
     _isentar(client, auth_headers, titular)
     _na_rotina(db, titular, dependente)
@@ -545,13 +545,13 @@ def test_c4_familia_em_que_ninguem_foi_cobrado_vira_aviso_com_a_lista(client, au
     receita = _criar_conta(client, auth_headers, "3.2.9687", "Mensalidade por família 87", tipo="Receita")
     categoria = f"CategoriaCorrecao{receita}"
     _criar_plano(client, auth_headers, receita, categoria=categoria, valor_inicial=90, cobranca_por_nucleo_familiar=True)
-    casal = [_associado(client, auth_headers, categoria) for _ in range(2)]
+    irmaos = [_associado(client, auth_headers, categoria) for _ in range(2)]
     isento, filho_do_isento, neto_do_isento = [_associado(client, auth_headers, categoria) for _ in range(3)]
     titular, dependente, neto = [_associado(client, auth_headers, categoria) for _ in range(3)]
     pessoa = {a.id_associado: a.id_pessoa for a in db.query(Associado).filter(Associado.categoria == categoria).all()}
     db.rollback()
-    for quem, vinculado in (casal, casal[::-1], (isento, filho_do_isento), (filho_do_isento, neto_do_isento), (titular, dependente), (dependente, neto)):
-        r = client.post(f"/api/pessoas/{pessoa[quem]}/dependentes", json={"id_pessoa_vinculada": pessoa[vinculado], "grau_parentesco": "CONJUGE"}, headers=auth_headers)
+    for quem, vinculado in (irmaos, irmaos[::-1], (isento, filho_do_isento), (filho_do_isento, neto_do_isento), (titular, dependente), (dependente, neto)):
+        r = client.post(f"/api/pessoas/{pessoa[quem]}/dependentes", json={"id_pessoa_vinculada": pessoa[vinculado], "grau_parentesco": "IRMAO_A"}, headers=auth_headers)
         assert r.status_code == 200, r.text
     r = client.post("/api/isencoes-contribuicao/", json={
         "id_associado": isento, "motivo": "Isenção de teste", "percentual_desconto": 100, "data_inicio": "2076-01-01T00:00:00",
@@ -561,7 +561,7 @@ def test_c4_familia_em_que_ninguem_foi_cobrado_vira_aviso_com_a_lista(client, au
     for confirmar in (False, True, True):  # a prévia, a geração e a geração repetida (o titular já cobrado conta como cobrado)
         resultado = _gerar(client, auth_headers, "2076-01", confirmar=confirmar)
         da_categoria = {a["id_associado"] for a in resultado["associados_sem_plano"] if a["categoria"] == categoria}
-        assert da_categoria == {*casal, filho_do_isento, neto_do_isento}
+        assert da_categoria == {*irmaos, filho_do_isento, neto_do_isento}
         assert [a for a in resultado["avisos"] if "ninguém da família foi cobrado em 01/2076" in a]
     assert [len(_titulos(db, a)) for a in (titular, dependente, neto)] == [1, 0, 0]
 

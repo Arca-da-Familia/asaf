@@ -131,14 +131,20 @@ def test_cobranca_por_familia_nao_gera_titulo_para_dependente(client, auth_heade
     db.rollback()
 
     r = client.post(f"/api/pessoas/{id_pessoa_titular}/dependentes", json={
-        "id_pessoa_vinculada": id_pessoa_dependente, "grau_parentesco": "CONJUGE",
+        "id_pessoa_vinculada": id_pessoa_dependente, "grau_parentesco": "FILHO_A",
     }, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    conjuge = _criar_associado(client, categoria=categoria)  # decisão do Presidente (30/12/2026): casal em que os dois são associados, cada um paga a sua
+    id_pessoa_conjuge = db.query(AssociadoModel).filter(AssociadoModel.id_associado == conjuge["id_associado"]).first().id_pessoa
+    db.rollback()
+    r = client.post(f"/api/pessoas/{id_pessoa_titular}/dependentes", json={"id_pessoa_vinculada": id_pessoa_conjuge, "grau_parentesco": "CONJUGE"}, headers=auth_headers)
     assert r.status_code == 200, r.text
 
     competencia = "2099-05"
     r = client.post("/api/contribuicoes/gerar-cobrancas/", json={"competencia": competencia, "confirmar": True}, headers=auth_headers)
     detalhes = r.json()["detalhes"]
     assert any(d["id_associado"] == titular["id_associado"] for d in detalhes)
+    assert any(d["id_associado"] == conjuge["id_associado"] for d in detalhes)
     assert not any(d["id_associado"] == dependente["id_associado"] for d in detalhes)
     assert r.json()["total_dependentes_pulados"] >= 1
 
