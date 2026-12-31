@@ -1,5 +1,5 @@
 """Avisos no sino antes de um mandato acabar (resposta do Presidente, 30/12/2026: avisar antes, para os mandatos nunca vencerem sem a nova Diretoria
-registrada). Vão para toda a Diretoria Executiva em exercício, uma vez em cada marco, enquanto o cargo não tiver quem suceda já registrado. Só no sino, sem
+registrada). Também cuida do prazo do pedido de troca do Presidente (ver `troca_da_presidencia.rotina`). Vão para toda a Diretoria Executiva em exercício, uma vez em cada marco, enquanto o cargo não tiver quem suceda já registrado. Só no sino, sem
 e-mail. Rotina do sistema (scripts/avisar_mandatos_vencendo.py), que pode rodar muitas vezes ao dia ou ficar dias parada."""
 from datetime import datetime, timedelta
 from typing import Iterable, Optional
@@ -11,6 +11,7 @@ from app.models.core import Catalogo, OpcaoCatalogo, Usuario
 from app.models.mandatos import Mandato
 from app.models.notificacoes_painel import NotificacaoPainel
 from app.security import usuario_tem_permissao
+from app.services import troca_da_presidencia
 from app.services.fuso import comeco_do_dia_em_belem
 from app.services.mandatos import contas_da_diretoria, mandatos_vencendo, pode_registrar_mandatos, vagas_do_cargo
 from app.services.notificacoes_painel import notificar, usuarios_com_permissao
@@ -42,9 +43,10 @@ def notificar_sobre_mandato(db: Session, contas: Iterable[int], *, tipo: str, ti
 def avisar(db: Session, agora: Optional[datetime] = None) -> int:
     """Devolve quantos avisos criou. Faz commit."""
     agora = agora or datetime.utcnow()
+    da_troca = troca_da_presidencia.rotina(db, agora)
     vencendo = [v for v in mandatos_vencendo(db, MARCOS_EM_DIAS[0], agora) if not _tem_sucessor(db, v["mandato"])]
     if not vencendo:
-        return 0
+        return da_troca
     cargos = dict(
         db.query(OpcaoCatalogo.codigo, OpcaoCatalogo.rotulo).join(Catalogo, Catalogo.id_catalogo == OpcaoCatalogo.id_catalogo)
         .filter(Catalogo.chave == "titulo_cargo").all()
@@ -64,4 +66,4 @@ def avisar(db: Session, agora: Optional[datetime] = None) -> int:
                   "data marcada.",
         )
     db.commit()
-    return criados
+    return da_troca + criados

@@ -365,6 +365,7 @@ ROTULO_DA_ACAO: dict[str, str] = {
     "TROCA_CONFIRMADA": "Troca do Presidente confirmada",
     "TROCA_PEDIDA": "Troca do Presidente pedida",
     "TROCA_RECUSADA": "Troca do Presidente recusada",
+    "TROCA_VENCIDA": "Pedido de troca do Presidente vencido",
     "VACANCIA_SEM_SUBSTITUTO": "Cargo vago sem substituto",
     "VERSAO_PUBLICA_ENVIADA": "Versão pública enviada",
     "VERSAO_PUBLICA_RECUSADA": "Versão pública recusada",

@@ -17,7 +17,7 @@ from app.models.compras import AlcadaAprovacao, AprovacaoCompra, CotacaoCompra, 
 from app.models.core import Catalogo, OpcaoCatalogo
 from app.models.financeiro import CentroDeCusto, TituloFinanceiro
 from app.models.mandatos import DeclaracaoConflitoInteresse
-from app.services.mandatos import mandatos_vigentes_do_associado
+from app.services.mandatos import cargos_vigentes_do_associado
 from app.services.formato import reais
 
 _VALOR_MINIMO_COTACAO_PADRAO = Decimal("1000")
@@ -53,7 +53,7 @@ def _associado_do_usuario(db: Session, id_usuario: int) -> Optional[Associado]:
 
 
 def _cargos_vigentes(db: Session, id_associado: int) -> set[str]:
-    return {m.cargo_codigo for m in mandatos_vigentes_do_associado(db, id_associado)}
+    return cargos_vigentes_do_associado(db, id_associado)
 
 
 def _nomes_dos_cargos(db: Session, codigos: set[str]) -> str:

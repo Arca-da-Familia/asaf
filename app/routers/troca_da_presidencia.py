@@ -2,6 +2,8 @@
 Ata) e nada muda; outra pessoa da Diretoria Executiva, com o login, o segundo passo e a senha dela, CONFIRMA, e só então o mandato antigo termina e o novo
 começa, na mesma gravação. Quem pediu e quem vai assumir não confirmam.
 
+Quem pode ser a segunda pessoa e até quando o pedido vale: `app/services/troca_da_presidencia.py`.
+
 Ficam de fora, e valem na hora: o primeiro Presidente do sistema (a primeira carga) e o mandato antigo, já vencido, cadastrado como histórico."""
 from datetime import date, datetime
 from typing import Optional
@@ -28,7 +30,6 @@ from app.services.mandatos import (
     ja_houve_em_exercicio,
     pode_registrar_mandatos,
 )
-from app.services.notificacoes_painel import notificar
 from app.services.posse import (
     auditar_posse,
     dar_posse,
@@ -39,31 +40,26 @@ from app.services.posse import (
     serializar_mandato,
 )
 from app.services.protecao_publica import ip_publico
+from app.services.troca_da_presidencia import (
+    a_espera,
+    avisar,
+    chamar_quem_confirma,
+    decidir,
+    dias_no_cargo,
+    encerrar_se_venceu,
+    nome_do_associado,
+    por_que_ninguem_confirma,
+    quem_confirma_por_extenso,
+    quem_pode_confirmar,
+    segundas_pessoas,
+    ultimo_dia_para_confirmar,
+    vence_em,
+)
 
 router = APIRouter(prefix="/api/mandatos/troca-da-presidencia")
 
 RECUSA_DE_QUEM_NAO_E_DA_DIRETORIA = "Só quem está em exercício na Diretoria Executiva confirma ou recusa a troca do Presidente."
 RECUSA_DE_QUEM_PEDIU = "A confirmação é de outra pessoa da Diretoria: quem pediu a troca e quem vai assumir a Presidência não a confirmam nem recusam."
-ONDE_CONFIRMAR = "/perfil?parte=cargos"  # toda pessoa da Diretoria abre o próprio perfil; a tela de Mandatos, não
-
-
-def _nome(db: Session, id_associado: int) -> str:
-    return db.query(Associado).filter(Associado.id_associado == id_associado).one().nome_completo
-
-
-def a_espera(db: Session) -> Optional[TrocaDaPresidencia]:
-    return db.query(TrocaDaPresidencia).filter(TrocaDaPresidencia.situacao == AGUARDANDO).first()
-
-
-def quem_pode_confirmar(db: Session, troca: TrocaDaPresidencia) -> set[int]:
-    """As contas que podem ser a segunda pessoa: a Diretoria Executiva em exercício, com conta ativa, menos quem pediu e quem assume (pela PESSOA, não pelo
-    número do cadastro)."""
-    de_fora = {i for (i,) in db.query(Associado.id_pessoa).filter(
-        (Associado.id_usuario == troca.id_usuario_pediu) | (Associado.id_associado == troca.id_associado_que_assume)
-    )}
-    return {i for (i,) in db.query(Associado.id_usuario).filter(
-        Associado.id_usuario.in_(contas_da_diretoria(db)), Associado.id_usuario != troca.id_usuario_pediu, Associado.id_pessoa.notin_(de_fora),
-    )}
 
 
 def e_troca(db: Session, dados: MandatoCriar) -> bool:
@@ -93,16 +89,13 @@ def _efetivar(db: Session, troca: TrocaDaPresidencia) -> tuple[Optional[Mandato]
     return sai, novo
 
 
-def _avisar(db: Session, contas, titulo: str, texto: str) -> None:
-    notificar(db, contas, tipo="troca_do_presidente", titulo=titulo, texto=texto, link=ONDE_CONFIRMAR)
-
-
 def pedir(
     db: Session, usuario: Usuario, *, motivo: str, id_associado_que_assume: int, forma: str, sai: Optional[Mandato] = None, referencia_ato: Optional[str] = None,
     inicio: Optional[date] = None, fim: Optional[date] = None,
 ) -> TrocaDaPresidencia:
     """Confere a troca inteira como se ela valesse agora, desfaz a conferência e deixa só o pedido. Quem chama já entrou na fila dos mandatos e grava depois
     (ver `auditar_o_pedido`); numa recusa, nada do que ele fez fica."""
+    encerrar_se_venceu(db)
     if a_espera(db):
         db.rollback()
         raise HTTPException(status_code=409, detail=(
@@ -121,19 +114,13 @@ def pedir(
         raise
     ensaio.rollback()
     troca = TrocaDaPresidencia(**dados)
-    confirmam = quem_pode_confirmar(db, troca)
-    if not confirmam:
+    pessoas = segundas_pessoas(db, troca)
+    if not any(not p.recebeu_de_quem_pediu and p.a_partir_de < vence_em(db, troca) for p in pessoas):
         db.rollback()
-        raise HTTPException(status_code=400, detail=(
-            "Nada foi gravado: a troca do Presidente precisa da confirmação de outra pessoa da Diretoria Executiva, e nenhuma outra tem acesso ao sistema. "
-            "Antes, registre alguém num cargo da Diretoria, já com acesso (em Associados, \"Conceder acesso\")."
-        ))
+        raise HTTPException(status_code=400, detail=por_que_ninguem_confirma(db, pessoas))
     db.add(troca)
     db.flush()
-    _avisar(db, sorted(confirmam), "Confirme a troca do Presidente", (
-        f"{_nome(db, id_associado_que_assume)} vai assumir a Presidência ({motivo.lower()}). A troca só vale depois que uma segunda pessoa da Diretoria "
-        "confirmar, em Meu perfil > Meus cargos."
-    ))
+    chamar_quem_confirma(db, troca, quem_pode_confirmar(db, troca))
     return troca
 
 
@@ -143,6 +130,18 @@ def pedir_a_posse(db: Session, usuario: Usuario, dados: MandatoCriar) -> TrocaDa
         db, usuario, sai=next(iter(em_exercicio_na_diretoria(db, PRESIDENTE)), None), motivo=ELEICAO, id_associado_que_assume=dados.id_associado, forma="ELEITO",
         referencia_ato=dados.ato_origem, inicio=inicio.date(), fim=fim.date(),
     )
+
+
+def o_que_falta(db: Session, troca: TrocaDaPresidencia) -> str:
+    """Para quem concluiu a eleição na Ata: quem confirma a posse do Presidente, até quando e o que acontece depois."""
+    sai = db.get(Mandato, troca.id_mandato_que_sai) if troca.id_mandato_que_sai else None
+    texto = (
+        "A posse do Presidente espera a confirmação de outra pessoa da Diretoria, em Meu perfil > Meus cargos. "
+        f"Quem pode confirmar: {quem_confirma_por_extenso(db, troca)}. Prazo: até {ultimo_dia_para_confirmar(db, troca):%d/%m/%Y}."
+    )
+    if sai and ultimo_dia_para_confirmar(db, troca) == sai.data_fim_previsto.date():
+        texto += " É o último dia do Presidente atual: depois dele, a ASAF fica sem Presidente no sistema até a confirmação."
+    return texto
 
 
 def auditar_o_pedido(db: Session, usuario: Usuario, troca: TrocaDaPresidencia, request: Request) -> dict:
@@ -173,13 +172,18 @@ def _quem_cancela(db: Session, usuario: Usuario, troca: TrocaDaPresidencia) -> b
 def serializar(db: Session, usuario: Usuario, troca: TrocaDaPresidencia) -> dict:
     sai = db.get(Mandato, troca.id_mandato_que_sai) if troca.id_mandato_que_sai else None
     pediu = db.query(Associado).filter(Associado.id_usuario == troca.id_usuario_pediu).first()
-    confirma = usuario.id_usuario in quem_pode_confirmar(db, troca)
+    agora = datetime.utcnow()
+    pessoas = [p for p in segundas_pessoas(db, troca, agora) if not p.recebeu_de_quem_pediu]
+    confirma = any(p.id_usuario == usuario.id_usuario and p.pode(agora) for p in pessoas)
     return {
         "id_troca": troca.id_troca, "motivo": troca.motivo, "forma": troca.forma, "referencia_ato": troca.referencia_ato, "pedida_em": troca.pedida_em,
-        "quem_sai": _nome(db, sai.id_associado) if sai else None, "quem_assume": _nome(db, troca.id_associado_que_assume),
+        "quem_sai": nome_do_associado(db, sai.id_associado) if sai else None, "quem_assume": nome_do_associado(db, troca.id_associado_que_assume),
         "quem_pediu": pediu.nome_completo if pediu else None, "data_inicio": troca.data_inicio, "data_fim_previsto": troca.data_fim_previsto,
         # o texto de quem renuncia, para quem vai decidir abrir (ver `renuncia_ao_cargo.ler_a_declaracao`)
         "id_mandato_da_declaracao": sai.id_mandato if sai and sai.declaracao_de_renuncia and confirma else None,
+        # quem pode ser a segunda pessoa; sem `a_partir_de`, já pode
+        "confirmam": [{"nome": p.nome, "a_partir_de": None if p.pode(agora) else p.a_partir_de} for p in pessoas],
+        "confirmar_ate": ultimo_dia_para_confirmar(db, troca),
         "pode_confirmar": confirma, "pode_recusar": confirma and not _e_quem_sai(db, usuario, troca), "pode_cancelar": _quem_cancela(db, usuario, troca),
     }
 
@@ -201,35 +205,47 @@ def _a_espera_ou_recusa(db: Session, id_troca: int) -> TrocaDaPresidencia:
     troca = db.get(TrocaDaPresidencia, id_troca)
     if troca is None:
         raise HTTPException(status_code=404, detail="Pedido de troca não encontrado.")
+    if troca.situacao == AGUARDANDO and encerrar_se_venceu(db):
+        db.commit()
+        raise HTTPException(status_code=409, detail="Este pedido de troca venceu sem a confirmação, e nada mudou nos mandatos. Se a troca ainda vale, peça de novo.")
     if troca.situacao != AGUARDANDO:
         raise HTTPException(status_code=409, detail=f"Este pedido de troca já terminou (situação: {troca.situacao.lower()}).")
     return troca
 
 
-def _decidir(db: Session, usuario: Usuario, troca: TrocaDaPresidencia, situacao: str) -> None:
-    troca.situacao, troca.id_usuario_decidiu, troca.decidida_em = situacao, usuario.id_usuario, datetime.utcnow()
-    if situacao != CONFIRMADA and troca.id_mandato_que_sai:  # a renúncia que não aconteceu: o texto dela não tem por que ficar
-        db.get(Mandato, troca.id_mandato_que_sai).declaracao_de_renuncia = None
+def _segunda_pessoa_ou_403(db: Session, usuario: Usuario, troca: TrocaDaPresidencia) -> None:
+    pessoa = next((p for p in segundas_pessoas(db, troca) if p.id_usuario == usuario.id_usuario), None)
+    if pessoa and pessoa.pode(datetime.utcnow()):
+        return
+    if pessoa is None:
+        recusa = RECUSA_DE_QUEM_PEDIU
+    elif pessoa.recebeu_de_quem_pediu:
+        recusa = f"A confirmação é de outra pessoa da Diretoria: você recebeu o cargo ou o acesso de quem pediu a troca menos de {dias_no_cargo(db)} dias antes do pedido."
+    else:
+        recusa = (
+            f"Quem confirma ou recusa a troca precisa ter {dias_no_cargo(db)} dias no cargo e com acesso ao sistema: você poderá a partir de "
+            f"{hoje_em_belem(pessoa.a_partir_de):%d/%m/%Y}."
+        )
+    raise HTTPException(status_code=403, detail=recusa)
 
 
 @router.post("/{id_troca}/confirmar", summary="Confirmar a troca do Presidente: a segunda pessoa, com a senha dela")
 def confirmar(id_troca: int, dados: ConfirmarComSenha, request: Request, db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)):
     _da_diretoria_ou_403(db, usuario)
-    conferir_a_senha_atual(db, usuario, dados.senha, "Senha incorreta.")
+    conferir_a_senha_atual(db, usuario, dados.senha, "Senha incorreta.", dizer_o_que_resta=True)
     esperar_a_vez_nos_mandatos(db)
     _da_diretoria_ou_403(db, usuario)  # de novo, já na vez: o cargo de quem esperava pode ter acabado
     troca = _a_espera_ou_recusa(db, id_troca)
-    if usuario.id_usuario not in quem_pode_confirmar(db, troca):
-        raise HTTPException(status_code=403, detail=RECUSA_DE_QUEM_PEDIU)
+    _segunda_pessoa_ou_403(db, usuario, troca)
     try:
         sai, novo = _efetivar(db, troca)
     except Exception:
         db.rollback()
         raise
-    _decidir(db, usuario, troca, CONFIRMADA)
+    decidir(db, usuario, troca, CONFIRMADA)
     troca.id_mandato_novo = novo.id_mandato
-    _avisar(db, {*contas_da_diretoria(db), troca.id_usuario_pediu}, "A troca do Presidente foi confirmada", (
-        f"{_nome(db, novo.id_associado)} é Presidente a partir de {novo.data_inicio:%d/%m/%Y}, com mandato até {novo.data_fim_previsto:%d/%m/%Y}."
+    avisar(db, {*contas_da_diretoria(db), troca.id_usuario_pediu}, "A troca do Presidente foi confirmada", (
+        f"{nome_do_associado(db, novo.id_associado)} é Presidente a partir de {novo.data_inicio:%d/%m/%Y}, com mandato até {novo.data_fim_previsto:%d/%m/%Y}."
     ))
     ip = ip_publico(request)
     registrar_auditoria(  # grava tudo junto: o fim do antigo, a posse, a decisão e os avisos
@@ -245,7 +261,7 @@ def confirmar(id_troca: int, dados: ConfirmarComSenha, request: Request, db: Ses
         )
         foto_apagada = fotos_da_diretoria.apagar_foto_se_sem_mandato(db, sai.id_associado, usuario=usuario, ip=ip)
     auditar_posse(db, usuario, novo, request, forma=troca.forma, id_troca=troca.id_troca, **no_lugar_de)
-    return {"quem_assumiu": {**serializar_mandato(novo), "nome": _nome(db, novo.id_associado)}, "foto_apagada": foto_apagada}
+    return {"quem_assumiu": {**serializar_mandato(novo), "nome": nome_do_associado(db, novo.id_associado)}, "foto_apagada": foto_apagada}
 
 
 @router.post("/{id_troca}/recusar", summary="Recusar a troca do Presidente, com o motivo")
@@ -253,13 +269,12 @@ def recusar(id_troca: int, dados: RecusarTroca, request: Request, db: Session = 
     esperar_a_vez_nos_mandatos(db)
     _da_diretoria_ou_403(db, usuario)
     troca = _a_espera_ou_recusa(db, id_troca)
-    if usuario.id_usuario not in quem_pode_confirmar(db, troca):
-        raise HTTPException(status_code=403, detail=RECUSA_DE_QUEM_PEDIU)
+    _segunda_pessoa_ou_403(db, usuario, troca)
     if _e_quem_sai(db, usuario, troca):
         raise HTTPException(status_code=403, detail="O Presidente que está saindo pode confirmar a troca, mas a recusa é de outra pessoa da Diretoria.")
-    _decidir(db, usuario, troca, RECUSADA)
+    decidir(db, usuario, troca, RECUSADA)
     troca.motivo_recusa = dados.motivo
-    _avisar(db, [troca.id_usuario_pediu], "A troca do Presidente foi recusada", f"Nada mudou nos mandatos. Motivo: {dados.motivo}")
+    avisar(db, [troca.id_usuario_pediu], "A troca do Presidente foi recusada", f"Nada mudou nos mandatos. Motivo: {dados.motivo}")
     registrar_auditoria(db, usuario, "trocas_da_presidencia", "TROCA_RECUSADA", id_registro_afetado=troca.id_troca, ip_origem=ip_publico(request))
     return {"mensagem": "Troca recusada. Nada mudou nos mandatos."}
 
@@ -274,7 +289,7 @@ def cancelar(id_troca: int, request: Request, db: Session = Depends(get_db), usu
     troca = _a_espera_ou_recusa(db, id_troca)
     if not _quem_cancela(db, usuario, troca):
         raise HTTPException(status_code=403, detail="Só quem pediu a troca cancela o pedido.")
-    _decidir(db, usuario, troca, CANCELADA)
-    _avisar(db, sorted(quem_pode_confirmar(db, troca)), "O pedido de troca do Presidente foi cancelado", "Nada mudou nos mandatos.")
+    decidir(db, usuario, troca, CANCELADA)
+    avisar(db, sorted(quem_pode_confirmar(db, troca)), "O pedido de troca do Presidente foi cancelado", "Nada mudou nos mandatos.")
     registrar_auditoria(db, usuario, "trocas_da_presidencia", "TROCA_CANCELADA", id_registro_afetado=troca.id_troca, ip_origem=ip_publico(request))
     return {"mensagem": "Pedido cancelado. Nada mudou nos mandatos."}

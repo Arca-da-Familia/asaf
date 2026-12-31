@@ -16,7 +16,16 @@ from app.models.core import AuditLog, Usuario
 from app.models.mandatos import Mandato, TrocaDaPresidencia
 from app.services.fuso import comeco_do_dia_em_belem, hoje_em_belem
 from tests.apoio_auth import usuario_com_permissoes
-from tests.apoio_mandatos import CONSELHO, DIRETORIA, confirmar_a_troca, dar_posse_direto, ninguem_em_exercicio, nova_pessoa, primeira_carga_de_novo
+from tests.apoio_mandatos import (
+    CONSELHO,
+    DIRETORIA,
+    confirmar_a_troca,
+    dar_posse_direto,
+    de_longa_data,
+    ninguem_em_exercicio,
+    nova_pessoa,
+    primeira_carga_de_novo,
+)
 
 CARGOS = ("PRESIDENTE", "VICE_PRESIDENTE", "VICE_PRESIDENTE_2", "SECRETARIO", "VICE_SECRETARIO", "TESOUREIRO", "VICE_TESOUREIRO", "CONSELHO_FISCAL")
 RECUSA = "Só o Presidente ou o 1º Secretário em exercício"
@@ -31,6 +40,7 @@ def cargos(db):
     for cargo in CARGOS:
         associado, cabecalho = nova_pessoa(db, nome=f"Titular {cargo}")
         quem[cargo] = (associado, cabecalho, dar_posse_direto(db, associado.id_associado, cargo))
+        de_longa_data(db, quem[cargo][2])
     yield quem
     ninguem_em_exercicio(db)
 

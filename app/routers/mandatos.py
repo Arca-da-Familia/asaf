@@ -20,7 +20,15 @@ from app.routers import troca_da_presidencia
 from app.schemas.mandatos import DeclaracaoConflitoInteresseCriar, MandatoCriar, MandatoEncerrar
 from app.security import exigir_permissao, get_current_user
 from app.services import fotos_da_diretoria as servico_fotos
-from app.services.mandatos import ORGAO_DIRETORIA, PRESIDENTE, REGISTRADORES, em_exercicio_na_diretoria, mandatos_vencendo, mandatos_vigentes_do_associado
+from app.services.mandatos import (
+    ORGAO_DIRETORIA,
+    PRESIDENTE,
+    REGISTRADORES,
+    em_exercicio_na_diretoria,
+    mandatos_vencendo,
+    mandatos_vigentes_do_associado,
+    pode_registrar_mandatos,
+)
 from app.services.posse import (
     auditar_posse,
     dar_posse,
@@ -118,7 +126,7 @@ def criar_mandato(dados: MandatoCriar, request: Request, db: Session = Depends(g
 @router.get("/api/mandatos/", summary="Listar mandatos")
 def listar_mandatos(
     id_associado: Optional[int] = None, orgao_codigo: Optional[str] = None, apenas_vigentes: bool = False,
-    db: Session = Depends(get_db), _usuario=Depends(get_current_user),
+    db: Session = Depends(get_db), usuario=Depends(get_current_user),
 ):
     consulta = db.query(Mandato)
     if id_associado is not None:
@@ -128,7 +136,9 @@ def listar_mandatos(
     mandatos = consulta.order_by(Mandato.data_inicio.desc()).all()
     if apenas_vigentes:
         mandatos = [m for m in mandatos if m.vigente()]
-    return [serializar_mandato(m) for m in mandatos]
+    registra = pode_registrar_mandatos(db, usuario)
+    meus = {i for (i,) in db.query(Associado.id_associado).filter(Associado.id_usuario == usuario.id_usuario)}
+    return [serializar_mandato(m, le_a_declaracao=registra or m.id_associado in meus) for m in mandatos]
 
 
 @router.get("/api/mandatos/vencendo", summary="Mandatos vigentes vencendo dentro de N dias (alerta)")

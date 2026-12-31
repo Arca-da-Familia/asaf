@@ -101,11 +101,25 @@ def dar_posse_direto(db, id_associado, cargo, orgao=None, inicio=None, fim=None)
     return mandato.id_mandato
 
 
+def de_longa_data(db, id_mandato, dias=400, acesso=None) -> None:
+    """Quem está no cargo e tem acesso ao sistema há `dias` (o acesso, há `acesso`), como a segunda pessoa da troca do Presidente precisa estar."""
+    mandato = db.get(Mandato, id_mandato)
+    mandato.data_inicio, mandato.criado_em = min(mandato.data_inicio, _ha(dias)), _ha(dias)
+    id_usuario = db.query(Associado.id_usuario).filter(Associado.id_associado == mandato.id_associado).scalar()
+    if id_usuario:
+        db.get(Usuario, id_usuario).data_criacao = _ha(dias if acesso is None else acesso)
+    db.commit()
+
+
+def _ha(dias) -> datetime:
+    return datetime.utcnow() - timedelta(days=dias)
+
+
 def segunda_pessoa(db) -> dict:
     """O login de quem confirma a troca do Presidente (resposta do Presidente, 30/12/2026): outra pessoa da Diretoria, aqui o 2º Tesoureiro."""
     _encerrar(db, lambda m: (m.orgao_codigo, m.cargo_codigo) == (DIRETORIA, "VICE_TESOUREIRO"))
     associado, cabecalho = nova_pessoa(db, nome="Segunda Pessoa")
-    dar_posse_direto(db, associado.id_associado, "VICE_TESOUREIRO")
+    de_longa_data(db, dar_posse_direto(db, associado.id_associado, "VICE_TESOUREIRO"))
     return cabecalho
 
 

@@ -1,5 +1,5 @@
 """A migração e9a1c3d5f7b2 só roda na homologação e na produção. Aqui ela é EXECUTADA num SQLite temporário e o resultado é comparado com o MODELO: a tabela
-`trocas_da_presidencia`, com uma troca à espera por vez, e a coluna `mandatos.declaracao_de_renuncia`. Só acrescenta: o mandato que já existe fica igual."""
+`trocas_da_presidencia`, com uma troca à espera por vez, e as colunas novas de `mandatos` e `usuarios`. Só acrescenta: o mandato que já existe fica igual."""
 import importlib.util
 from pathlib import Path
 
@@ -13,7 +13,8 @@ import app.models  # noqa: F401
 from app.database import Base
 
 _CAMINHO = Path(__file__).resolve().parent.parent / "alembic" / "versions" / "e9a1c3d5f7b2_troca_do_presidente_e_renuncia.py"
-_TABELA, _COLUNA = "trocas_da_presidencia", "declaracao_de_renuncia"
+_TABELA = "trocas_da_presidencia"
+_COLUNAS = {"mandatos.declaracao_de_renuncia", "mandatos.interino", "usuarios.acesso_desde", "usuarios.id_usuario_deu_acesso"}
 _UM_MANDATO = ("INSERT INTO mandatos (id_mandato, id_associado, orgao_codigo, cargo_codigo, data_inicio, data_fim_previsto) "
                "VALUES (1, 1, 'DIRETORIA_EXECUTIVA', 'PRESIDENTE', '2026-01-15 00:00:00', '2030-01-15 00:00:00')")
 
@@ -42,17 +43,18 @@ def _banco_antes():
 
 
 def _colunas(motor):
-    return {c["name"] for c in sa.inspect(motor).get_columns("mandatos")}
+    return {f"{t}.{c['name']}" for t in ("mandatos", "usuarios") for c in sa.inspect(motor).get_columns(t)}
 
 
 def test_a_migracao_cria_exatamente_o_que_o_modelo_descreve_e_nao_toca_no_que_existe():
     motor = _banco_antes()
-    assert _TABELA not in sa.inspect(motor).get_table_names() and _COLUNA not in _colunas(motor)
+    assert _TABELA not in sa.inspect(motor).get_table_names() and not _COLUNAS & _colunas(motor)
     _rodar(motor, _carregar().upgrade)
+    assert _COLUNAS <= _colunas(motor)
     with motor.connect() as conexao:
         diferencas = [d for item in compare_metadata(MigrationContext.configure(conexao), Base.metadata) for d in (item if isinstance(item, list) else [item])]
-        assert [repr(d) for d in diferencas if _TABELA in repr(d) or _COLUNA in repr(d)] == []
-        assert conexao.execute(sa.text("SELECT cargo_codigo, declaracao_de_renuncia FROM mandatos")).all() == [("PRESIDENTE", None)]
+        assert [repr(d) for d in diferencas if _TABELA in repr(d) or any(c.split(".")[1] in repr(d) for c in _COLUNAS)] == []
+        assert conexao.execute(sa.text("SELECT cargo_codigo, declaracao_de_renuncia, interino FROM mandatos")).all() == [("PRESIDENTE", None, 0)]
 
 
 def test_o_banco_aceita_uma_troca_a_espera_por_vez_e_quantas_ja_decididas_houver():

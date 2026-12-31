@@ -22,7 +22,7 @@ from app.services.categoria_associado import ATIVO_EM_DIA, LICENCIADO
 from app.services.catalogos import validar_codigo_em_catalogo as _validar_motivo_em_catalogo
 from app.services.ficha_360 import montar_ficha_360
 from app.services.linha_do_tempo import publicar_evento_linha_do_tempo
-from app.services.mandatos import esperar_a_vez_nos_mandatos, momentos_sem_quem_registre, recusar_se_ninguem_mais_registrar
+from app.services.mandatos import esperar_a_vez_nos_mandatos, momentos_sem_quem_registre, recusar_se_ninguem_mais_registrar, recusar_se_tem_cargo
 
 router = APIRouter()
 _permissao_associados = exigir_permissao("associados")
@@ -80,6 +80,7 @@ def desligar_associado(
     associado = _buscar_associado_ou_404(db, id_associado)
     if associado.status_arrolamento == "Desligado":
         raise HTTPException(status_code=400, detail="Associado já está desligado.")
+    recusar_se_tem_cargo(db, id_associado)
     _validar_motivo_em_catalogo(db, "motivo_desligamento", dados.motivo, "Motivo de desligamento")
     data_efetiva = datetime.combine(dados.data_efetiva, datetime.min.time())
 
@@ -147,8 +148,10 @@ def readmitir_associado(
         papel.ativo = True
     else:
         db.add(Papel(id_pessoa=associado.id_pessoa, tipo_papel="associado"))
-    if associado.id_usuario:
-        db.query(Usuario).filter(Usuario.id_usuario == associado.id_usuario).update({"ativo": True})
+    conta = db.get(Usuario, associado.id_usuario) if associado.id_usuario else None
+    if conta is not None and not conta.ativo:
+        conta.ativo = True
+        conta.recebeu_acesso(usuario.id_usuario)
 
     db.add(MudancaSituacao(
         id_associado=id_associado, tipo=READMISSAO, data_efetiva=datetime.utcnow(),

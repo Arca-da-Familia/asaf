@@ -30,6 +30,7 @@ from app.services.mandatos import (
     pode_registrar_mandatos,
 )
 from app.services.protecao_publica import ip_publico
+from app.services.troca_da_presidencia import a_espera, quem_pode_confirmar
 
 router = APIRouter(prefix="/api/mandatos")
 
@@ -82,7 +83,7 @@ def meus_cargos(db: Session = Depends(get_db), usuario: Usuario = Depends(get_cu
 @router.post("/{id_mandato}/renunciar", summary="Renunciar ao próprio cargo, com o texto e a senha")
 def renunciar(id_mandato: int, dados: Renunciar, request: Request, db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)):
     _meu_ou_403(db, usuario, id_mandato)
-    conferir_a_senha_atual(db, usuario, dados.senha, "Senha incorreta.")
+    conferir_a_senha_atual(db, usuario, dados.senha, "Senha incorreta.", dizer_o_que_resta=True)
     esperar_a_vez_nos_mandatos(db)
     mandato = _meu_ou_403(db, usuario, id_mandato)  # de novo, já na vez
     if _da_presidencia(mandato):
@@ -109,11 +110,11 @@ def renunciar(id_mandato: int, dados: Renunciar, request: Request, db: Session =
 
 @router.get("/{id_mandato}/declaracao-de-renuncia", summary="O texto de quem renunciou ao cargo")
 def ler_a_declaracao(id_mandato: int, request: Request, db: Session = Depends(get_db), usuario: Usuario = Depends(get_current_user)):
-    mandato, troca = db.get(Mandato, id_mandato), troca_da_presidencia.a_espera(db)
+    mandato, troca = db.get(Mandato, id_mandato), a_espera(db)
     propria = mandato is not None and db.query(Associado.id_associado).filter(
         Associado.id_associado == mandato.id_associado, Associado.id_usuario == usuario.id_usuario,
     ).first() is not None
-    vai_decidir = troca is not None and troca.id_mandato_que_sai == id_mandato and usuario.id_usuario in troca_da_presidencia.quem_pode_confirmar(db, troca)
+    vai_decidir = troca is not None and troca.id_mandato_que_sai == id_mandato and usuario.id_usuario in quem_pode_confirmar(db, troca)
     if not (propria or vai_decidir or pode_registrar_mandatos(db, usuario)):
         raise HTTPException(status_code=403, detail="Só a própria pessoa e quem registra mandatos leem a declaração de renúncia.")
     if mandato is None or not mandato.declaracao_de_renuncia:

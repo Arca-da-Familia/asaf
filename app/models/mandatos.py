@@ -18,7 +18,7 @@ grava em `data_fim_efetivo` do antigo o instante em que o novo começa, sem moti
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, String, Text, false, text
 
 from app.database import Base
 from app.services.fuso import comeco_do_dia_em_belem, hoje_em_belem
@@ -28,7 +28,7 @@ DESTITUICAO = "Destituição"
 IMPEDIMENTO_TEMPORARIO = "Impedimento temporário"
 MOTIVOS_ENCERRAMENTO_ANTECIPADO = {RENUNCIA, DESTITUICAO, IMPEDIMENTO_TEMPORARIO}
 ELEICAO = "Eleição"  # o motivo da troca do Presidente que não é encerramento antecipado: a posse do eleito
-AGUARDANDO, CONFIRMADA, RECUSADA, CANCELADA = "AGUARDANDO", "CONFIRMADA", "RECUSADA", "CANCELADA"
+AGUARDANDO, CONFIRMADA, RECUSADA, CANCELADA, VENCIDA = "AGUARDANDO", "CONFIRMADA", "RECUSADA", "CANCELADA", "VENCIDA"
 
 
 class Mandato(Base):
@@ -45,6 +45,8 @@ class Mandato(Base):
     motivo_encerramento = Column(String(50), nullable=True)
     # O que a pessoa escreveu ao renunciar. Dado pessoal: não vai para a lista de mandatos nem para a Auditoria, e sai pela regra de guarda.
     declaracao_de_renuncia = Column(Text, nullable=True)
+    # O Vice-Presidente que assume a Presidência interinamente (Estatuto, art. 21, parágrafo único): só essa posse marca.
+    interino = Column(Boolean, nullable=False, default=False, server_default=false())
     # Assembleia/eleição de referência - texto livre até a `Assembleia` de verdade existir (v2.2).
     ato_origem = Column(String, nullable=True)
     id_usuario_criacao = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)
@@ -64,8 +66,8 @@ class Mandato(Base):
 
 class TrocaDaPresidencia(Base):
     """O pedido de troca do Presidente (resposta do Presidente, 30/12/2026): quem registra mandatos pede, e só vale quando OUTRA pessoa da Diretoria
-    confirma, com o login e a senha dela. Até lá nada muda nos mandatos. Uma troca à espera por vez (índice único parcial).
-    Ver `app/routers/troca_da_presidencia.py`."""
+    confirma, com o login e a senha dela. Até lá nada muda nos mandatos, e o pedido tem prazo. Uma troca à espera por vez (índice único parcial).
+    Ver `app/services/troca_da_presidencia.py` e `app/routers/troca_da_presidencia.py`."""
     __tablename__ = "trocas_da_presidencia"
     __table_args__ = (
         Index("uq_troca_da_presidencia_aguardando", "situacao", unique=True,

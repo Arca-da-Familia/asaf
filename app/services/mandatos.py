@@ -19,8 +19,12 @@ PRESIDENTE = "PRESIDENTE"
 VICE_PRESIDENTES = ("VICE_PRESIDENTE", "VICE_PRESIDENTE_2")
 PRIMEIRO_SECRETARIO, SEGUNDO_SECRETARIO = "SECRETARIO", "VICE_SECRETARIO"
 REGISTRADORES = (PRESIDENTE, PRIMEIRO_SECRETARIO, SEGUNDO_SECRETARIO)
+# Os cargos do Estatuto (arts. 19 e 24) e o órgão de cada um: só nele o cargo se registra e dá poder. Cargo ou órgão novo do catálogo não entra aqui.
+ORGAO_DO_CARGO = {ORGAO_CONSELHO_FISCAL: ORGAO_CONSELHO_FISCAL} | dict.fromkeys(
+    (PRESIDENTE, *VICE_PRESIDENTES, PRIMEIRO_SECRETARIO, SEGUNDO_SECRETARIO, "TESOUREIRO", "VICE_TESOUREIRO"), ORGAO_DIRETORIA,
+)
 REGISTRAR_MANDATOS = "registrar_mandatos"  # calculada (ver `pode_registrar_mandatos`): não existe na tabela de permissões
-ATO_DO_INTERINO = "Interino (Estatuto, art. 21, parágrafo único)"  # é assim que o ato de quem assume a Presidência interinamente começa
+ATO_DO_INTERINO = "Interino (Estatuto, art. 21, parágrafo único)"  # o começo do ato de quem assume a Presidência interinamente
 REDIGIR_ATAS = "redigir_atas"  # calculada também (ver `redige_atas_no_lugar_do_1o`)
 
 
@@ -75,6 +79,26 @@ def recusar_se_ninguem_mais_registrar(db: Session, antes: set[datetime], agora: 
             f"Nada foi gravado: esta é a única pessoa com acesso ao sistema que registra mandatos{quando}. Registre antes, em Governança > Mandatos, quem fica no "
             "cargo (o novo Presidente ou o 1º Secretário), já com acesso ao sistema."
         ))
+
+
+def recusar_se_tem_cargo(db: Session, id_associado: int) -> None:
+    """Quem ocupa um cargo só é desligado (ou juntado a um cadastro desligado) depois de deixar o cargo: senão ficaria nele, e no site, sem acesso ao
+    sistema. Quem chama entrou na fila dos mandatos e ainda não gravou."""
+    db.flush()
+    vigentes = mandatos_vigentes_do_associado(db, id_associado)
+    if not vigentes:
+        return
+    da_presidencia = any((m.orgao_codigo, m.cargo_codigo) == (ORGAO_DIRETORIA, PRESIDENTE) for m in vigentes)
+    rotulos = dict(db.query(OpcaoCatalogo.codigo, OpcaoCatalogo.rotulo).join(Catalogo, Catalogo.id_catalogo == OpcaoCatalogo.id_catalogo).filter(
+        Catalogo.chave == "titulo_cargo",
+    ).all())
+    cargos = ", ".join(sorted({rotulos.get(m.cargo_codigo, m.cargo_codigo) for m in vigentes}))
+    db.rollback()
+    raise HTTPException(status_code=400, detail=(
+        f"Nada foi gravado: esta pessoa ocupa um cargo em vigor ({cargos}). Antes, em Governança > Mandatos, "
+        + ("peça a troca do Presidente, que outra pessoa da Diretoria confirma." if da_presidencia else "encerre o mandato.")
+        + " Quem registra mandatos é o Presidente ou o 1º Secretário."
+    ))
 
 
 def ja_houve_em_exercicio(db: Session, *cargos: str) -> bool:
@@ -179,27 +203,35 @@ def sucessao_no_mesmo_dia(ocupantes: list[Mandato], id_associado: int, inicio: d
 
 
 def e_interino(mandato: Mandato) -> bool:
-    """Ocupa a Presidência provisoriamente? (a marca é gravada no ato pela posse do Vice-Presidente que assume)"""
-    return mandato.cargo_codigo == PRESIDENTE and (mandato.ato_origem or "").startswith(ATO_DO_INTERINO)
+    """Ocupa a Presidência provisoriamente? (só a posse do Vice-Presidente que assume grava a marca)"""
+    return mandato.cargo_codigo == PRESIDENTE and bool(mandato.interino)
 
 
 def mandatos_vigentes_do_associado(db: Session, id_associado: int, em: Optional[datetime] = None) -> list[Mandato]:
     return [m for m in db.query(Mandato).filter(Mandato.id_associado == id_associado).all() if m.vigente(em)]
 
 
+def cargos_vigentes_do_associado(db: Session, id_associado: int, em: Optional[datetime] = None) -> set[str]:
+    """Os códigos dos cargos que a pessoa ocupa, só os que estão no órgão a que o cargo pertence: é deles que vem o poder do cargo."""
+    return {m.cargo_codigo for m in mandatos_vigentes_do_associado(db, id_associado, em) if cargo_e_do_orgao(m.orgao_codigo, m.cargo_codigo)}
+
+
+def cargo_e_do_orgao(orgao_codigo: str, cargo_codigo: str) -> bool:
+    return ORGAO_DO_CARGO.get(cargo_codigo, orgao_codigo) == orgao_codigo
+
+
 def permissoes_por_mandatos_vigentes(db: Session, id_associado: int, em: Optional[datetime] = None) -> set[str]:
     """Une `metadados["permissoes"]` de cada cargo (catálogo `titulo_cargo`) de todo mandato
     vigente do associado agora. Usada por `app.security.usuario_tem_permissao` - cargo concede
     permissão automaticamente enquanto o mandato estiver vigente, sem intervenção manual."""
-    mandatos = mandatos_vigentes_do_associado(db, id_associado, em=em)
-    if not mandatos:
+    codigos_cargo = cargos_vigentes_do_associado(db, id_associado, em)
+    if not codigos_cargo:
         return set()
 
     catalogo_cargo = db.query(Catalogo).filter(Catalogo.chave == "titulo_cargo").first()
     if not catalogo_cargo:
         return set()
 
-    codigos_cargo = {m.cargo_codigo for m in mandatos}
     opcoes = (
         db.query(OpcaoCatalogo)
         .filter(OpcaoCatalogo.id_catalogo == catalogo_cargo.id_catalogo, OpcaoCatalogo.codigo.in_(codigos_cargo))

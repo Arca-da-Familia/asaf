@@ -17,10 +17,13 @@ from app.services.estatuto import obter_regra_vigente
 from app.services.fuso import dia_em_belem, hoje_em_belem
 from app.services.mandatos import (
     ATO_DO_INTERINO,
+    ORGAO_CONSELHO_FISCAL,
     ORGAO_DIRETORIA,
+    ORGAO_DO_CARGO,
     PRESIDENTE,
     REGISTRADORES,
     VICE_PRESIDENTES,
+    cargo_e_do_orgao,
     e_a_propria_pessoa,
     em_exercicio_na_diretoria,
     esperar_a_vez_nos_mandatos,
@@ -45,12 +48,13 @@ def _validar_codigo_catalogo(db: Session, chave_catalogo: str, codigo: str) -> N
         raise HTTPException(status_code=400, detail=f"Código '{codigo}' não existe (ou está inativo) no catálogo '{chave_catalogo}'.")
 
 
-def serializar_mandato(m: Mandato) -> dict:
+def serializar_mandato(m: Mandato, le_a_declaracao: bool = False) -> dict:
+    """`le_a_declaracao`: quem recebe pode ler o texto da renúncia? Só a essa pessoa se diz que ele existe."""
     return {
         "id_mandato": m.id_mandato, "id_associado": m.id_associado, "orgao_codigo": m.orgao_codigo,
         "cargo_codigo": m.cargo_codigo, "data_inicio": m.data_inicio, "data_fim_previsto": m.data_fim_previsto,
         "data_fim_efetivo": m.data_fim_efetivo, "motivo_encerramento": m.motivo_encerramento,
-        "ato_origem": m.ato_origem, "vigente": m.vigente(), "tem_declaracao_de_renuncia": m.declaracao_de_renuncia is not None,
+        "ato_origem": m.ato_origem, "vigente": m.vigente(), "tem_declaracao_de_renuncia": le_a_declaracao and m.declaracao_de_renuncia is not None,
     }
 
 
@@ -89,6 +93,9 @@ def dar_posse(db: Session, usuario, dados: MandatoCriar) -> Mandato:
         raise HTTPException(status_code=403, detail=RECUSA_DO_PROPRIO_MANDATO)
     _validar_codigo_catalogo(db, "orgao_direcao", dados.orgao_codigo)
     _validar_codigo_catalogo(db, "titulo_cargo", dados.cargo_codigo)
+    if not cargo_e_do_orgao(dados.orgao_codigo, dados.cargo_codigo):
+        orgao = "Conselho Fiscal" if ORGAO_DO_CARGO[dados.cargo_codigo] == ORGAO_CONSELHO_FISCAL else "Diretoria Executiva"
+        raise HTTPException(status_code=400, detail=f"Este cargo é do órgão {orgao} (Estatuto, arts. 19 e 24): escolha esse órgão.")
 
     data_inicio, data_fim_previsto = prazo_do_mandato(db, dados)
     if data_fim_previsto <= data_inicio:
@@ -191,6 +198,8 @@ def dar_posse_a_quem_assume(db: Session, usuario, sai: Mandato, quem: QuemAssume
                         "ou registre o novo Presidente eleito."
                     ),
                 )
-    return dar_posse(db, usuario, MandatoCriar(
+    mandato = dar_posse(db, usuario, MandatoCriar(
         id_associado=quem.id_associado, orgao_codigo=ORGAO_DIRETORIA, cargo_codigo=PRESIDENTE, data_inicio=inicio, data_fim_previsto=fim, ato_origem=ato,
     ))
+    mandato.interino = quem.forma == "INTERINO"
+    return mandato

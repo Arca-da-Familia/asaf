@@ -244,6 +244,8 @@ def trocar_senha(db: Session, *, cpf: str, codigo: str, senha_nova: str, ip: str
         db.rollback()
         raise HTTPException(status_code=400, detail=MENSAGEM_DO_CODIGO_INVALIDO)
     usuario.senha_hash = security.hash_senha(senha_nova)
+    if usuario.senha_provisoria:
+        usuario.recebeu_acesso()  # até aqui, a senha era conhecida por quem deu o acesso
     usuario.senha_provisoria = False
     usuario.tentativas_falhas = 0
     usuario.bloqueado_ate = None

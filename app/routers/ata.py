@@ -307,7 +307,7 @@ def concluir_deliberacao(id_deliberacao: int, dados: DeliberacaoConcluir, reques
         db.rollback()
         raise
     mandatos_criados = [m.id_mandato for m in empossados]
-    espera_do_presidente = "A posse do Presidente espera a confirmação de outra pessoa da Diretoria, em Meu perfil > Meus cargos." if pedidos else None
+    espera_do_presidente = " ".join(troca_da_presidencia.o_que_falta(db, t) for t in pedidos) or None
     if proprios:
         db.commit()
         for mandato in empossados:

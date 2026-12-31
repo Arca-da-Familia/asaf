@@ -56,7 +56,9 @@ from app.schemas.auth import (
 )
 from app.security import (
     ACCESS_TOKEN_MINUTOS,
+    BLOQUEIO_MINUTOS,
     COOKIE_SECURE,
+    MAX_TENTATIVAS_LOGIN,
     REFRESH_COOKIE_NAME,
     REFRESH_TOKEN_DIAS,
     SEM_ERROS,
@@ -152,12 +154,12 @@ def _buscar_usuario_por_cpf(db: Session, cpf: str) -> Usuario:
     return usuario
 
 
-def _recusar_por_tentativas(segundos: int) -> None:
+def _recusar_por_tentativas(segundos: int, saida: str = "") -> None:
     """A mesma recusa (429) nos três caminhos de entrada: senha, segundo passo e passkey."""
     segundos = max(1, segundos)
     raise HTTPException(
         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-        detail=f"Muitas tentativas de login. Tente novamente em {(segundos + 59) // 60} min.",
+        detail=f"Muitas tentativas de login. Tente novamente em {(segundos + 59) // 60} min.{saida}",
         headers={"Retry-After": str(segundos)},
     )
 
@@ -178,7 +180,7 @@ def login(dados: LoginRequest, request: Request, response: Response, db: Session
     ip = ip_publico(request)
     espera = tentativas_de_entrada.reservar(db, cpf=dados.cpf, ip=ip)
     if espera:
-        _recusar_por_tentativas(espera)
+        _recusar_por_tentativas(espera, " Para não esperar, use \"Esqueci a minha senha\".")
     usuario = _buscar_usuario_por_cpf(db, dados.cpf)
     if _segundos_do_bloqueio(usuario) > 0:  # os códigos errados do segundo passo, que só tenta quem sabe a senha
         _recusar_por_tentativas(_segundos_do_bloqueio(usuario))
@@ -415,6 +417,7 @@ def mfa_reset(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Usuário não encontrado.")
     alvo.mfa_ativado = False
     alvo.mfa_secret = None
+    alvo.recebeu_acesso(admin.id_usuario)
     db.commit()
     revogar_codigos_recuperacao(db, alvo)
     registrar_auditoria(
@@ -480,11 +483,16 @@ def _associado_do_usuario(db: Session, usuario: Usuario) -> Associado:
     return associado
 
 
-def conferir_a_senha_atual(db: Session, usuario: Usuario, senha: str, recusa: str) -> int:
+def conferir_a_senha_atual(db: Session, usuario: Usuario, senha: str, recusa: str, dizer_o_que_resta: bool = False) -> int:
     """Quem já entrou e confirma a própria senha: o erro conta no mesmo limite da entrada (v9.6t). Devolve a versão das sessões lida junto com a senha."""
     _contar_tentativa_ou_recusar(db, usuario)
     versao = usuario.versao_da_sessao or 0
     if not usuario.senha_hash or not verificar_senha(senha, usuario.senha_hash):
+        restam = MAX_TENTATIVAS_LOGIN - (usuario.tentativas_falhas or 0)
+        if dizer_o_que_resta and restam > 0:
+            recusa += f" Resta{'m' if restam > 1 else ''} {restam} tentativa{'s' if restam > 1 else ''}."
+        elif dizer_o_que_resta:
+            recusa += f" Foram muitas tentativas: espere {BLOQUEIO_MINUTOS} minutos para tentar de novo. Até lá, também não dá para entrar no sistema."
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=recusa)
     devolver_tentativa(db, usuario)
     return versao
@@ -504,6 +512,8 @@ def alterar_senha(
     nova = hash_senha(dados.senha_nova)
     _travar_ou_recusar(db, usuario, versao, **SEM_ERROS)  # v9.6t: de duas trocas ao mesmo tempo, só a primeira vale
     usuario.senha_hash = nova
+    if usuario.senha_provisoria:
+        usuario.recebeu_acesso()  # até aqui, a senha era conhecida por quem deu o acesso
     usuario.senha_provisoria = False
     # v9.6s (I1): todo access token de antes da troca deixa de valer (inclusive o que alguém tirou com a senha provisória) e as outras sessões
     # caem; fica só a sessão corrente (o refresh do cookie), na mesma transação da senha nova.

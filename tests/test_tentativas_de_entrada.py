@@ -11,14 +11,16 @@ from app.models.protecao_publica import TentativaAcessoPublico
 from app.services import tentativas_de_entrada as servico
 from tests.apoio_mandatos import nova_pessoa
 from tests.test_pessoas import _cpf_unico
+from tests.test_segunda_pessoa import configurar  # noqa: F401
 
 SENHA = "SenhaForte123456"  # a de `nova_pessoa`
-_vez = iter(range(1, 250))
+_vez = iter(range(5000))
 
 
 def _origem() -> str:
     """Uma origem que nenhum outro teste usa."""
-    return f"198.51.100.{next(_vez)}"
+    n = next(_vez)
+    return f"198.51.{100 + n // 250}.{n % 250 + 1}"
 
 
 def _conta(db, mfa=False) -> tuple[str, int]:
@@ -88,6 +90,62 @@ def test_uma_origem_que_erra_em_muitas_contas_tambem_espera(client, db, monkeypa
     assert [_entrar(client, _cpf_unico(), origem=origem).status_code for _ in range(6)] == [401] * 6
     assert _entrar(client, cpf, SENHA, origem).status_code == 429
     assert _entrar(client, cpf, SENHA, outra).status_code == 200
+
+
+def _erros_de_muitas_origens(client, cpf, quantos) -> list[int]:
+    """`quantos` erros no CPF, cada um de uma origem que nunca apareceu."""
+    return [_entrar(client, cpf, origem=_origem()).status_code for _ in range(quantos)]
+
+
+def test_a_conta_tem_um_teto_bem_mais_alto_somando_todas_as_origens(client, db):
+    (cpf, id_usuario), nao_existe = _conta(db), _cpf_unico()
+    de_casa = _origem()
+    assert _entrar(client, cpf, SENHA, de_casa).status_code == 200
+    for alvo in (cpf, nao_existe):  # a resposta não diz se o CPF existe
+        assert _erros_de_muitas_origens(client, alvo, 31) == [401] * 30 + [429], alvo
+    recusa = _entrar(client, cpf, SENHA, _origem())
+    assert recusa.status_code == 429 and "Esqueci a minha senha" in recusa.json()["detail"], recusa.text
+    assert recusa.json() == _entrar(client, nao_existe, SENHA, _origem()).json()
+    # quem é de fora não tranca a pessoa: do lugar de onde ela já entrou, ela entra, e a conta não é travada
+    assert _entrar(client, cpf, SENHA, de_casa).status_code == 200
+    db.expire_all()
+    assert db.get(Usuario, id_usuario).bloqueado_ate is None
+    # a saída, de qualquer lugar: trocar a senha pelo código do e-mail
+    servico.esquecer(db, cpf=cpf)
+    db.commit()
+    assert _entrar(client, cpf, SENHA, _origem()).status_code == 200
+
+
+def test_o_lugar_conhecido_tambem_espera_pelos_erros_dele(client, db):
+    cpf, _ = _conta(db)
+    de_casa = _origem()
+    assert _entrar(client, cpf, SENHA, de_casa).status_code == 200
+    assert [_entrar(client, cpf, origem=de_casa).status_code for _ in range(6)] == [401] * 5 + [429]
+
+
+def test_a_espera_do_teto_passa_cresce_e_o_teto_e_configuracao(client, db, configurar):  # noqa: F811
+    configurar("ERROS_DE_SENHA_POR_CONTA_EM_24_HORAS", 12)
+    cpf, _ = _conta(db)
+    origens = [_origem() for _ in range(13)]
+
+    def passou(minutos):
+        for t in db.query(TentativaAcessoPublico).filter(TentativaAcessoPublico.rota == servico._rota(cpf)).all():
+            t.criado_em -= timedelta(minutes=minutos)
+        db.commit()
+
+    assert [_entrar(client, cpf, origem=o).status_code for o in origens] == [401] * 12 + [429]
+    passou(15)
+    assert _erros_de_muitas_origens(client, cpf, 2) == [401, 429]
+    passou(15)
+    assert _erros_de_muitas_origens(client, cpf, 2) == [401, 429]
+    passou(15)
+    assert _erros_de_muitas_origens(client, cpf, 1) == [401]
+    passou(15)
+    assert _erros_de_muitas_origens(client, cpf, 1) == [429], "do 15º erro em diante, a espera dobra"
+    passou(15)
+    assert _entrar(client, cpf, SENHA, _origem()).status_code == 200
+    configurar("ERROS_DE_SENHA_POR_CONTA_EM_24_HORAS", 3)  # abaixo do piso: vale o padrão, 30
+    assert _erros_de_muitas_origens(client, _conta(db)[0], 11) == [401] * 11
 
 
 def test_os_codigos_errados_do_segundo_passo_seguem_contados_na_conta(client, db):
