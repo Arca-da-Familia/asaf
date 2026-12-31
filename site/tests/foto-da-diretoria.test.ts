@@ -45,6 +45,7 @@ const membro = (
   nome: `Pessoa de ${cargo_codigo}`,
   data_inicio: '2026-02-10',
   data_fim_previsto: '2030-02-10',
+  interino: false,
   foto,
   ...extra,
 })

@@ -106,8 +106,8 @@ export function TrocaDoPresidente({ className }: { className?: string }) {
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Nada mudou ainda. A troca só vale depois que outra pessoa da
-            Diretoria, que não seja quem pediu nem quem assume, confirmar com o
-            login e a senha dela.
+            Diretoria, que não seja quem pediu nem quem assume, entrar no
+            sistema e confirmar com a senha dela.
           </p>
           <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
             {[
