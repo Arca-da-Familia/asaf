@@ -276,8 +276,12 @@ não aparece como receita nem como despesa em nenhum relatório; no balancete do
 ### 13.2 Os associados que já existem (secretaria)
 
 1. **Associados → Importar em lote → Baixar planilha modelo.** Uma pessoa por linha. A coluna **Data de entrada** é o dia em que a pessoa entrou na
-   associação: sem ela, vale o dia da importação, e a credencial, os gráficos e o relatório anual mostram a data errada.
-2. Na revisão, corrija na planilha as linhas com erro (CPF, datas, categoria que não existe) e envie de novo antes de confirmar.
-3. **Confira** duas ou três fichas. A data de entrada se corrige na ficha, e a mudança fica na Auditoria.
-4. **Cobrança:** a contribuição é cobrada a partir do mês da entrada. Não gere a cobrança de meses anteriores ao início do uso do sistema: quem já era associado
-   seria cobrado por eles, ficaria em atraso e perderia o voto.
+   associação: sem ela, vale o dia da importação, e a credencial, os gráficos e o relatório anual mostram a data errada. Antes de preencher, deixe a coluna do
+   CPF como **Texto** (o Excel tira o zero do começo). Salve como CSV: serve qualquer um dos formatos CSV do Excel ou do Google Planilhas.
+2. Na revisão, cada linha tem o número que ela tem na planilha. Fica de fora, com o motivo: CPF, nome ou data errada, categoria que não existe, quem já está no
+   cadastro e quem se repete na planilha. E-mail ou telefone que não vale não impede: a pessoa entra sem ele. Corrija na planilha e envie de novo antes de
+   confirmar.
+3. **Confira** duas ou três fichas. A data de entrada se corrige na ficha, mesmo de quem ainda não tem contato nem endereço, e a mudança fica na Auditoria.
+4. **Cobrança:** a contribuição é cobrada a partir do mês da entrada, e nunca de mês anterior ao **início da cobrança**: janeiro de 2027. Esse mês está em
+   **Regras do sistema** ("Primeiro mês cobrado pelo sistema") e vale para a tela, a prévia e a rotina do dia 1. Na homologação ele é mais antigo, porque lá há
+   cobranças de 2026.

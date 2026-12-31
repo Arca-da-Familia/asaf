@@ -2,12 +2,16 @@
 
 Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão está no `PLANO_PROJETO.md`.
 
-## v9.6x: entrada em uso
+## v9.6x, a publicar: entrada em uso
 
 - Cada conta financeira recebe, uma vez só, o saldo inicial: o dinheiro que ela já tinha quando os lançamentos começaram. Ele não conta como receita nem despesa, e o saldo e o fechamento do mês passam a bater com o extrato do banco.
 - O cadastro, a ficha e a planilha de importação aceitam a data de entrada de quem já era associado; a correção fica na Auditoria.
 - Ninguém é cobrado por mês anterior à sua entrada, mesmo quando a cobrança de um mês passado é gerada.
-- Na importação, a categoria que não existe e a data errada aparecem na linha antes de gravar; "EFETIVO" e "efetivo" são aceitos.
+- O sistema só cobra a partir de janeiro de 2027: nenhuma contribuição de mês anterior é gerada. O mês é escolhido numa lista, e o início fica em Regras do sistema.
+- Na importação, tudo o que impede a gravação aparece antes, com o número da linha na planilha: CPF, nome, data, categoria, quem já está no cadastro e quem se repete.
+- E-mail ou telefone que não vale não impede mais o cadastro pela planilha: a pessoa entra sem ele, com um aviso.
+- A planilha salva pelo Excel em português chega com os acentos certos; "EFETIVO" e "efetivo" são aceitos.
+- A ficha de quem ainda não tem contato nem endereço pode ser salva; o que a pessoa já tem não se apaga.
 
 ## Correção do dinheiro e da cobrança, 31/12/2026
 
