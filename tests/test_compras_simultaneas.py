@@ -1,8 +1,8 @@
 """v9.6f - o que só o Postgres prova (o SQLite escreve uma requisição por vez): duas decisões ao mesmo tempo sobre a MESMA compra passam uma de cada vez.
-Uma compra vira no máximo um título a pagar e termina com uma decisão só; e duas compras do mesmo centro de custo restrito não passam, juntas, do
-saldo dele. Roda no `validar-postgres.yml`; no SQLite, é pulado.
+Uma compra vira no máximo um título a pagar e termina com uma decisão só; e o que sai do mesmo centro de custo restrito (compras e
+remanejamentos) não passa, junto, do saldo dele. Roda no `validar-postgres.yml`; no SQLite, é pulado.
 
-As faixas daqui: 585 a 634 (nenhum outro teste usa)."""
+As faixas daqui: 585 a 640 (nenhum outro teste usa)."""
 import uuid
 
 import pytest
@@ -85,27 +85,74 @@ def test_o_clique_repetido_da_mesma_pessoa_e_recusado_com_a_mensagem(client, aut
         assert _como_ficou(db, pedido) == ("Aguardando Aprovação", 0, 1)
 
 
+def _centro_com_saldo(client, headers, receita, caixa) -> int:
+    """Um centro de custo restrito com R$ 1.000,00 de doação."""
+    centro = _criar_centro_custo(client, headers)
+    _marcar_restrito(client, headers, centro)
+    r = client.post("/api/doacoes/", json={
+        "nome_doador": "Doador de Teste", "tipo_doacao": "Monetaria", "valor": 1000, "id_conta_contabil": receita, "id_conta_contabil_caixa": caixa,
+        "id_centro_custo_destinacao": centro,
+    }, headers=headers)
+    assert r.status_code == 200, r.text
+    return centro
+
+
+def _pedir_do_centro(client, headers, conta, centro, valor) -> int:
+    r = client.post(ROTA, json={
+        "descricao": "Compra do centro restrito (teste)", "valor_estimado": valor, "id_conta_contabil": conta, "id_centro_custo": centro,
+    }, headers=headers)
+    assert r.status_code == 200, r.text
+    return r.json()["id_solicitacao"]
+
+
+def _remanejar(headers, origem, destino, valor):
+    return lambda cliente: cliente.post("/api/remanejamentos-destinacao/", json={
+        "id_centro_custo_origem": origem, "id_centro_custo_destino": destino, "valor": valor, "motivo": "Remanejamento ao mesmo tempo (teste).",
+    }, headers=headers)
+
+
+def _saldo(client, headers, centro) -> float:
+    return client.get(f"/api/centros-custo/{centro}/saldo-restrito", headers=headers).json()["saldo_disponivel"]
+
+
 def test_duas_compras_ao_mesmo_tempo_nao_passam_do_saldo_do_centro_restrito(client, auth_headers, quem_assina, exercicio_financeiro_aberto):
     conta, tesoureiro, presidente = quem_assina
     _criar_alcada(client, auth_headers, ["TESOUREIRO", "PRESIDENTE"], valor_minimo=625, valor_maximo=634)
     receita, caixa = (_criar_conta_de_doacao(client, auth_headers, tipo) for tipo in ("Receita", "Ativo"))
-    for volta in range(VOLTAS):
-        centro = _criar_centro_custo(client, auth_headers)
-        _marcar_restrito(client, auth_headers, centro)
-        r = client.post("/api/doacoes/", json={
-            "nome_doador": "Doador de Teste", "tipo_doacao": "Monetaria", "valor": 1000, "id_conta_contabil": receita, "id_conta_contabil_caixa": caixa,
-            "id_centro_custo_destinacao": centro,
-        }, headers=auth_headers)
-        assert r.status_code == 200, r.text
-        pedidos = []
-        for valor in (625, 626):  # o saldo cobre qualquer uma das duas, nunca as duas
-            r = client.post(ROTA, json={
-                "descricao": f"Compra do centro restrito {volta} (teste)", "valor_estimado": valor, "id_conta_contabil": conta, "id_centro_custo": centro,
-            }, headers=auth_headers)
-            assert r.status_code == 200, r.text
-            pedidos.append(r.json()["id_solicitacao"])
+    for _volta in range(VOLTAS):
+        centro = _centro_com_saldo(client, auth_headers, receita, caixa)
+        pedidos = [_pedir_do_centro(client, auth_headers, conta, centro, valor) for valor in (625, 626)]  # o saldo cobre uma das duas, nunca as duas
         respostas = _ao_mesmo_tempo(_aprovar(pedidos[0], tesoureiro), _aprovar(pedidos[1], presidente))
         assert sorted(r.status_code for r in respostas) == [200, 400], [r.text for r in respostas]
         assert "saldo insuficiente" in next(r for r in respostas if r.status_code == 400).json()["detail"]
-        saldo = client.get(f"/api/centros-custo/{centro}/saldo-restrito", headers=auth_headers).json()["saldo_disponivel"]
-        assert saldo == 1000 - (625 if respostas[0].status_code == 200 else 626)
+        assert _saldo(client, auth_headers, centro) == 1000 - (625 if respostas[0].status_code == 200 else 626)
+
+
+@pytest.mark.parametrize("o_outro", ["uma compra", "outro remanejamento"])
+def test_o_remanejamento_ao_mesmo_tempo_nao_passa_do_saldo_da_origem(client, auth_headers, quem_assina, exercicio_financeiro_aberto, o_outro):
+    conta, tesoureiro, presidente = quem_assina
+    if o_outro == "uma compra":
+        _criar_alcada(client, auth_headers, ["TESOUREIRO", "PRESIDENTE"], valor_minimo=635, valor_maximo=640)
+    receita, caixa = (_criar_conta_de_doacao(client, auth_headers, tipo) for tipo in ("Receita", "Ativo"))
+    destino = _criar_centro_custo(client, auth_headers)
+    for _volta in range(VOLTAS):
+        centro = _centro_com_saldo(client, auth_headers, receita, caixa)
+        if o_outro == "uma compra":
+            outro = _aprovar(_pedir_do_centro(client, auth_headers, conta, centro, 636), presidente)
+        else:
+            outro = _remanejar(presidente, centro, destino, 636)
+        respostas = _ao_mesmo_tempo(_remanejar(tesoureiro, centro, destino, 600), outro)
+        assert sorted(r.status_code for r in respostas) == [200, 400], [r.text for r in respostas]
+        assert "insuficiente" in next(r for r in respostas if r.status_code == 400).json()["detail"]
+        assert _saldo(client, auth_headers, centro) == 1000 - (600 if respostas[0].status_code == 200 else 636)
+
+
+def test_dois_remanejamentos_em_sentidos_contrarios_ao_mesmo_tempo_passam_os_dois(client, auth_headers, quem_assina, exercicio_financeiro_aberto):
+    """Um do centro A para o B e outro do B para o A: nenhum fica esperando o outro para sempre."""
+    _conta, tesoureiro, presidente = quem_assina
+    receita, caixa = (_criar_conta_de_doacao(client, auth_headers, tipo) for tipo in ("Receita", "Ativo"))
+    a, b = (_centro_com_saldo(client, auth_headers, receita, caixa) for _ in range(2))
+    for _volta in range(VOLTAS):
+        respostas = _ao_mesmo_tempo(_remanejar(tesoureiro, a, b, 30), _remanejar(presidente, b, a, 10))
+        assert [r.status_code for r in respostas] == [200, 200], [r.text for r in respostas]
+    assert (_saldo(client, auth_headers, a), _saldo(client, auth_headers, b)) == (1000 - 20 * VOLTAS, 1000 + 20 * VOLTAS)

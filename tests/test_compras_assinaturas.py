@@ -6,10 +6,10 @@ As promessas que estes testes travam:
   3. se a faixa muda e as assinaturas já bastam, o pedido não fica preso: quem pode aprovar pela faixa de agora conclui, e as regras 1 e 2 continuam;
   4. "posso aprovar" (o quadro), o número do menu e o aprovar respondem sempre a mesma coisa;
   5. o conflito de interesse vale para quem assina e para quem delegou: ninguém assina com o poder de quem tem conflito com o fornecedor;
-  6. quando a dupla assinatura não tem como se completar porque quem pede é uma das pessoas que assinam, a tela fica sabendo: antes, pela faixa
+  6. quando as assinaturas não têm como se completar porque quem pede é uma das pessoas que assinam, a tela fica sabendo: antes, pela faixa
      (`falta_quem_assine_se_eu_pedir`), e depois, pelo pedido (`falta_quem_assine`). É um aviso: a regra de aprovar não muda.
 
-As faixas daqui: 880 a 999 (nenhum outro teste usa)."""
+As faixas daqui: 875 a 999 (nenhum outro teste usa)."""
 import uuid
 from datetime import datetime, timedelta
 
@@ -292,3 +292,18 @@ def test_um_cargo_de_varias_pessoas_tem_quem_assine(client, auth_headers, db, co
     for avisa in (True, False):  # com um conselheiro só, falta quem assine; com dois, não
         dar_posse_direto(db, nova_pessoa(db)[0].id_associado, "CONSELHO_FISCAL")
         assert _faixa(client, presidente, faixa) is avisa
+
+
+def test_a_tela_sabe_quando_a_unica_assinatura_seria_a_de_quem_pede(client, auth_headers, db, conta):
+    faixa = _criar_alcada(client, auth_headers, ["TESOUREIRO"], valor_minimo=875, valor_maximo=879)
+    _, tesoureiro = _criar_usuario_com_mandato(client, auth_headers, "TESOUREIRO")
+    _, presidente = _criar_usuario_com_mandato(client, auth_headers, "PRESIDENTE")
+    assert (_faixa(client, tesoureiro, faixa), _faixa(client, presidente, faixa)) == (True, False)
+    dele, de_outro = (_criar_solicitacao(client, quem, conta, valor=877) for quem in (tesoureiro, presidente))
+    assert [_item(client, presidente, p)["falta_quem_assine"] for p in (dele, de_outro)] == [True, False]
+    # com a faixa mudada, a assinatura já dada por outra pessoa não basta: ainda falta alguém que possa concluir
+    de_dois = _criar_alcada(client, auth_headers, ["TESOUREIRO", "PRESIDENTE"], valor_minimo=876, valor_maximo=879, dupla=True)
+    assert _aprovar(client, presidente, dele).json()["status"] == "Aguardando Aprovação"
+    assert client.put(f"/api/alcadas-aprovacao/{de_dois}/ativo?ativo=false", headers=auth_headers).status_code == 200
+    assert _item(client, presidente, dele)["falta_quem_assine"] is True
+    assert _aprovar(client, presidente, dele).status_code == 403
