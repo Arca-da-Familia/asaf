@@ -24,6 +24,9 @@ import {
   sair,
   ver,
   vigiar,
+  abrirJanelaDaBaixa,
+  procurarTitulo,
+  TODOS_OS_TITULOS,
 } from './apoio'
 
 // v5.4f — EVENTO, segunda metade, ao vivo: crachá e check-in pela portaria (por código, que é o texto do QR), certificado (regra de presença),
@@ -915,24 +918,26 @@ test.describe('B. Financeiro do evento', () => {
     await ver(page, info, 'inscricao em grupo: tres pre-inscritos')
 
     // o financeiro: um título "A Receber" por pessoa, de R$ 87,65; a inscrição gratuita não gerou nenhum
-    await page.goto('/financeiro/titulos?periodo=todos')
+    // v9.6d: a tabela de Títulos de todo o período, buscando os títulos deste evento (a lista é paginada); sem nada pago, não há "falta"
+    await page.goto(
+      `/financeiro/titulos?periodo=todos&busca=${encodeURIComponent(`em '${TITULO}'`)}`,
+    )
     await expect(
-      page.getByRole('heading', { name: 'Títulos', level: 1 }),
+      page.getByRole('heading', { name: TODOS_OS_TITULOS, level: 1 }),
     ).toBeVisible()
-    const cartoes = page.locator('div.rounded-md.border')
+    const cartoes = page.locator(
+      'table tbody tr, ul[aria-label="Títulos do mês"] > li',
+    )
     await expect(
       cartoes.first().or(page.getByText('Nenhum título encontrado.')),
     ).toBeVisible()
     for (const nome of [P_PRESENTE, P_AUSENTE, P_CANCELADA]) {
       const titulo = cartoes.filter({ hasText: `Inscrição de ${nome}` })
       await expect(titulo, `título de ${nome}`).toHaveCount(1)
-      await expect(titulo).toContainText('A Receber')
+      await expect(titulo).toContainText('A receber')
       await expect(titulo).toContainText('Pendente')
-      await expect(titulo).toContainText(
-        new RegExp(
-          `Original ${padraoReais(VALOR)} · Saldo ${padraoReais(VALOR)}`,
-        ),
-      )
+      await expect(titulo).toContainText(new RegExp(padraoReais(VALOR)))
+      await expect(titulo).not.toContainText('falta')
     }
     await expect(cartoes.filter({ hasText: `em '${TITULO}'` })).toHaveCount(3)
     // a inscrição gratuita (feita antes de o evento cobrar) não gerou título
@@ -2055,29 +2060,23 @@ test.describe('G. Painel gerencial do evento', () => {
     const fechamentosAntes = await abrirAuditoria(page, 'fechamentos_evento')
 
     // ---- a baixa do título, pela tela de Títulos, no centro de custo do evento
-    await page.goto('/financeiro/titulos?periodo=todos')
-    await expect(
-      page.getByRole('heading', { name: 'Títulos', level: 1 }),
-    ).toBeVisible()
-    const cartao = page
-      .locator('div.rounded-md.border')
-      .filter({ hasText: `Inscrição de ${P_PRESENTE}` })
+    // v9.6d: a linha da tabela (buscando a inscrição) e a janela da baixa, com os campos pelo rótulo (a forma de pagamento é uma lista)
+    const cartao = await procurarTitulo(page, `Inscrição de ${P_PRESENTE}`)
     await expect(cartao).toHaveCount(1)
     await expect(cartao).toContainText('Pendente')
-    await cartao.getByRole('button', { name: 'Baixar', exact: true }).click()
-    const form = cartao.locator('form')
-    await form.getByPlaceholder('Valor pago').fill(String(VALOR))
-    await form.getByPlaceholder('Forma de pagamento').fill('Pix de teste')
-    const contrapartida = form.locator('select').nth(0)
+    const form = await abrirJanelaDaBaixa(cartao)
+    await form.getByLabel('Valor pago (R$) *').fill(String(VALOR))
+    await form.getByLabel('Forma de pagamento *').selectOption('Pix')
+    const contrapartida = form.getByLabel('Conta que recebeu *')
     await expect(contrapartida.locator('option').nth(1)).toBeAttached()
     await contrapartida.selectOption({ index: 1 })
-    const centro = form.locator('select').nth(1)
+    const centro = form.getByLabel('Destinação (centro de custo)')
     await expect(
       centro.locator('option', { hasText: CODIGO_CENTRO }),
     ).toBeAttached()
     await escolherPorTexto(centro, CODIGO_CENTRO)
-    // a data de competência é "opcional" na tela, mas o servidor recusa a data vazia (achado já registrado pelos roteiros v5.4e): aqui vai preenchida
-    await form.locator('input[type="date"]').fill(diaEmBelem(0).iso)
+    // a data já vem com hoje; aqui vai preenchida com o dia de Belém
+    await form.getByLabel('Data (vazia = hoje)').fill(diaEmBelem(0).iso)
     await ver(page, info, 'baixa do titulo preenchida')
     await form.getByRole('button', { name: 'Confirmar baixa' }).click()
     const pago = cartao.getByText('Pago', { exact: true })
@@ -2088,7 +2087,8 @@ test.describe('G. Painel gerencial do evento', () => {
       'a baixa do título foi recusada pelo servidor',
     ).toEqual([])
     await expect(pago).toBeVisible()
-    await expect(cartao).toContainText(new RegExp(`Saldo ${padraoReais(0)}`))
+    await expect(form).toHaveCount(0)
+    await expect(cartao).not.toContainText('falta')
     await ver(page, info, 'titulo da pessoa presente pago')
     expect(await abrirAuditoria(page, 'lancamentos_contabeis')).toBe(
       baixasAntes + 1,

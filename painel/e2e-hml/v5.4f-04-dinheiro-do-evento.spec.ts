@@ -7,6 +7,7 @@ import {
   escolherPorTexto,
   exigirHomologacao,
   irParaAParteDoEvento,
+  procurarTitulo,
   RODADA,
   ver,
   vigiar,
@@ -113,23 +114,20 @@ const cpfDa = (k: number) =>
 const dataFutura = (dias: number) =>
   `${new Date(Date.now() + dias * 86_400_000).toISOString().slice(0, 10)}T19:00:00`
 
-/** Os títulos que a tela acha com o texto (todos os períodos e situações). */
-async function titulos(page: Page, busca: string): Promise<Locator> {
-  await page.goto(
-    `/financeiro/titulos?periodo=todos&busca=${encodeURIComponent(busca)}`,
-  )
-  await expect(
-    page.getByRole('heading', { name: 'Títulos', level: 1 }),
-  ).toBeVisible()
-  const cartoes = page
-    .locator('div.rounded-md.border')
-    .filter({ hasText: busca })
-  await expect(cartoes.first()).toBeVisible()
-  return cartoes
-}
-
 const cobrancaDe = async (page: Page, nome: string): Promise<Locator> =>
-  (await titulos(page, nome)).filter({ hasText: `Inscrição de ${nome}` })
+  (await procurarTitulo(page, nome)).filter({ hasText: `Inscrição de ${nome}` })
+
+/** v9.6d: o saldo fica na página do título; abre pela linha da lista e confere. */
+async function conferirSaldo(linha: Locator, saldo: RegExp): Promise<void> {
+  await linha.getByRole('link').first().click()
+  await expect(
+    linha
+      .page()
+      .getByRole('article')
+      .locator('dl > div')
+      .filter({ hasText: /^Saldo/ }),
+  ).toContainText(saldo)
+}
 
 async function parteDoEvento(page: Page, titulo: string): Promise<Locator> {
   await page.goto(`/eventos?evento=${idEvento}`)
@@ -259,7 +257,7 @@ test('evento de R$ 100 que devolve 50% fora do prazo: quatro pessoas inscritas e
   }
   expect(Object.keys(inscrita)).toHaveLength(4)
 
-  const cartoes = await titulos(page, `em '${TITULO}'`)
+  const cartoes = await procurarTitulo(page, `em '${TITULO}'`)
   await expect(cartoes).toHaveCount(4)
   for (const nome of [LINK, NAO_PAGOU, PAGOU, ISENTA]) {
     const cartao = cartoes.filter({ hasText: `Inscrição de ${nome}` })
@@ -342,8 +340,8 @@ test('cancelar pelo painel: quem não pagou deixa de dever; quem pagou aparece c
   const encerrada = await cobrancaDe(page, NAO_PAGOU)
   await expect(encerrada).toHaveCount(1)
   await expect(encerrada).toContainText('Cancelado')
-  await expect(encerrada).toContainText(/Saldo R\$\s0,00/)
   await ver(page, info, 'cobranca de quem nao pagou encerrada')
+  await conferirSaldo(encerrada, /R\$\s0,00/)
 
   await pagar(page, PAGOU, 100)
   const pagante = await linhaDoInscrito(page, PAGOU)
@@ -394,10 +392,10 @@ test('isenção de 50% pela tela: a cobrança de quem já está inscrito passa p
   const cartoes = await cobrancaDe(page, ISENTA)
   await expect(cartoes).toHaveCount(2)
   await expect(cartoes.filter({ hasText: 'Pendente' })).toContainText(
-    /Original R\$\s50,00/,
+    /R\$\s50,00/,
   )
   await expect(cartoes.filter({ hasText: 'Cancelado' })).toContainText(
-    /Original R\$\s100,00/,
+    /R\$\s100,00/,
   )
   await ver(page, info, 'cobranca trocada pela isencao')
   expect(vigia.problemas()).toEqual([])
@@ -423,14 +421,14 @@ test('desistir pelo link devolve 50%; estornar o pagamento no Razão cancela a d
   ).toBeGreaterThanOrEqual(400)
 
   const devolucao = async () =>
-    (await titulos(page, `título original #${idCobranca}`)).filter({
+    (await procurarTitulo(page, `título original #${idCobranca}`)).filter({
       hasText: 'Reembolso (50.00%)',
     })
   let cartao = await devolucao()
   await expect(cartao).toHaveCount(1)
-  await expect(cartao).toContainText('A Pagar')
+  await expect(cartao).toContainText('A pagar')
   await expect(cartao).toContainText('Pendente')
-  await expect(cartao).toContainText(/Original R\$\s50,00/)
+  await expect(cartao).toContainText(/R\$\s50,00/)
   await ver(page, info, 'devolucao de metade registrada')
 
   await page.goto('/financeiro/razao-contabil')
@@ -452,12 +450,12 @@ test('desistir pelo link devolve 50%; estornar o pagamento no Razão cancela a d
 
   cartao = await devolucao()
   await expect(cartao).toContainText('Cancelado')
-  await expect(cartao).toContainText(/Saldo R\$\s0,00/)
+  await conferirSaldo(cartao, /R\$\s0,00/)
   const cobranca = await cobrancaDe(page, LINK)
   await expect(cobranca).toHaveCount(1)
   await expect(cobranca).toContainText('Cancelado')
-  await expect(cobranca).toContainText(/Saldo R\$\s0,00/)
-  await ver(page, info, 'cobranca e devolucao encerradas depois do estorno')
+  await ver(page, info, 'cobranca encerrada depois do estorno')
+  await conferirSaldo(cobranca, /R\$\s0,00/)
 
   await naAuditoria(page, 'titulos_financeiros', 'ESTORNO', idCobranca)
   await naAuditoria(
@@ -497,8 +495,8 @@ test('evento cancelado encerra a cobrança em aberto e, reativado, ela volta; o 
     hasText: 'Pendente',
   })
   await expect(deVolta).toHaveCount(1)
-  await expect(deVolta).toContainText(/Saldo R\$\s50,00/)
   await ver(page, info, 'evento reativado: a cobranca voltou')
+  await conferirSaldo(deVolta, /R\$\s50,00/)
 
   // entrou R$ 100,00 (de quem pagou e foi cancelado pelo painel, sem devolução); o pagamento estornado não conta
   const fechamento = await parteDoEvento(page, 'Fechamento financeiro')

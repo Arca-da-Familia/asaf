@@ -1,9 +1,13 @@
 import * as AlertDialog from '@radix-ui/react-alert-dialog'
 import { useRef, type ReactNode } from 'react'
 
+import { cn } from '@/lib/utils'
+
 type DialogoDeFormularioProps = {
   titulo: string
   descricao: ReactNode
+  // A descrição já traz o título à vista (a baixa de um título): o nome do diálogo fica só para o leitor de tela, e a janela é mais larga.
+  comCabecalhoProprio?: boolean
   onFechar: () => void
   // Enquanto uma ação está em andamento o diálogo não fecha (nem com Esc): o resultado dela não pode se perder.
   bloqueado?: boolean
@@ -20,6 +24,7 @@ type DialogoDeFormularioProps = {
 export function DialogoDeFormulario({
   titulo,
   descricao,
+  comCabecalhoProprio = false,
   onFechar,
   bloqueado = false,
   devolverFoco,
@@ -49,9 +54,16 @@ export function DialogoDeFormulario({
             evento.preventDefault()
             devolverFoco?.()?.focus()
           }}
-          className="fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-border bg-card p-6 shadow-lg"
+          className={cn(
+            'fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-border bg-card p-6 shadow-lg',
+            comCabecalhoProprio ? 'max-w-[40rem]' : 'max-w-lg',
+          )}
         >
-          <AlertDialog.Title className="text-lg font-semibold">
+          <AlertDialog.Title
+            className={
+              comCabecalhoProprio ? 'sr-only' : 'text-lg font-semibold'
+            }
+          >
             {titulo}
           </AlertDialog.Title>
           <AlertDialog.Description asChild>

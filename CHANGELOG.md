@@ -2,6 +2,42 @@
 
 Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão está no `PLANO_PROJETO.md`.
 
+## v9.6d, ainda não publicada: Títulos do Financeiro
+
+- Entradas, Saídas e Todos ficam numa tela só, mês a mês, com as setas; "Todo o período" mostra todos os meses.
+- Cada título tem a sua página: de onde ele veio, o histórico, as baixas, a nota fiscal e a situação na Auditoria do Conselho Fiscal.
+- A nota fiscal pode ser anexada a um título já lançado, e "Lançado por" mostra o nome e o cargo da pessoa.
+- O título que o Conselho Fiscal já aprovou só recebe a nota fiscal depois que um conselheiro reabrir a auditoria dele, como já era no estorno.
+- O arquivo vazio, ou que não é PDF, JPG nem PNG de verdade, é recusado na hora do envio, em todos os comprovantes do Financeiro.
+- No celular, cada título é um cartão com "Dar baixa", e "Procurar e filtrar" fica no começo da tela.
+- O cartão do título pago em parte diz quanto ainda falta.
+- No novo título pelo celular, a pergunta "Já foi recebido?" (ou "Já foi pago?") vem sem resposta marcada, e só depois dela o título é criado.
+- A baixa abre numa janela (no celular, numa tela própria) com o Pix e o crédito do associado ao lado.
+- No novo título, quem já recebeu ou já pagou lança e dá a baixa de uma vez.
+- O mesmo envio repetido, por queda da internet ou clique duplo, não lança nem baixa duas vezes.
+- Título cancelado ou renegociado não aceita baixa, e a baixa não aceita data no futuro.
+- O comprovante e a nota mostram o nome do arquivo e podem ser tirados; enquanto o arquivo sobe, o botão de confirmar espera.
+
+## v9.6t, ainda não publicada: cargos e mandatos
+
+- Só o Presidente e o 1º Secretário em exercício registram e encerram mandatos (o 2º Secretário, quando não há 1º), e ninguém registra o próprio.
+- A Presidência nunca fica vaga: o mandato do Presidente só se encerra dizendo, no mesmo ato, quem assume.
+- Quem tem cargo na Diretoria ou no Conselho Fiscal só usa o sistema com o segundo passo do login cadastrado.
+- Antes de registrar um mandato que passa a outra pessoa o poder de registrar, a tela avisa, diz se ela já tem acesso e mostra a ordem certa.
+- Cinco tentativas erradas de entrar bloqueiam a conta por 15 minutos.
+
+## v9.6w, ainda não publicada: filtros e rapidez
+
+- Escolher um filtro logo depois do outro não apaga mais o primeiro: Associados, Gráficos dos associados, Atendimentos, Auditoria, Auditoria financeira e Títulos.
+- Na Auditoria financeira e em Títulos, digitar na busca e escolher um filtro em seguida mantém os dois.
+- A Visão geral do Financeiro e as Contas financeiras abrem mais rápido, mesmo com muitos pedidos de compra e muitas contas. Quem pode aprovar cada compra não mudou.
+- Quando duas faixas das Alçadas de Aprovação começam no mesmo valor, vale sempre a que foi cadastrada primeiro (antes a ordem não era garantida).
+
+## v9.6v, ainda não publicada: correções de tela
+
+- Nos Gráficos dos associados, no celular, a barra "Por categoria" volta a mostrar todas as categorias.
+- No tema escuro, o calendário, as listas de escolha, o botão de anexar arquivo e as barras de rolagem também ficam escuros, em todas as telas do painel.
+
 ## Correção do dinheiro e da cobrança, 31/12/2026
 
 - Cada lançamento entra no exercício do ano da data dele. Na virada do ano, o que termina e o seguinte ficam abertos juntos.

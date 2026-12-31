@@ -10,11 +10,13 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.config_cache import obter_configuracao
+from app.models.core import AuditLog
 from app.models.financeiro import LancamentoContabil, TituloFinanceiro
 from app.services.calendario import dia_local, fuso_da_associacao
 
 CHAVE_DO_LIMITE = "DIAS_ALERTA_LANCAMENTO_TARDIO"
 LIMITE_PADRAO_EM_DIAS = 5
+ACAO_ANEXAR_NOTA = "ANEXAR_NOTA_FISCAL"
 
 
 def dias_para_lancamento_tardio(db: Session) -> int:
@@ -60,3 +62,16 @@ def dias_ate_o_lancamento(titulo: TituloFinanceiro, pagamentos: dict[int, date],
         return None
     lancado_em = dia_local(titulo.data_emissao, fuso) if fuso is not None else titulo.data_emissao.date()
     return max(0, (lancado_em - pago_em).days)
+
+
+def dias_por_titulo(db: Session, titulos: list[TituloFinanceiro]) -> dict[int, Optional[int]]:
+    """`dias_ate_o_lancamento` de cada título. O que foi lançado em aberto e só depois recebeu a nota fiscal não é saída registrada: fica sem contagem."""
+    ids = [t.id_titulo for t in titulos if t.nota_fiscal]
+    if not ids:
+        return {}
+    nota_depois = {
+        i for (i,) in db.query(AuditLog.id_registro_afetado)
+        .filter(AuditLog.tabela_afetada == TituloFinanceiro.__tablename__, AuditLog.acao == ACAO_ANEXAR_NOTA, AuditLog.id_registro_afetado.in_(ids)).all()
+    }
+    pagamentos, fuso = datas_de_pagamento(db, ids), fuso_da_associacao(db)
+    return {t.id_titulo: dias_ate_o_lancamento(t, pagamentos, fuso) for t in titulos if t.id_titulo not in nota_depois}

@@ -14,12 +14,13 @@ from app.auditoria import registrar_auditoria
 from app.database import get_db
 from app.models.ata import APROVACAO_CONTAS, ASSINADA, CONCLUIDA, ELEICAO, PENDENTE, RASCUNHO, REVOGADA, Ata, CertidaoDeliberacao, Deliberacao
 from app.models.governanca import Assembleia
-from app.routers.mandatos import criar_mandato
+from app.routers.mandatos import RECUSA_DO_PROPRIO_MANDATO, auditar_posse, dar_posse, exigir_quem_registra_mandatos
 from app.schemas.ata import AtaRelatoSecretariaAtualizar, AtaRetificar, DeliberacaoConcluir, DeliberacaoCriar, DeliberacaoRevogar
 from app.security import exigir_permissao, get_current_user
 from app.services import documentos_institucionais
 from app.services.ata import aplicar_efeitos_deliberacao, gerar_corpo_ata, proximo_numero_ata, proximo_numero_certidao
 from app.services.conselho_fiscal import parecer_existe_para_ano
+from app.services.mandatos import e_a_propria_pessoa
 
 router = APIRouter()
 _permissao_governanca = exigir_permissao("governanca")
@@ -276,19 +277,43 @@ def _buscar_deliberacao_ou_404(db: Session, id_deliberacao: int) -> Deliberacao:
 @router.post("/api/deliberacoes/{id_deliberacao}/concluir", summary="Concluir deliberação (aplica efeitos automáticos conforme o tipo)")
 def concluir_deliberacao(id_deliberacao: int, dados: DeliberacaoConcluir, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_governanca)):
     deliberacao = _buscar_deliberacao_ou_404(db, id_deliberacao)
+    # v9.6t: a eleição dá posse, então segue a regra dos mandatos (quem registra, a fila e "ninguém registra o próprio")
+    da_posse = dados.mandatos_criar if deliberacao.tipo == ELEICAO else []
+    if da_posse:
+        exigir_quem_registra_mandatos(db, usuario)
     if deliberacao.status_execucao != PENDENTE:
         raise HTTPException(status_code=400, detail=f"Deliberação está '{deliberacao.status_execucao}', só se conclui a partir de '{PENDENTE}'.")
 
-    mandatos_criados = []
-    if deliberacao.tipo == ELEICAO:
-        for mandato_dados in dados.mandatos_criar:
-            resultado = criar_mandato(mandato_dados, request, db=db, usuario=usuario)
-            mandatos_criados.append(resultado["id_mandato"])
+    # A reeleição do Presidente e do 1º Secretário na mesma ata: quem conclui registra os mandatos dos outros; o dele fica por registrar e a
+    # deliberação segue Pendente até o outro concluí-la com esse mandato. Só o próprio: recusa, e nada muda.
+    proprios = [m for m in da_posse if e_a_propria_pessoa(db, usuario, m.id_associado)]
+    dos_outros = [m for m in da_posse if m not in proprios]
+    if proprios and not dos_outros:
+        raise HTTPException(status_code=403, detail=RECUSA_DO_PROPRIO_MANDATO)
+    try:
+        empossados = [dar_posse(db, usuario, m) for m in dos_outros]  # todos ou nenhum: a primeira gravação, abaixo, leva todos
+    except Exception:
+        db.rollback()
+        raise
+    mandatos_criados = [m.id_mandato for m in empossados]
+    if proprios:
+        db.commit()
+        for mandato in empossados:
+            auditar_posse(db, usuario, mandato, request)
+        resposta = _serializar_deliberacao(deliberacao)
+        resposta["mandatos_criados"] = mandatos_criados
+        resposta["pendencia"] = (
+            "Os outros mandatos foram registrados. Falta o seu, que você não pode registrar: a deliberação continua pendente até o Presidente "
+            "ou o 1º Secretário em exercício (o outro, não você) concluí-la com o seu mandato."
+        )
+        return resposta
 
     deliberacao.status_execucao = CONCLUIDA
     deliberacao.concluida_em = datetime.utcnow()
     deliberacao.observacao_conclusao = dados.observacao
     db.commit()
+    for mandato in empossados:
+        auditar_posse(db, usuario, mandato, request)
 
     nota_pendencia = aplicar_efeitos_deliberacao(db, deliberacao, usuario)
     registrar_auditoria(
