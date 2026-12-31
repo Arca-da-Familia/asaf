@@ -243,6 +243,50 @@ def test_as_compras_que_esperam_a_assinatura_sao_as_mesmas_de_antes(cenario, db)
         assert vistos[nome] == 0, nome
 
 
+def test_faixas_e_delegacoes_empatadas_vale_sempre_a_cadastrada_primeiro(cenario, db):
+    """Duas faixas ativas que começam no mesmo valor (o cadastro aceita): a consulta de antes não dizia qual vinha primeiro, e o banco podia trocar depois de uma
+    alteração. Agora vale a cadastrada primeiro, na lista e na hora de assinar; e ela é sempre uma das que a regra de antes aceitava."""
+    c = cenario
+    a_u, a = c.pessoa("Cargo-a", c.cargo_a)
+    b_u, b = c.pessoa("Cargo-b", c.cargo_b)
+    delegado_u, delegado = c.pessoa("Delegado")
+    primeira = c.faixa(100, 900, c.cargo_a, c.cargo_b)
+    segunda = c.faixa(100, 900, c.cargo_a, dupla=True)
+    terceira = c.faixa(100, 200, c.cargo_b)
+    pedido = c.pedido("150")
+    primeira_delegacao = c.delega(b, delegado, -1, 1)
+    segunda_delegacao = c.delega(a, delegado, -1, 1)
+    db.commit()
+
+    def confere(faixa, quem_assina):
+        assert compras.alcada_aplicavel(db, pedido.valor_estimado) is faixa
+        assert faixa.ativo and faixa.valor_minimo == _antes_alcada_aplicavel(db, pedido.valor_estimado).valor_minimo
+        for id_usuario in (a_u, b_u, delegado_u):
+            vistas = [x["alcada"] for x in compras.solicitacoes_que_aguardam_a_assinatura(db, id_usuario) if x["solicitacao"] is pedido]
+            assert vistas == ([faixa] if id_usuario in quem_assina else [])
+            resposta = compras._pode_aprovar(db, id_usuario_aprovador=id_usuario, solicitacao=pedido, alcada=faixa)
+            assert resposta == _antes_pode_aprovar(db, id_usuario, pedido, faixa)
+
+    def delegacao_usada(faixa):
+        return compras._pode_aprovar(db, id_usuario_aprovador=delegado_u, solicitacao=pedido, alcada=faixa)[2]
+
+    confere(primeira, (a_u, b_u, delegado_u))
+    assert delegacao_usada(primeira) == primeira_delegacao.id_delegacao
+    # desativar e reativar (ou mexer numa delegação) muda a ordem em que o banco guarda as linhas, não a escolha
+    primeira.ativo = False
+    db.commit()
+    confere(segunda, (a_u, delegado_u))
+    assert delegacao_usada(segunda) == segunda_delegacao.id_delegacao
+    primeira.ativo = True
+    primeira_delegacao.motivo = "Viagem"
+    db.commit()
+    confere(primeira, (a_u, b_u, delegado_u))
+    assert delegacao_usada(primeira) == primeira_delegacao.id_delegacao
+    segunda.ativo = primeira.ativo = False
+    db.commit()
+    confere(terceira, (b_u, delegado_u))
+
+
 def test_as_consultas_das_pendencias_nao_crescem_com_os_pedidos(client, cenario, db):
     c = cenario
     headers = _usuario(db, "financeiro")

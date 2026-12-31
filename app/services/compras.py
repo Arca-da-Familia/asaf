@@ -43,7 +43,7 @@ def _alcadas_ativas(db: Session) -> list[AlcadaAprovacao]:
 
 def _alcada_entre(alcadas_ativas: list[AlcadaAprovacao], valor: Decimal) -> Optional[AlcadaAprovacao]:
     """A faixa que vale para o valor, entre as ativas já em ordem (`_alcadas_ativas`): a de valor mínimo MAIOR que cobre o valor (quando duas faixas se
-    sobrepõem, vale a que começa mais alto; a régua da tela de Alçadas mostra a sobreposição)."""
+    sobrepõem, vale a que começa mais alto; se começam no mesmo valor, a cadastrada primeiro)."""
     for alcada in alcadas_ativas:
         if alcada.valor_minimo <= valor and (alcada.valor_maximo is None or alcada.valor_maximo >= valor):
             return alcada
@@ -67,8 +67,8 @@ def _cargos_vigentes(db: Session, id_associado: int) -> set[str]:
 
 @dataclass
 class Aprovador:
-    """v9.6f - o que decide se uma pessoa pode assinar uma compra, lido UMA vez (a lista do quadro de Compras pergunta "posso aprovar?" para cada pedido do
-    mês): o associado dela, os cargos em mandato vigente, as delegações que valem AGORA (só dentro do período: `data_inicio <= agora <= data_fim`) com os
+    """v9.6w - o que decide se uma pessoa pode assinar uma compra, lido UMA vez (a Visão geral do Financeiro pergunta por cada pedido que espera
+    aprovação): o associado dela, os cargos em mandato vigente, as delegações que valem AGORA (só dentro do período: `data_inicio <= agora <= data_fim`) com os
     cargos de quem delegou, e as declarações de conflito de interesse ativas. A regra em si continua uma só, em `_pode_aprovar`."""
     id_usuario: int
     id_associado: Optional[int] = None
@@ -114,7 +114,7 @@ def _opcoes_de_cargo(db: Session) -> list[tuple[str, Optional[str]]]:
 
 def _lista_dos_cargos(db: Session, codigos: set[str], opcoes: Optional[list[tuple[str, Optional[str]]]] = None) -> list[str]:
     """v9.3r (nada de nome técnico na tela): os cargos de uma alçada pelo NOME da lista das Configurações ("Presidente", "1º Tesoureiro"), na ordem da
-    lista (a do Estatuto) - antes a recusa mostrava o código ("PRESIDENTE, TESOUREIRO"). Código que a lista não tem fica como está. `opcoes` (v9.6f): a
+    lista (a do Estatuto) - antes a recusa mostrava o código ("PRESIDENTE, TESOUREIRO"). Código que a lista não tem fica como está. `opcoes` (v9.6w): a
     lista já lida, para quem dá nome aos cargos de vários pedidos de uma vez."""
     if opcoes is None:
         opcoes = _opcoes_de_cargo(db)
@@ -132,8 +132,8 @@ def _pode_aprovar(
     db: Session, *, id_usuario_aprovador: int, solicitacao: SolicitacaoCompra, alcada: AlcadaAprovacao, aprovador: Optional[Aprovador] = None,
     opcoes_de_cargo: Optional[list[tuple[str, Optional[str]]]] = None,
 ) -> tuple[bool, Optional[str], Optional[int]]:
-    """Retorna (pode, motivo_recusa, id_delegacao_usada). `aprovador` (v9.6f): o que já foi lido da pessoa (`ler_aprovador`), para a lista do quadro não
-    reler tudo a cada pedido; sem ele, lê agora. A regra é esta, e só esta: aprovar, a Visão geral e o "posso aprovar" da lista passam por aqui."""
+    """Retorna (pode, motivo_recusa, id_delegacao_usada). `aprovador` e `opcoes_de_cargo` (v9.6w): o que já foi lido (`ler_aprovador`,
+    `_opcoes_de_cargo`), para a Visão geral não reler tudo a cada pedido; sem eles, lê agora. A regra é esta, e só esta: aprovar e a Visão geral passam por aqui."""
     if id_usuario_aprovador == solicitacao.id_usuario_solicitante:
         return False, "Quem solicitou a compra não pode aprová-la (segregação de funções).", None
 
@@ -291,7 +291,7 @@ def solicitacoes_que_aguardam_a_assinatura(db: Session, id_usuario: int) -> list
         .filter(CotacaoCompra.id_solicitacao.in_(ids)).group_by(CotacaoCompra.id_solicitacao).all()
     )
     minimo_para_cotar = _valor_minimo_cotacao(db)
-    # v9.6f: a pessoa e as faixas lidas uma vez só (a regra continua a de `_pode_aprovar` e `alcada_aplicavel`)
+    # v9.6w: a pessoa, as faixas e os nomes dos cargos lidas uma vez só (a regra continua a de `_pode_aprovar` e `alcada_aplicavel`)
     aprovador = ler_aprovador(db, id_usuario)
     ativas = _alcadas_ativas(db)
     opcoes = _opcoes_de_cargo(db)
