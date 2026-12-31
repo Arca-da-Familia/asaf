@@ -2676,6 +2676,8 @@ Antes de seguir adiante: aplicar o checklist padrão da seção 4.1 e conferir e
       **Respostas do Presidente (30/12/2026)**: os três passos do celular ficam, e o último vem sem resposta marcada; a pessoa escolhe sempre a
       forma de pagamento; o título aberto tem a nota fiscal (anexada uma vez, também depois de lançado) e o "Histórico deste título"; "Lançado
       por" mostra o nome e o cargo que a pessoa tinha no dia, nunca o e-mail.
+      **Segunda passada do portão (31/12/2026)**: o título aprovado pelo Conselho Fiscal só recebe a nota depois de reaberto, como no estorno; o
+      comprovante é conferido pelo conteúdo, e não só pelo nome (o vazio e o de outro tipo são recusados).
       **Homologação**: pendente. **Produção**: pendente (depois de dinheiro e cobrança, rotinas, eventos e v9.6t).
 - [ ] Etapa 3 · módulo a módulo: cada módulo numa rodada própria de escolha, com todas as telas dele. As escolhas da rodada 2 estão guardadas
       no artefato para quando cada módulo chegar: Financeiro (notebook "saldo em destaque e botões de ação", celular "saldo verde e atalhos"),

@@ -8,6 +8,7 @@ import pytest
 from app.models.core import AuditLog, NivelAcesso
 from tests.apoio_mandatos import dar_posse_direto, liberar_cargo, nova_pessoa
 from tests.test_antifraude import _criar_conta
+from tests.test_auditoria_financeira import _conselho, _decidir
 from tests.test_documentos_institucionais import _usuario
 from tests.test_registrar_saida import _anexo, _hoje, _pedido, _preparo
 from tests.test_titulos_v96d import _chave, _descricao
@@ -127,6 +128,35 @@ def test_quem_nao_opera_o_financeiro_nao_anexa(client, auth_headers, cadastros, 
         assert existe.status_code == nao_existe.status_code == 403 and existe.json() == nao_existe.json()
     assert _anexar(client, auth_headers, 999_999_999, nota).status_code == 404
     assert _abrir(client, auth_headers, id_titulo)["nota_fiscal"] is None
+
+
+def test_titulo_aprovado_pelo_conselho_so_recebe_a_nota_depois_de_reaberto(client, auth_headers, cadastros, db):
+    """A mesma regra do estorno: o que a maioria do Conselho Fiscal aprovou não muda sem um conselheiro reabrir a auditoria do título."""
+    (_, c1), (_, c2), _ = _conselho(db)
+    id_titulo, nota = _lancar(client, auth_headers, cadastros["Despesa"]), _anexo(client, auth_headers)
+    com_nota = _lancar(client, auth_headers, cadastros["Despesa"])
+    assert _anexar(client, auth_headers, com_nota, nota).status_code == 200
+    assert _decidir(client, c1, id_titulo, "Aprovado").json()["situacao"] == "Pendente"
+    for conselheira, titulo in ((c2, id_titulo), (c1, com_nota), (c2, com_nota)):
+        assert _decidir(client, conselheira, titulo, "Aprovado").status_code == 200
+
+    r = _anexar(client, auth_headers, id_titulo, nota)
+    assert r.status_code == 409 and "aprovado pelo Conselho Fiscal" in r.json()["detail"] and "reabrir" in r.json()["detail"]
+    assert _abrir(client, auth_headers, id_titulo)["nota_fiscal"] is None
+    assert not db.query(AuditLog).filter(AuditLog.acao == "ANEXAR_NOTA_FISCAL", AuditLog.id_registro_afetado == id_titulo).count()
+    # a nota que já estava lá quando o Conselho aprovou: o mesmo envio que chega de novo não muda nada e continua certo
+    assert _anexar(client, auth_headers, com_nota, nota).status_code == 200
+
+    assert _decidir(client, c1, id_titulo, "Reaberto", "Reaberto para receber a nota fiscal.").status_code == 200
+    assert _anexar(client, auth_headers, id_titulo, nota).status_code == 200
+    assert _abrir(client, auth_headers, id_titulo)["nota_fiscal"] == nota
+
+
+def test_com_um_voto_so_o_titulo_ainda_nao_esta_travado(client, auth_headers, cadastros, db):
+    (_, c1), *_ = _conselho(db)
+    id_titulo = _lancar(client, auth_headers, cadastros["Despesa"])
+    assert _decidir(client, c1, id_titulo, "Aprovado").status_code == 200
+    assert _anexar(client, auth_headers, id_titulo, _anexo(client, auth_headers)).status_code == 200
 
 
 def test_anexar_depois_nao_marca_o_titulo_como_lancamento_tardio(client, auth_headers, cadastros):

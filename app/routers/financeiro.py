@@ -50,6 +50,7 @@ from app.services import armazenamento, auditoria_financeira, cpf_protegido, con
 from app.services import titulos as titulos_service
 from app.services.busca import numero_que_cabe_no_banco
 from app.services.categoria_associado import recalcular_categoria_associado
+from app.services.documentos_institucionais import EXTENSOES_DO_ORIGINAL
 from app.services.formato import reais
 
 router = APIRouter()
@@ -348,20 +349,29 @@ def cadastrar_conta_financeira(dados: ContaFinanceiraCriar, request: Request, db
 # ==========================================
 # COMPROVANTES (anexo de lançamento/baixa/transferência)
 # ==========================================
-_EXTENSOES_COMPROVANTE_PERMITIDAS = {".pdf", ".jpg", ".jpeg", ".png"}
 _TAMANHO_MAXIMO_COMPROVANTE = 15 * 1024 * 1024
+
+
+def _tipo_do_comprovante(conteudo: bytes) -> str:
+    """A extensão pelo começo do arquivo, e não pelo nome: o que se guarda tem de abrir quando a tesouraria e o Conselho Fiscal forem conferir. No PDF, há
+    emissores que põem algo antes do cabeçalho, e os leitores o procuram no primeiro 1 KB."""
+    if not conteudo:
+        raise HTTPException(status_code=400, detail="O arquivo está vazio. Escolha outro arquivo.")
+    for extensao, assinatura in EXTENSOES_DO_ORIGINAL.items():
+        if conteudo.startswith(assinatura) or (extensao == ".pdf" and assinatura in conteudo[:1024]):
+            return extensao
+    raise HTTPException(status_code=400, detail="Este arquivo não é um PDF, JPG ou PNG de verdade. Abra o arquivo para conferir e envie de novo.")
 
 
 @router.post("/api/comprovantes/", summary="Enviar comprovante financeiro")
 async def enviar_comprovante(request: Request, arquivo: UploadFile = File(...), db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
-    extensao = os.path.splitext(arquivo.filename or "")[1].lower()
-    if extensao not in _EXTENSOES_COMPROVANTE_PERMITIDAS:
+    if os.path.splitext(arquivo.filename or "")[1].lower() not in EXTENSOES_DO_ORIGINAL:
         raise HTTPException(status_code=400, detail="Formato não suportado. Use PDF, JPG ou PNG.")
     conteudo = await arquivo.read()
     if len(conteudo) > _TAMANHO_MAXIMO_COMPROVANTE:
         raise HTTPException(status_code=400, detail="Arquivo muito grande (máximo 15MB).")
     # Gravado pelo serviço de armazenamento (Blob em produção; o disco do contêiner é efêmero).
-    caminho = await run_in_threadpool(armazenamento.salvar_novo, "comprovantes", extensao, conteudo)
+    caminho = await run_in_threadpool(armazenamento.salvar_novo, "comprovantes", _tipo_do_comprovante(conteudo), conteudo)
     registrar_auditoria(
         db, usuario, "comprovantes_financeiros", "UPLOAD",
         dados_depois={"comprovante": caminho}, ip_origem=_ip_origem(request),
@@ -660,6 +670,7 @@ def anexar_nota_fiscal(id_titulo: int, dados: NotaFiscalAnexar, request: Request
         return {"mensagem": "Nota fiscal anexada.", "nota_fiscal": titulo.nota_fiscal}
     if titulo.nota_fiscal:
         raise HTTPException(status_code=409, detail="Este título já tem a nota fiscal.")
+    auditoria_financeira.exigir_titulo_destravado(db, id_titulo, "anexar a nota fiscal")
     _exigir_anexo_enviado(dados.nota_fiscal, "nota fiscal")
     titulo.nota_fiscal = dados.nota_fiscal
     registrar_auditoria(

@@ -6,11 +6,12 @@ import uuid
 import pytest
 
 from app.database import engine
+from app.models.core import AuditLog
 from app.models.financeiro import LancamentoContabil, TituloFinanceiro
 from app.services import titulos as titulos_service
 from tests.test_antifraude import _criar_conta
 from tests.test_razao_corrida_postgres import _enviar, _juntos
-from tests.test_registrar_saida import _hoje
+from tests.test_registrar_saida import _anexo, _hoje
 
 pytestmark = [
     pytest.mark.skipif(engine.dialect.name != "postgresql", reason="a trava entre réplicas só existe no Postgres"),
@@ -66,3 +67,19 @@ def test_a_mesma_baixa_parcial_mandada_ao_mesmo_tempo_paga_uma_vez(client, auth_
         db.rollback()
         assert db.query(LancamentoContabil).filter(LancamentoContabil.id_titulo == id_titulo).count() == 1
         assert db.query(TituloFinanceiro.saldo_devedor).filter(TituloFinanceiro.id_titulo == id_titulo).scalar() == 200
+
+
+@pytest.mark.parametrize("a_mesma_nota", [False, True])
+def test_duas_notas_ao_mesmo_tempo_no_mesmo_titulo_guardam_uma_so(client, auth_headers, db, contas, a_mesma_nota):
+    _, receita = contas
+    for _ in range(5):
+        id_titulo = client.post("/api/titulos/", json={
+            "tipo_titulo": "A Receber", "id_conta_contabil": receita, "descricao": "Corrida da nota", "valor_original": "30.00", "data_vencimento": "2063-04-15",
+        }, headers=auth_headers).json()["id_titulo"]
+        notas = [_anexo(client, auth_headers)] * 3 if a_mesma_nota else [_anexo(client, auth_headers) for _ in range(3)]
+        respostas = _juntos(*[_enviar(f"/api/titulos/{id_titulo}/nota-fiscal", {"nota_fiscal": nota}, auth_headers) for nota in notas])
+        assert sorted(r.status_code for r in respostas) == ([200, 200, 200] if a_mesma_nota else [200, 409, 409]), [r.text for r in respostas]
+        [guardada] = {r.json()["nota_fiscal"] for r in respostas if r.status_code == 200}
+        db.rollback()
+        assert db.query(TituloFinanceiro.nota_fiscal).filter(TituloFinanceiro.id_titulo == id_titulo).scalar() == guardada
+        assert db.query(AuditLog).filter(AuditLog.acao == "ANEXAR_NOTA_FISCAL", AuditLog.id_registro_afetado == id_titulo).count() == 1

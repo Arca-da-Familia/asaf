@@ -7,6 +7,8 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - Entradas, Saídas e Todos ficam numa tela só, mês a mês, com as setas; "Todo o período" mostra todos os meses.
 - Cada título tem a sua página: de onde ele veio, o histórico, as baixas, a nota fiscal e a situação na Auditoria do Conselho Fiscal.
 - A nota fiscal pode ser anexada a um título já lançado, e "Lançado por" mostra o nome e o cargo da pessoa.
+- O título que o Conselho Fiscal já aprovou só recebe a nota fiscal depois que um conselheiro reabrir a auditoria dele, como já era no estorno.
+- O arquivo vazio, ou que não é PDF, JPG nem PNG de verdade, é recusado na hora do envio, em todos os comprovantes do Financeiro.
 - No celular, cada título é um cartão com "Dar baixa", e "Procurar e filtrar" fica no começo da tela.
 - O cartão do título pago em parte diz quanto ainda falta.
 - No novo título pelo celular, a pergunta "Já foi recebido?" (ou "Já foi pago?") vem sem resposta marcada, e só depois dela o título é criado.
