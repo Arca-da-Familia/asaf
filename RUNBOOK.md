@@ -140,7 +140,7 @@ Para atualizar a tabela: `az keyvault secret list --vault-name kv-asaf-arca --qu
 | Monitorar o site (está no ar?) | a cada 15 min | confere site, painel, API e `/health`; abre e fecha o aviso |
 | Tarefa Diária (lembretes de mensalidade por e-mail) | todo dia, 12:00 | lembretes de mensalidade; do dia 2 em diante, confere se a cobrança do mês saiu |
 | Tarefa Periódica (expira promoções de lista de espera vencidas) | a cada 15 min | vagas, prazos de atendimento, retenção de dados, avisos agendados e por e-mail |
-| Tarefa Periódica (fecha financeiramente eventos encerrados) | todo dia, 06:00 | fecha os eventos encerrados |
+| Tarefa Periódica (fecha financeiramente eventos encerrados) | todo dia, 06:00 | fecha os eventos encerrados e refaz o fechamento quando a tesouraria registra algo depois |
 | Tarefa Mensal (cobrança do mês + contas a pagar recorrentes) | dia 1, 09:00 | rotina financeira do mês |
 | Réplicas da API em dia de evento | a cada 3 horas | sobe o mínimo de cópias da API em dia de evento |
 | Sincronizar site com o sistema | a cada 15 min | republica o site quando o conteúdo muda |
@@ -254,3 +254,33 @@ associados raramente estão todos clicando no mesmo instante; o que custa é a A
 é o maior degrau: o B2s só entra se a revisão trimestral mostrar que o B1ms não dá conta (seção 11.1), e ela avisa antes. Até 500 associados com o banco
 B1ms, a conta fica dentro do teto de US$ 100/mês da FASE 8; com o B2s, passa dele, e é decisão da Diretoria. Os pedidos à API (cota grátis de 2 milhões por
 mês, depois US$ 0,40 por milhão) e os arquivos custam centavos nessa escala.
+
+## 12. Registrar os cargos pela primeira vez (Diretoria e Conselho Fiscal)
+
+Quando: uma vez só, na produção, antes de a Diretoria começar a usar o sistema. Enquanto nenhum Presidente ou Secretário tiver entrado em exercício, quem
+registra os mandatos é quem cuida dos acessos (o administrador). **No instante em que o primeiro deles entra em exercício, o administrador deixa de
+registrar**, e daí em diante só registram o Presidente e o 1º Secretário (o 2º, quando não há 1º). Ninguém registra o próprio mandato. Por isso a ordem importa:
+
+1. **Antes de tudo:** tenha a ata de posse à mão e confira, em **Governança > Mandatos** (desmarque "Só vigentes"), que ainda não há mandato registrado.
+   **Se já houver algum, mesmo encerrado, pare e peça ajuda técnica:** o administrador pode não conseguir registrar os outros.
+2. **Dê acesso** ao 1º Secretário, ao Presidente e aos demais (**Associados > Conceder acesso**). Peça ao **1º Secretário** que entre, troque a senha
+   provisória e cadastre o segundo passo do login. Só siga quando ele confirmar que conseguiu.
+3. **O administrador registra**, em **Governança > Mandatos > Registrar mandato**: o 1º e o 2º Vice-Presidente, o 1º e o 2º Tesoureiro e os três do Conselho
+   Fiscal. Confira nome, cargo e data de cada um.
+4. **Por último, o administrador registra o 1º Secretário.** A tela avisa que ele vai deixar de registrar; confira o nome antes de confirmar.
+5. **O 1º Secretário entra e registra, no mesmo dia,** o Presidente e o 2º Secretário. O Presidente cadastra o segundo passo quando entrar.
+
+Se o administrador for o próprio 1º Secretário, troque os papéis: o último que ele registra é o Presidente (com o acesso e o segundo passo já prontos), e o
+Presidente registra os dois Secretários. O 2º Secretário nunca é o primeiro dos três.
+
+**Nesta primeira vez, não use data de posse futura para o Presidente nem para os Secretários:** faça a carga no dia da posse ou depois. Uma posse marcada com
+a data errada não se desfaz pela tela.
+
+**Como conferir:** a tela Mandatos mostra os dez cargos como "Vigente", com um só Presidente; o 1º Secretário e o Presidente veem o botão "Registrar mandato", e
+o administrador sem cargo não vê. A página **/diretoria/** do site mostra os nomes em 15 a 30 minutos.
+
+**Se algo saiu errado:**
+- Nos passos 3 a 5, com o 1º Secretário certo já em exercício: ele (ou o Presidente) encerra o mandato errado e registra de novo. O do Presidente só se
+  encerra com quem assume no mesmo ato.
+- **Pessoa errada registrada como 1º Secretário no passo 4:** o administrador já não consegue corrigir. Não tente outro caminho: peça ajuda técnica.
+- Ninguém com cargo consegue entrar: peça ajuda técnica.

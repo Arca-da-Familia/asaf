@@ -47,7 +47,7 @@ export const mensagens = {
   mfa: {
     titulo: 'Ativação obrigatória de MFA',
     descricao:
-      'Seu nível de acesso exige autenticação em duas etapas. Escaneie o QR code com o app autenticador e informe o código gerado.',
+      'Seu nível de acesso ou seu cargo exige autenticação em duas etapas. Escaneie o QR code com o app autenticador e informe o código gerado.',
     codigoAutenticador: 'Código do autenticador',
     confirmar: 'Confirmar',
     gerandoQr: 'Gerando QR code…',
