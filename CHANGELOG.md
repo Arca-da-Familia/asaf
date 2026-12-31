@@ -21,6 +21,7 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - Ao cancelar pelo painel a inscrição de quem pagou (tudo ou uma parte), quem cuida do evento já pede a devolução, e o Financeiro é avisado e confirma ao pagar. Se foi a ASAF que cancelou, volta tudo; se foi engano, a inscrição volta e o pedido é desfeito.
 - O preço de associado nos eventos é só de quem está em dia: quem saiu e quem tem mensalidade em atraso pagam o preço comum.
 - Na portaria, quem não pagou a inscrição só entra se a equipe tocar em Liberar a entrada, e isso fica na Auditoria. O certificado só sai depois do pagamento.
+- Quem cuida do evento não consegue mais dar isenção de inscrição a si mesmo: outra pessoa da equipe concede.
 
 ## v9.6t, 31/12/2026: cargos e mandatos
 
