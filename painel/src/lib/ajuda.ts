@@ -309,7 +309,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       '"Criar nova edição" leva a cobrança, os preços por categoria e a regra de devolução, sem a promoção: confira o preço antes de divulgar.',
     ],
     atencao:
-      'Cancelar a inscrição de quem não pagou encerra a cobrança. Quem já pagou aparece com um aviso e o valor: a devolução é tratada com a tesouraria.',
+      'Cancelar a inscrição de quem não pagou encerra a cobrança. Se a pessoa já pagou, a devolução é pedida na hora, pela regra do prazo (inteira em "Cancelado pela ASAF"), e o Financeiro confirma ao registrar o pagamento.',
   },
   '/comunicacao': {
     paraQue:

@@ -132,16 +132,18 @@ def test_estorno_quando_o_cancelamento_nao_devolvia_nada_tambem_nao_cria_divida(
     assert _situacao(db, inscricao.id_titulo) == ("Cancelado", 100, 0) and _reembolsos_de(db, inscricao.id_titulo) == []
 
 
-def test_quem_voltou_ao_evento_com_cobranca_nova_so_tem_a_antiga_encerrada(client, auth_headers, db):
+def test_quem_voltou_ao_evento_antes_da_devolucao_fica_com_o_pagamento_que_ja_fez(client, auth_headers, db):
     receita, caixa = _contas(client, auth_headers)
     _ev, inscricao, (baixa,) = _inscrito(client, auth_headers, db, receita, caixa, 100)
     _cancelar_pelo_link(client, inscricao.token)
+    ((id_devolucao, *_),) = _reembolsos_de(db, inscricao.id_titulo)
     r = client.put(f"/api/inscricoes/{inscricao.id}/status", json={"status": PRE_INSCRITO}, headers=auth_headers)
-    nova = _insc(db, inscricao.id).id_titulo
-    assert r.status_code == 200 and nova != inscricao.id_titulo, r.text
+    assert r.status_code == 200 and _insc(db, inscricao.id).id_titulo == inscricao.id_titulo, "a inscrição volta paga, sem cobrança nova"
+    assert _situacao(db, inscricao.id_titulo) == ("Pago", 100, 0) and _devolucao(db, inscricao.id_titulo)[0] == "Cancelado"
+    da_volta = db.query(AuditLog.dados_depois).filter(AuditLog.tabela_afetada == "inscricoes", AuditLog.id_registro_afetado == inscricao.id).order_by(AuditLog.id_log.desc()).first()[0]
+    assert json.loads(da_volta)["id_titulo_reembolso_cancelado"] == id_devolucao
     _estornar(client, auth_headers, baixa)
-    assert _situacao(db, inscricao.id_titulo) == ("Cancelado", 100, 0) and _devolucao(db, inscricao.id_titulo)[0] == "Cancelado"
-    assert _situacao(db, nova) == ("Pendente", 100, 100)
+    assert _situacao(db, inscricao.id_titulo) == ("Pendente", 100, 100), "a inscrição vale: sem o pagamento, volta a dever"
 
 
 # ------------------------------------------------------------------ evento cancelado pela ASAF

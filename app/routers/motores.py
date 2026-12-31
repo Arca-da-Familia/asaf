@@ -91,18 +91,28 @@ def inscrever_endpoint(dados: InscricaoCriar, request: Request, db: Session = De
 
 @router.put("/api/inscricoes/{id_inscricao}/status", summary="Alterar status de uma inscrição")
 def alterar_status_inscricao_endpoint(id_inscricao: int, dados: InscricaoAlterarStatus, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_projetos)):
-    inscricao_atualizada = vagas.alterar_status_com_controle_de_vaga(db, id_inscricao=id_inscricao, novo_status=dados.status)
-    # o cancelamento feito aqui não registra devolução: a secretaria é avisada de que entrou dinheiro por esta inscrição
+    inscricao_atualizada, devolucao, acordo_com_outras_dividas, id_devolucao_desfeita = vagas.alterar_status_com_controle_de_vaga(
+        db, id_inscricao=id_inscricao, novo_status=dados.status, pela_asaf=dados.pela_asaf,
+    )
+    # pagou e, pela regra do prazo, não tem nada a receber de volta: quem cancelou precisa saber
     pago = cobranca_evento.valor_pago_sem_devolucao(db, inscricao_atualizada) if inscricao_atualizada.status == CANCELADO else 0
     registrar_auditoria(
         db, usuario, "inscricoes", "UPDATE", id_registro_afetado=inscricao_atualizada.id_inscricao,
         dados_depois={
             "status": inscricao_atualizada.status, **cobranca_evento.cobranca_para_auditoria(db, inscricao_atualizada),
             **({"valor_pago_sem_devolucao": str(pago)} if pago > 0 else {}),
+            **({"id_titulo_reembolso": devolucao.id_titulo, "valor_do_reembolso": str(devolucao.valor_original), "pela_asaf": dados.pela_asaf} if devolucao else {}),
+            **({"id_titulo_reembolso_cancelado": id_devolucao_desfeita} if id_devolucao_desfeita else {}),
         },
         ip_origem=_ip_origem(request),
     )
-    aviso = f"Esta pessoa já pagou {reais(pago)} pela inscrição. O sistema não registrou a devolução: trate com a tesouraria." if pago > 0 else None
+    aviso = None
+    if devolucao is not None:
+        aviso = f"Devolução de {reais(devolucao.valor_original)} pedida: o Financeiro foi avisado e confirma ao registrar o pagamento."
+    elif acordo_com_outras_dividas:
+        aviso = "A cobrança desta inscrição foi negociada junto com outras dívidas: as parcelas do acordo continuam, e nenhuma devolução foi pedida. Trate com a tesouraria."
+    elif pago > 0:
+        aviso = f"Esta pessoa já pagou {reais(pago)} pela inscrição. Pela regra do prazo de cancelamento deste evento, não há devolução."
     return {"mensagem": "Status atualizado.", "status": inscricao_atualizada.status, "aviso": aviso}
 
 

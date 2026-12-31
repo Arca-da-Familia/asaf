@@ -102,3 +102,49 @@ def test_46_quem_ja_estava_inscrito_e_nao_pode_na_nova_data_recebe_tudo(client, 
     for inscricao, devolvido in ((antes_da_mudanca, 100), (ja_sabia, 50)):
         r = _cancelar_pelo_link(client, inscricao.token)
         assert r.status_code == 200 and float(r.json()["reembolso"]["valor"]) == devolvido, r.text
+
+
+# ------------------------------------------------------------------ 47 e 11: a devolução da inscrição cancelada pelo painel
+def _no_sino(db, titulo_do_evento):
+    from app.models.notificacoes_painel import NotificacaoPainel
+
+    db.rollback()
+    return db.query(NotificacaoPainel).filter(NotificacaoPainel.tipo == "devolucao_a_confirmar", NotificacaoPainel.texto.contains(titulo_do_evento)).all()
+
+
+@pytest.mark.parametrize("pago, pela_asaf, devolvido", [(100, False, 50), (40, False, 20), (40, True, 40)], ids=["pagou tudo", "pagou uma parte", "foi a ASAF"])
+def test_47_quem_cuida_do_evento_pede_e_o_financeiro_confirma(client, auth_headers, db, pago, pela_asaf, devolvido):
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, titulo = _evento_pago(client, auth_headers, receita, valor=100)
+    _so_devolve_metade_fora_do_prazo(client, auth_headers, id_evento)
+    inscricao = _insc(db, _inscrever(client, id_evento).json()["id_inscricao"])
+    _baixar(client, auth_headers, inscricao.id_titulo, pago, caixa)
+    r = client.put(f"/api/inscricoes/{inscricao.id}/status", json={"status": CANCELADO, "pela_asaf": pela_asaf}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert f"R$ {devolvido},00" in r.json()["aviso"] and "Financeiro" in r.json()["aviso"]
+    ((id_devolucao, tipo, status, valor),) = _reembolsos_de(db, inscricao.id_titulo)
+    assert (tipo, status, Decimal(valor)) == ("A Pagar", "Pendente", devolvido), "é só um pedido: o dinheiro sai quando o Financeiro registra o pagamento"
+    assert _titulo(db, inscricao.id_titulo).saldo in ("0", "0.00"), "o que faltava pagar não se cobra mais"
+    avisos = _no_sino(db, titulo)
+    assert avisos and {a.link for a in avisos} == {"/financeiro/saidas"}
+    _baixar(client, auth_headers, id_devolucao, devolvido, caixa)
+    assert _titulo(db, id_devolucao).status == "Pago"
+
+
+def test_47_quem_nao_pagou_nao_gera_pedido(client, auth_headers, db):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, titulo = _evento_pago(client, auth_headers, receita, valor=100)
+    inscricao = _inscrever(client, id_evento).json()["id_inscricao"]
+    assert _mudar_status(client, auth_headers, inscricao, CANCELADO)["aviso"] is None
+    assert _no_sino(db, titulo) == [] and _pendentes(db, titulo) == []
+
+
+def test_47_o_cancelamento_por_engano_desfaz_o_pedido_que_ainda_nao_foi_pago(client, auth_headers, db):
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, titulo = _evento_pago(client, auth_headers, receita, valor=100)
+    inscricao = _insc(db, _inscrever(client, id_evento).json()["id_inscricao"])
+    _baixar(client, auth_headers, inscricao.id_titulo, 100, caixa)
+    _mudar_status(client, auth_headers, inscricao.id, CANCELADO)
+    _mudar_status(client, auth_headers, inscricao.id, PRE_INSCRITO)
+    assert [r[2] for r in _reembolsos_de(db, inscricao.id_titulo)] == ["Cancelado"] and _pendentes(db, titulo) == []
+    assert _insc(db, inscricao.id).id_titulo == inscricao.id_titulo and _titulo(db, inscricao.id_titulo).status == "Pago"

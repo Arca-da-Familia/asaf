@@ -28,6 +28,7 @@ class InscricaoCriar(BaseModel):
 
 class InscricaoAlterarStatus(BaseModel):
     status: str
+    pela_asaf: bool = False  # ao cancelar: foi a ASAF que desistiu, e não a pessoa (devolve tudo)
 
 
 class InscricaoVincularCobranca(BaseModel):

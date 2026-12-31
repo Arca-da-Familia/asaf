@@ -18,6 +18,7 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - Só a mensalidade em atraso deixa o associado inadimplente e tira o voto. A dívida de evento, de reserva ou avulsa continua sendo cobrada, sem mexer na situação dele.
 - Evento com sessões cobra um valor só: quem se inscreve no evento e nas oficinas dele paga uma vez, e só recebe de volta quando sai de tudo.
 - Evento remarcado: quem já estava inscrito e não puder ir na nova data recebe o valor inteiro, e o e-mail da mudança diz isso.
+- Ao cancelar pelo painel a inscrição de quem pagou (tudo ou uma parte), quem cuida do evento já pede a devolução, e o Financeiro é avisado e confirma ao pagar. Se foi a ASAF que cancelou, volta tudo; se foi engano, a inscrição volta e o pedido é desfeito.
 
 ## v9.6t, 31/12/2026: cargos e mandatos
 

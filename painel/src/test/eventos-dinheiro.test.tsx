@@ -58,18 +58,22 @@ beforeEach(() => {
 })
 
 const AVISO =
-  'Esta pessoa já pagou R$ 80,00 pela inscrição. O sistema não registrou a devolução: trate com a tesouraria.'
+  'Devolução de R$ 80,00 pedida: o Financeiro foi avisado e confirma ao registrar o pagamento.'
 
-async function cancelarInscrito() {
+async function cancelarInscrito(opcao = 'Cancelado') {
   const user = userEvent.setup()
   renderizar(<EventosPage />, '/eventos?evento=1&aba=inscritos')
   await screen.findByText('Pessoa Inventada')
   const situacao = screen
     .getAllByRole('combobox')
     .find((c) => c.textContent?.includes('Mudar a situação…'))
-  await user.selectOptions(situacao!, 'Cancelado')
+  await user.selectOptions(situacao!, opcao)
   await waitFor(() =>
-    expect(api.atualizarStatusInscricao).toHaveBeenCalledWith(7, 'Cancelado'),
+    expect(api.atualizarStatusInscricao).toHaveBeenCalledWith(
+      7,
+      'Cancelado',
+      ...(opcao === 'Cancelado' ? [] : [true]),
+    ),
   )
 }
 
@@ -82,6 +86,15 @@ describe('o que a tela diz sobre o dinheiro do evento', () => {
     })
     await cancelarInscrito()
     expect(await screen.findByText(AVISO)).toHaveAttribute('role', 'status')
+  })
+
+  it('foi a ASAF que cancelou: o servidor recebe a marca para devolver tudo', async () => {
+    api.atualizarStatusInscricao.mockResolvedValue({
+      mensagem: 'Status atualizado.',
+      status: 'Cancelado',
+      aviso: AVISO,
+    })
+    await cancelarInscrito('Cancelado pela ASAF (devolve tudo)')
   })
 
   it('cancelar quem não pagou não mostra aviso nenhum', async () => {

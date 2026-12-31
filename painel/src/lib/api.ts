@@ -5732,10 +5732,11 @@ export function inscreverAssociadoNoEvento(
 export function atualizarStatusInscricao(
   idInscricao: number,
   status: string,
+  pelaAsaf = false,
 ): Promise<{ mensagem: string; status: string; aviso?: string | null }> {
   return apiFetch(`/api/inscricoes/${idInscricao}/status`, {
     method: 'PUT',
-    body: JSON.stringify({ status }),
+    body: JSON.stringify({ status, pela_asaf: pelaAsaf }),
   })
 }
 
