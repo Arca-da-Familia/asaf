@@ -12,6 +12,7 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - No casal em que os dois são associados, cada um paga a sua contribuição, mesmo no plano com cobrança por família.
 - A isenção que começa ou acaba no meio do semestre vale só nos meses dela: a cobrança que ainda não venceu muda na hora, e a que já venceu não muda.
 - A baixa parcial errada de uma dívida já renegociada pode ser desfeita, com motivo: o valor volta como mais uma parcela do acordo, a vencer em 10 dias.
+- Na Visão geral do Financeiro, a parcela vencida de um acordo também conta como em atraso.
 
 ## v9.6t, 31/12/2026: cargos e mandatos
 
