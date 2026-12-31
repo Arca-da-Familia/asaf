@@ -9,6 +9,7 @@ import { Link, useSearchParams } from 'react-router'
 import { z } from 'zod'
 
 import { Paginador } from '@/components/data/Paginador'
+import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { ErroCampo, FormShell } from '@/components/forms/FormShell'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Abas } from '@/components/ui/abas'
@@ -476,11 +477,19 @@ function SecaoReservas({ espaco }: { espaco: Espaco }) {
   const [taxasRecentes, setTaxasRecentes] = useState<
     Record<number, { id_titulo: number; valor: number } | null>
   >({})
+  const [avisosRecentes, setAvisosRecentes] = useState<
+    Record<number, string | null>
+  >({})
+  const [canceladaPelaAsaf, setCanceladaPelaAsaf] = useState<number | null>(
+    null,
+  )
   const cancelar = useMutation({
-    mutationFn: ({ id, motivo }: { id: number; motivo: string }) =>
-      cancelarReserva(id, motivo),
+    mutationFn: (v: { id: number; motivo: string; pelaAsaf?: boolean }) =>
+      cancelarReserva(v.id, v.motivo, v.pelaAsaf),
+    onSettled: () => setCanceladaPelaAsaf(null),
     onSuccess: (r, variaveis) => {
       invalidar()
+      setAvisosRecentes((s) => ({ ...s, [variaveis.id]: r.aviso ?? null }))
       setReembolsosRecentes((s) => ({ ...s, [variaveis.id]: r.reembolso }))
       setTaxasRecentes((s) => ({ ...s, [variaveis.id]: r.taxa ?? null }))
     },
@@ -813,6 +822,13 @@ function SecaoReservas({ espaco }: { espaco: Espaco }) {
                   <Button
                     size="sm"
                     variant="outline"
+                    onClick={() => setCanceladaPelaAsaf(r.id_reserva)}
+                  >
+                    Cancelamento da ASAF
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
                     onClick={() => naoCompareceu.mutate(r.id_reserva)}
                   >
                     Não compareceu
@@ -903,6 +919,11 @@ function SecaoReservas({ espaco }: { espaco: Espaco }) {
                 .
               </p>
             )}
+            {avisosRecentes[r.id_reserva] && (
+              <p className="mt-1 rounded-md border border-destructive/30 bg-destructive/5 p-2 text-xs">
+                {avisosRecentes[r.id_reserva]}
+              </p>
+            )}
             {reembolsosRecentes[r.id_reserva] && (
               <p className="mt-1 rounded-md border border-primary/30 bg-primary/5 p-2 text-xs">
                 Reembolso gerado:{' '}
@@ -930,6 +951,25 @@ function SecaoReservas({ espaco }: { espaco: Espaco }) {
         total={paginaDeReservas?.total ?? 0}
         aoMudar={setPaginaReservas}
       />
+      {canceladaPelaAsaf !== null && (
+        <ConfirmDialog
+          aberto
+          onAbertoChange={(aberto) => {
+            if (!aberto) setCanceladaPelaAsaf(null)
+          }}
+          titulo="A ASAF está cancelando esta reserva?"
+          descricao="Use quando quem desiste é a ASAF, e não quem reservou: a pessoa recebe de volta tudo o que já pagou, não paga taxa, e o que faltava deixa de ser cobrado."
+          rotuloConfirmar="Cancelar e devolver tudo"
+          onConfirmar={() =>
+            cancelar.mutate({
+              id: canceladaPelaAsaf,
+              motivo: 'Cancelada pela ASAF.',
+              pelaAsaf: true,
+            })
+          }
+          carregando={cancelar.isPending}
+        />
+      )}
     </div>
   )
 }

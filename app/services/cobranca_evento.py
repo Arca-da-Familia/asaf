@@ -80,7 +80,7 @@ def cobrar_inscricao(db: Session, *, evento: Evento, inscricao: Inscricao, codig
             return None
         if anterior.status == "Renegociado":
             return None  # a dívida continua nas parcelas da negociação
-        encerrar_cobranca(anterior)
+        reembolso_cancelamento.encerrar_cobranca(db, anterior)
         inscricao.id_titulo_cobranca = None
 
     calculo = calcular_valor_inscricao(
@@ -113,19 +113,13 @@ def conceder_isencao(
                 recados.append("Esta pessoa já pagou a inscrição (ou uma parte), e a cobrança não mudou: trate a devolução com a tesouraria.")
                 continue
             novo_valor = (titulo.valor_original * (Decimal("100") - depois) / (Decimal("100") - antes)).quantize(Decimal("0.01"))
-            encerrar_cobranca(titulo)
+            reembolso_cancelamento.encerrar_cobranca(db, titulo)
             inscricao.id_titulo_cobranca = None
             nova = gerar_titulo_inscricao(db, evento=evento, inscricao=inscricao, id_pessoa=id_pessoa, valor=novo_valor)
             recados.append(f"A cobrança desta pessoa passou para {reais(nova.valor_original)}." if nova else "A cobrança desta pessoa foi cancelada.")
     atualizar_situacao_dos_associados(db, inscricoes)
     return isencao, " ".join(recados)
 
-
-def encerrar_cobranca(titulo: TituloFinanceiro) -> None:
-    """O que falta pagar deixa de ser cobrado (o que já entrou continua no razão)."""
-    if titulo.status == "Pendente":
-        titulo.status = "Cancelado"
-        titulo.saldo_devedor = Decimal("0")
 
 
 def encerrar_cobranca_da_inscricao(db: Session, inscricao: Inscricao, *, se_nada_foi_pago: bool = False) -> None:
@@ -134,7 +128,7 @@ def encerrar_cobranca_da_inscricao(db: Session, inscricao: Inscricao, *, se_nada
     titulo = reembolso_cancelamento.travar_titulo(db, inscricao.id_titulo_cobranca)
     if titulo is None or (se_nada_foi_pago and reembolso_cancelamento.valor_pago(db, titulo) > 0):
         return
-    encerrar_cobranca(titulo)
+    reembolso_cancelamento.encerrar_cobranca(db, titulo)
 
 
 def reabrir_cobranca_da_inscricao(db: Session, *, evento: Evento, inscricao: Inscricao) -> None:

@@ -1,13 +1,18 @@
 """As regras de dinheiro que o Presidente respondeu em 30/12/2026, uma por teste (o número é o da pergunta). As que mexem num cálculo que já tem o seu arquivo
 de testes ficam lá; aqui estão as que atravessam telas. Dados inventados."""
 import uuid
+from datetime import datetime, timedelta
 
 import pytest
+
+from app.models.financeiro import TituloFinanceiro
 
 from tests.apoio_mandatos import DIRETORIA, dar_posse_direto, liberar_cargo, nova_pessoa
 from tests.test_antifraude import _criar_conta
 from tests.test_auditoria_financeira import _conselho, _decidir
+from tests.test_espacos import _criar_espaco
 from tests.test_registrar_saida import _ROTA, _pedido, _preparo
+from tests.test_situacao import _criar_associado
 
 pytestmark = pytest.mark.usefixtures("exercicio_financeiro_aberto")
 
@@ -63,3 +68,90 @@ def test_20_titulo_aprovado_pelo_conselho_e_nao_pago_ainda_pode_ser_recebido(cli
     r = _decidir(client, segunda, id_titulo, "Aprovado")
     assert r.json()["situacao"] == "Aprovado", r.text
     assert float(_baixar(client, auth_headers, id_titulo, 100, caixa)["saldo_restante"]) == 0
+
+
+# ------------------------------------------------------------------ 11: reserva ou inscrição paga em parte e cancelada
+def _titulo(db, id_titulo):
+    """(status, valor, saldo)"""
+    db.rollback()
+    t = db.get(TituloFinanceiro, id_titulo)
+    dados = t.status, float(t.valor_original), float(t.saldo_devedor)
+    db.rollback()
+    return dados
+
+
+def _reserva(client, auth_headers, *, horas=240, valor=60, **espaco):
+    """Uma reserva cobrada de um associado: (reserva, id do associado, conta de receita)."""
+    receita = _criar_conta(client, auth_headers, "Receita")
+    id_espaco = _criar_espaco(client, auth_headers, valor_reserva=valor, isento_para_associado_adimplente=False, id_conta_contabil_receita=receita, **espaco)
+    id_associado = _criar_associado(client)["id_associado"]
+    inicio = datetime.utcnow() + timedelta(hours=horas)
+    r = client.post("/api/reservas-espaco/", json={
+        "id_espaco": id_espaco, "id_associado_solicitante": id_associado, "data_hora_inicio": inicio.isoformat(timespec="seconds"),
+        "data_hora_fim": (inicio + timedelta(hours=2)).isoformat(timespec="seconds"), "finalidade": "Reunião de família",
+    }, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    return r.json(), id_associado, receita
+
+
+def _cancelar_reserva(client, auth_headers, reserva, **corpo):
+    r = client.post(f"/api/reservas-espaco/{reserva['id_reserva']}/cancelar", json={"motivo": "Desistência", **corpo}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _negociar(client, auth_headers, db, id_associado, ids_titulos, parcelas=2):
+    r = client.post("/api/negociacoes-divida/", json={
+        "id_associado": id_associado, "ids_titulos_originais": ids_titulos, "quantidade_parcelas": parcelas, "termo": "Acordo combinado na tesouraria.",
+    }, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    ids = [i for (i,) in db.query(TituloFinanceiro.id_titulo).filter(TituloFinanceiro.id_negociacao_parcela == r.json()["id_negociacao"]).order_by(TituloFinanceiro.id_titulo)]
+    db.rollback()
+    return ids
+
+
+def test_11_reserva_paga_em_parte_e_cancelada_devolve_pelo_prazo_e_para_de_cobrar(client, auth_headers, db):
+    caixa = _criar_conta(client, auth_headers, "Ativo")
+    for horas, devolvido, taxa in ((240, 40, None), (2, 20, 15)):  # dentro do prazo, tudo o que entrou; em cima da hora, os 50% do espaço
+        reserva, _, _ = _reserva(client, auth_headers, horas=horas, prazo_cancelamento_horas=24, percentual_reembolso_cancelamento=50, taxa_cancelamento_tardio=15)
+        _baixar(client, auth_headers, reserva["id_titulo_cobranca"], 40, caixa)
+        resposta = _cancelar_reserva(client, auth_headers, reserva)
+        assert float(resposta["reembolso"]["valor"]) == devolvido
+        assert (resposta["taxa"] and resposta["taxa"]["valor"]) == taxa
+        assert _titulo(db, reserva["id_titulo_cobranca"]) == ("Cancelado", 60, 0), "os 20 que faltavam não se cobram mais"
+
+
+def test_11_reserva_cancelada_pela_asaf_devolve_tudo_e_nao_cobra_taxa(client, auth_headers, db):
+    caixa = _criar_conta(client, auth_headers, "Ativo")
+    reserva, _, _ = _reserva(client, auth_headers, horas=2, prazo_cancelamento_horas=24, percentual_reembolso_cancelamento=0, taxa_cancelamento_tardio=15)
+    _baixar(client, auth_headers, reserva["id_titulo_cobranca"], 40, caixa)
+    resposta = _cancelar_reserva(client, auth_headers, reserva, pela_asaf=True)
+    assert float(resposta["reembolso"]["valor"]) == 40 and resposta["taxa"] is None
+    assert _titulo(db, reserva["id_titulo_cobranca"]) == ("Cancelado", 60, 0)
+
+
+def test_11_reserva_negociada_e_cancelada_encerra_as_parcelas_e_devolve_o_que_entrou_nelas(client, auth_headers, db):
+    caixa = _criar_conta(client, auth_headers, "Ativo")
+    reserva, id_associado, _ = _reserva(client, auth_headers)
+    cobranca = reserva["id_titulo_cobranca"]
+    _baixar(client, auth_headers, cobranca, 10, caixa)
+    primeira, segunda = _negociar(client, auth_headers, db, id_associado, [cobranca])
+    baixa = _baixar(client, auth_headers, primeira, 25, caixa)["id_lancamento"]
+    resposta = _cancelar_reserva(client, auth_headers, reserva)
+    assert float(resposta["reembolso"]["valor"]) == 35, "os 10 de antes do acordo e os 25 da parcela"
+    assert _titulo(db, segunda) == ("Cancelado", 25, 0) and _titulo(db, cobranca)[0] == "Cancelado"
+
+    # o pagamento da parcela não valia: a devolução diminui e a parcela não volta a cobrar
+    r = client.post(f"/api/lancamentos/{baixa}/estornar", json={"motivo": "O Pix não era daqui"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert _titulo(db, resposta["reembolso"]["id_titulo"]) == ("Pendente", 10, 10)
+    assert _titulo(db, primeira) == ("Cancelado", 25, 0)
+
+
+def test_11_reserva_negociada_junto_com_outra_divida_avisa_e_nao_mexe_no_acordo(client, auth_headers, db):
+    reserva, id_associado, receita = _reserva(client, auth_headers)
+    outra = _a_receber(client, auth_headers, receita, 40, id_associado=id_associado)
+    parcelas = _negociar(client, auth_headers, db, id_associado, [reserva["id_titulo_cobranca"], outra])
+    resposta = _cancelar_reserva(client, auth_headers, reserva)
+    assert "junto com outras dívidas" in resposta["aviso"] and resposta["reembolso"] is None
+    assert [_titulo(db, p)[0] for p in parcelas] == ["Pendente", "Pendente"]
