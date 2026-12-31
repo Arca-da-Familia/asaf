@@ -39,6 +39,11 @@ def listar_fechamentos_endpoint(competencia: str = None, db: Session = Depends(g
     return [_serializar_fechamento(f) for f in fechamento.listar_fechamentos(db, competencia=competencia)]
 
 
+@router.get("/api/fechamentos-mensais/prazo", summary="A partir de que dia do mês seguinte o mês pode ser fechado")
+def prazo_do_fechamento_endpoint(db: Session = Depends(get_db), _usuario=Depends(_permissao_leitura_financeira)):
+    return {"dia": fechamento.dia_para_fechar(db)}
+
+
 @router.post("/api/fechamentos-mensais/", summary="Fechar o mês (exige saldo do sistema = saldo do extrato bancário)")
 def fechar_mes_endpoint(dados: FechamentoMensalCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
     novo = fechamento.fechar_mes(

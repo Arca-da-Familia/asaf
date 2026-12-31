@@ -8,6 +8,7 @@ from app.models.associados import Associado
 from app.models.core import NivelAcesso, Usuario
 from app.models.pessoas import Pessoa
 from app.security import criar_access_token, hash_senha
+from tests.apoio_mensalidade import e_mensalidade
 from tests.test_situacao import _criar_associado as _criar_associado_via_api
 
 _ISO = "%Y-%m-%dT%H:%M:%S"
@@ -68,7 +69,7 @@ def test_balancete_e_receitas_despesas_refletem_baixa_real(client, auth_headers,
     assert linha["tipo"] == "Receita"
 
 
-def test_relatorio_inadimplencia_lista_associado_com_titulo_vencido(client, auth_headers):
+def test_relatorio_inadimplencia_lista_associado_com_titulo_vencido(client, auth_headers, db):
     conta_receita = _criar_conta(client, auth_headers, "Receita")
     associado = _criar_associado_via_api(client)
     r = client.post("/titulos/", json={
@@ -77,6 +78,7 @@ def test_relatorio_inadimplencia_lista_associado_com_titulo_vencido(client, auth
         "data_vencimento": "2020-01-01T00:00:00",
     }, headers=auth_headers)
     assert r.status_code == 200, r.text
+    e_mensalidade(db, r.json()["id_titulo"])
 
     inadimplencia = client.get("/api/relatorios/inadimplencia", headers=auth_headers).json()
     linha = next(l for l in inadimplencia if l["id_associado"] == associado["id_associado"])

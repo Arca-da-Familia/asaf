@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { QRCodeSVG } from 'qrcode.react'
 import { useEffect, useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link } from 'react-router'
 import { z } from 'zod'
 
 import { ErroCampo, FormShell } from '@/components/forms/FormShell'
@@ -23,6 +23,7 @@ import {
   urlArquivo,
 } from '@/lib/api'
 import { formatarData } from '@/lib/datas'
+import { useFiltrosDoEndereco } from '@/lib/filtros-do-endereco'
 import { baixarTituloSchema, tituloCriarSchema } from '@/lib/schemas'
 
 // v2.5.9 (FASE 2.5 - Painel) - Títulos financeiros (a pagar/a receber) e baixa (backend v2.6/
@@ -585,7 +586,7 @@ export function TitulosPage({
 }: {
   tipoFixo?: 'A Receber' | 'A Pagar'
 }) {
-  const [filtros, setFiltros] = useSearchParams()
+  const [filtros, mudarFiltros] = useFiltrosDoEndereco()
   const [mostrarForm, setMostrarForm] = useState(
     () => filtros.get('novo') === '1',
   )
@@ -605,13 +606,7 @@ export function TitulosPage({
   const pagina = Math.max(1, Number(filtros.get('pagina') ?? '1') || 1)
 
   function mudar(novos: Record<string, string | null>) {
-    const proximo = new URLSearchParams(filtros)
-    for (const [chave, valor] of Object.entries(novos)) {
-      if (valor === null || valor === '') proximo.delete(chave)
-      else proximo.set(chave, valor)
-    }
-    if (!('pagina' in novos)) proximo.delete('pagina')
-    setFiltros(proximo, { replace: true })
+    mudarFiltros({ pagina: null, ...novos })
   }
 
   // a busca por texto espera a pessoa parar de digitar antes de ir ao servidor

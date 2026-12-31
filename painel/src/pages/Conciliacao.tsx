@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { z } from 'zod'
 
-import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { ErroCampo, FormShell } from '@/components/forms/FormShell'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
@@ -11,10 +10,10 @@ import {
   importarExtratoConciliacao,
   listarContasFinanceiras,
   listarFechamentosMensais,
+  prazoDoFechamento,
   type SugestaoConciliacao,
 } from '@/lib/api'
-import { isoParaDataBr } from '@/lib/datas'
-import { limitesDoMes, mesDeHoje, somarMeses } from '@/lib/meses'
+import { mesDeHoje, somarMeses } from '@/lib/meses'
 import { fecharMesSchema } from '@/lib/schemas'
 
 // v3.2 (FASE 3 - Financeiro) - conciliação bancária MANUAL a partir de extrato (OFX/CSV): a
@@ -31,15 +30,19 @@ function formatarReais(valor: number): string {
 // v3.7 (FASE 3) - fechamento mensal com conciliação obrigatória: o backend recusa (400) fechar o
 // mês se o saldo do sistema não bater com o saldo do extrato informado - divergência aberta
 // bloqueia sempre, nunca existe "forçar fechamento mesmo assim". Fechado o mês, a conta não recebe mais lançamento até ele: por isso a tela
-// propõe o último mês encerrado e pergunta antes de fechar o que ainda está correndo (o que nem começou, o servidor recusa).
+// propõe o último mês encerrado e diz a partir de que dia ele fecha; antes disso o servidor recusa (decisão do Presidente, 30/12/2026).
 type FecharMes = z.infer<typeof fecharMesSchema>
 
+function mesPorExtenso(competencia: string): string {
+  return `${competencia.slice(5)}/${competencia.slice(0, 4)}`
+}
+
 function SecaoFechamentoMensal() {
-  const [pergunta, setPergunta] = useState<{
-    valores: FecharMes
-    responder: (sim: boolean) => void
-  } | null>(null)
   const queryClient = useQueryClient()
+  const { data: prazo } = useQuery({
+    queryKey: ['prazo-do-fechamento'],
+    queryFn: prazoDoFechamento,
+  })
   const { data: contas } = useQuery({
     queryKey: ['contas-financeiras'],
     queryFn: listarContasFinanceiras,
@@ -55,32 +58,22 @@ function SecaoFechamentoMensal() {
       queryClient.invalidateQueries({ queryKey: ['fechamentos-mensais'] }),
   })
 
-  async function aoEnviar(valores: FecharMes) {
-    const podeFechar =
-      valores.competencia !== mesDeHoje() ||
-      (await new Promise<boolean>((responder) =>
-        setPergunta({ valores, responder }),
-      ))
-    if (podeFechar) await fechar.mutateAsync(valores)
-  }
-
-  function responder(sim: boolean) {
-    pergunta?.responder(sim)
-    setPergunta(null)
-  }
-
-  const contaDaPergunta = contas?.find(
-    (c) => c.id_conta_financeira === pergunta?.valores.id_conta_financeira,
-  )
-
   return (
     <section className="mt-6 rounded-xl border border-border bg-card p-6">
       <h2 className="mb-2 font-semibold">Fechamento mensal</h2>
       <p className="mb-4 text-sm text-muted-foreground">
         Informe o saldo do extrato bancário do mês - se não bater com o saldo
-        calculado pelo sistema, o fechamento é recusado. Fechado o mês, a conta
-        não recebe mais lançamento com data até o fim dele.
+        calculado pelo sistema, o fechamento é recusado. O mês fechado não abre
+        de novo: a conta não recebe mais lançamento com data até o fim dele.
       </p>
+      {prazo && (
+        <p className="mb-4 text-sm">
+          O mês só se fecha a partir do dia {prazo.dia} do mês seguinte, para
+          dar tempo às notas atrasadas:{' '}
+          {mesPorExtenso(somarMeses(mesDeHoje(), -1))} fecha a partir de{' '}
+          {String(prazo.dia).padStart(2, '0')}/{mesPorExtenso(mesDeHoje())}.
+        </p>
+      )}
       <FormShell<FecharMes>
         schema={fecharMesSchema}
         defaultValues={{
@@ -88,7 +81,9 @@ function SecaoFechamentoMensal() {
           id_conta_financeira: 0,
           saldo_extrato_bancario: 0,
         }}
-        onSubmit={aoEnviar}
+        onSubmit={async (valores) => {
+          await fechar.mutateAsync(valores)
+        }}
         className="mb-4 grid gap-2 sm:grid-cols-4"
       >
         {(form) => (
@@ -157,18 +152,6 @@ function SecaoFechamentoMensal() {
           </p>
         )}
       </div>
-      {pergunta && (
-        <ConfirmDialog
-          aberto
-          onAbertoChange={(aberto) => {
-            if (!aberto) responder(false)
-          }}
-          titulo={`Fechar ${pergunta.valores.competencia.split('-').reverse().join('/')} antes de o mês acabar?`}
-          descricao={`A conta ${contaDaPergunta?.codigo_contabil} — ${contaDaPergunta?.descricao_conta} fica travada até ${isoParaDataBr(limitesDoMes(pergunta.valores.competencia).fim)}: até lá, nenhum recebimento, saída, transferência nem estorno entra nela. Hoje não dá para reabrir o mês pelo sistema. O certo é fechar depois que o mês acaba.`}
-          rotuloConfirmar="Fechar mesmo assim"
-          onConfirmar={() => responder(true)}
-        />
-      )}
     </section>
   )
 }

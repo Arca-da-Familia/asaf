@@ -34,6 +34,7 @@ from app.schemas.eventos import (
 )
 from app.schemas.portaria import TokenPortariaCriar
 from app.security import exigir_permissao, get_current_user
+from app.models.associados import Associado
 from app.models.motores import CANCELADO, Inscricao, RegistroPresenca
 from app.services import certificados as servico_certificados
 from app.services import cobranca_evento as servico_cobranca_evento
@@ -584,8 +585,11 @@ def ligar_ou_desligar_cupom_endpoint(id_evento: int, id_cupom: int, dados: Cupom
 
 @router.post("/api/eventos/{id_evento}/isencoes", summary="Conceder isenção justificada de taxa de inscrição")
 def conceder_isencao_evento_endpoint(id_evento: int, dados: IsencaoTaxaCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_projetos)):
+    evento = eventos.obter_evento(db, id_evento)
+    if db.query(Associado.id_associado).filter(Associado.id_usuario == usuario.id_usuario, Associado.id_pessoa == dados.id_pessoa).first():
+        raise HTTPException(status_code=403, detail="Ninguém dá isenção a si mesmo: peça a outra pessoa que cuide de eventos.")
     isencao, recado = servico_cobranca_evento.conceder_isencao(
-        db, evento=eventos.obter_evento(db, id_evento), id_pessoa=dados.id_pessoa, motivo=dados.motivo,
+        db, evento=evento, id_pessoa=dados.id_pessoa, motivo=dados.motivo,
         percentual_isencao=dados.percentual_isencao, id_usuario_aprovador=usuario.id_usuario,
     )
     registrar_auditoria(

@@ -349,7 +349,7 @@ test('cancelar pelo painel: quem não pagou deixa de dever; quem pagou aparece c
   const pagante = await linhaDoInscrito(page, PAGOU)
   await pagante.locator('select').selectOption('Cancelado')
   await expect(pagante.getByRole('status')).toContainText(
-    /Esta pessoa já pagou R\$\s100,00 pela inscrição\. O sistema não registrou a devolução: trate com a tesouraria\./,
+    /Devolução de R\$\s100,00 pedida: o Financeiro foi avisado e confirma ao registrar o pagamento\./,
   )
   await ver(page, info, 'aviso de quem ja pagou')
   await expect(await cobrancaDe(page, PAGOU)).toContainText('Pago')
@@ -500,7 +500,7 @@ test('evento cancelado encerra a cobrança em aberto e, reativado, ela volta; o 
   await expect(deVolta).toContainText(/Saldo R\$\s50,00/)
   await ver(page, info, 'evento reativado: a cobranca voltou')
 
-  // entrou R$ 100,00 (de quem pagou e foi cancelado pelo painel, sem devolução); o pagamento estornado não conta
+  // entrou R$ 100,00 (de quem pagou e foi cancelado pelo painel, com a devolução pedida e ainda não paga); o pagamento estornado não conta
   const fechamento = await parteDoEvento(page, 'Fechamento financeiro')
   await fechamento
     .getByRole('button', { name: 'Gerar fechamento agora' })

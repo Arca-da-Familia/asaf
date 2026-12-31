@@ -16,7 +16,7 @@ já era desde a v4.5 (só que agora de verdade, não só como metadado)."""
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
@@ -28,10 +28,10 @@ from app.models.financeiro import TituloFinanceiro
 from app.models.motores import AUSENTE, CANCELADO, CONFIRMADO, LISTA_DE_ESPERA, PRE_INSCRITO, PRESENTE, Inscricao
 from app.models.pessoas import Pessoa
 from app.services import inscricao as servico_inscricao
-from app.services import reembolso_cancelamento
+from app.services import auditoria_financeira, reembolso_cancelamento
 from app.services import status_do_evento as servico_status_do_evento
 from app.services.site_publico import link_para_cancelar_inscricao, link_para_confirmar_inscricao
-from app.services import notificacoes
+from app.services import notificacoes, notificacoes_painel
 from app.services.formato import reais
 from app.services.fuso import ROTULO_DO_FUSO, dia_e_hora_em_belem
 
@@ -149,27 +149,71 @@ def inscrever_com_controle_de_vaga(
 _OCUPAM_VAGA = {PRE_INSCRITO, CONFIRMADO, PRESENTE, AUSENTE}
 
 
-def alterar_status_com_controle_de_vaga(db: Session, *, id_inscricao: int, novo_status: str) -> Inscricao:
+class MudancaPeloPainel(NamedTuple):
+    inscricao: Inscricao
+    devolucao: Optional[TituloFinanceiro]  # a que o Financeiro vai confirmar
+    acordo_com_outras_dividas: bool = False  # a cobrança virou parcela junto com outras: o sistema não separa quanto é dela
+    id_devolucao_desfeita: Optional[int] = None  # a inscrição voltou antes de o Financeiro pagar
+
+
+def alterar_status_com_controle_de_vaga(
+    db: Session, *, id_inscricao: int, novo_status: str, pela_asaf: bool = False, id_usuario: Optional[int] = None,
+) -> MudancaPeloPainel:
     """Mudança de status feita por quem opera o painel, com o mesmo controle de vaga do cancelamento por link: quem deixa de ocupar vaga (cancelado,
     volta à lista de espera) a devolve e o próximo da fila é promovido; quem passa a ocupar (cancelado que volta, espera confirmada à mão) só entra
-    se houver vaga livre. Sem isto o contador ficava parado (2/2 depois de cancelar) e a fila nunca andava pelo painel."""
+    se houver vaga livre. Sem isto o contador ficava parado (2/2 depois de cancelar) e a fila nunca andava pelo painel.
+
+    Quem é cancelado depois de pagar (tudo ou uma parte) tem a devolução pedida aqui, pela regra do prazo (inteira com `pela_asaf`), e o Financeiro confirma ao registrar o
+    pagamento dela (decisões do Presidente, 30/12/2026): `id_usuario`, quem pediu, não é quem paga. Se o cancelamento foi engano e a inscrição volta antes disso, o pedido é desfeito."""
     promovida = None
     with tudo_ou_nada(db):
-        atualizada, promovida = _alterar_status_na_mesma_operacao(db, id_inscricao=id_inscricao, novo_status=novo_status)
-    _atualizar_situacao_do_associado(db, atualizada)
+        mudanca, promovida = _alterar_status_na_mesma_operacao(db, id_inscricao=id_inscricao, novo_status=novo_status, pela_asaf=pela_asaf, id_usuario=id_usuario)
+    _atualizar_situacao_do_associado(db, mudanca.inscricao)
     _avisar_quem_foi_chamado(db, promovida)
-    return atualizada
+    return mudanca
 
 
-def _alterar_status_na_mesma_operacao(db: Session, *, id_inscricao: int, novo_status: str) -> tuple[Inscricao, Optional[Inscricao]]:
-    """(a inscrição, quem foi chamado da fila para o lugar dela)"""
+def _pedir_devolucao(db: Session, inscricao: Inscricao, pela_asaf: bool, id_usuario: Optional[int]) -> MudancaPeloPainel:
+    cobranca = reembolso_cancelamento.travar_titulo(db, inscricao.id_titulo_cobranca)
+    if cobranca is not None and cobranca.status == "Renegociado" and reembolso_cancelamento.negociado_com_outras_dividas(db, cobranca):
+        return MudancaPeloPainel(inscricao, None, True)
+    devolucao = _reembolsar_inscricao_se_devido(
+        db, inscricao=inscricao, contexto_tipo=inscricao.contexto_tipo, id_contexto=inscricao.id_contexto, pela_asaf=pela_asaf, id_usuario=id_usuario,
+    )
+    if devolucao is not None:
+        notificacoes_painel.notificar(
+            db, notificacoes_painel.usuarios_que_podem(db, "financeiro"), tipo="devolucao_a_confirmar", titulo="Devolução de inscrição a confirmar",
+            texto=f"{devolucao.descricao}: {reais(devolucao.valor_original)}. Confira e registre o pagamento.", link="/financeiro/saidas",
+        )
+    return MudancaPeloPainel(inscricao, devolucao)
+
+
+def _desfazer_o_pedido_de_devolucao(db: Session, inscricao: Inscricao) -> Optional[int]:
+    evento = servico_status_do_evento.evento_do_contexto(db, inscricao.contexto_tipo, inscricao.id_contexto)
+    cobranca = reembolso_cancelamento.travar_titulo(db, inscricao.id_titulo_cobranca)
+    if cobranca is None or evento is None or evento.status == STATUS_EVENTO_CANCELADO:
+        return None
+    devolucao = reembolso_cancelamento.devolucao_de(db, cobranca)
+    if devolucao is None or (devolucao := reembolso_cancelamento.travar_titulo(db, devolucao.id_titulo)).saldo_devedor < devolucao.valor_original:
+        return None  # já saiu dinheiro: a inscrição que volta é cobrada de novo
+    auditoria_financeira.exigir_titulo_destravado(db, devolucao.id_titulo, f"desfazer a devolução (título nº {devolucao.id_titulo}) desta inscrição")
+    devolucao.status, devolucao.saldo_devedor = "Cancelado", Decimal("0")
+    db.flush()
+    return devolucao.id_titulo
+
+
+def _alterar_status_na_mesma_operacao(
+    db: Session, *, id_inscricao: int, novo_status: str, pela_asaf: bool, id_usuario: Optional[int],
+) -> tuple[MudancaPeloPainel, Optional[Inscricao]]:
+    """(o que mudou, quem foi chamado da fila para o lugar dela)"""
     contexto = db.query(Inscricao.contexto_tipo, Inscricao.id_contexto).filter(Inscricao.id_inscricao == id_inscricao).first()
-    if contexto is not None:
-        servico_status_do_evento.travar_evento(db, *contexto)
+    evento = servico_status_do_evento.travar_evento(db, *contexto) if contexto is not None else None
+    if pela_asaf and evento is not None and servico_status_do_evento.encerrado_para_o_inscrito(evento):
+        raise HTTPException(status_code=400, detail="Este evento já aconteceu: a inscrição não pode mais ser cancelada pela ASAF.")
     alvo = db.query(Inscricao).filter(Inscricao.id_inscricao == id_inscricao).populate_existing().first()
     if alvo is None or alvo.contexto_tipo not in _MODELO_POR_CONTEXTO or novo_status not in servico_inscricao._TRANSICOES_VALIDAS.get(alvo.status, set()):
         # inscrição inexistente, de um contexto sem controle de vaga (projeto...) ou transição inválida: o caminho padrão, sem tocar em contador nenhum
-        return servico_inscricao.alterar_status(db, id_inscricao=id_inscricao, novo_status=novo_status, gravar=False), None
+        return MudancaPeloPainel(servico_inscricao.alterar_status(db, id_inscricao=id_inscricao, novo_status=novo_status, gravar=False), None), None
 
     anterior, contexto_tipo, id_contexto, categoria_cota = alvo.status, alvo.contexto_tipo, alvo.id_contexto, alvo.categoria_cota
     ocupava, vai_ocupar = anterior in _OCUPAM_VAGA, novo_status in _OCUPAM_VAGA
@@ -183,16 +227,22 @@ def _alterar_status_na_mesma_operacao(db: Session, *, id_inscricao: int, novo_st
             raise HTTPException(status_code=400, detail="Não há vaga livre neste evento: a pessoa continua onde estava. Libere uma vaga (cancelando outra inscrição) e tente de novo.")
         alvo.categoria_cota = nova_categoria_cota
     atualizada = servico_inscricao.alterar_status(db, id_inscricao=id_inscricao, novo_status=novo_status, gravar=False)
+    mudanca = MudancaPeloPainel(atualizada, None)
     if vai_ocupar and not ocupava:
+        if anterior == CANCELADO:
+            mudanca = mudanca._replace(id_devolucao_desfeita=_desfazer_o_pedido_de_devolucao(db, atualizada))
         _cobrar_quem_ocupou_a_vaga(db, atualizada)
     elif not vai_ocupar:
-        _encerrar_cobranca(db, atualizada, se_nada_foi_pago=novo_status == LISTA_DE_ESPERA)
+        _passar_cobranca_adiante(db, atualizada)
+        if novo_status == CANCELADO:
+            mudanca = _pedir_devolucao(db, atualizada, pela_asaf, id_usuario)
+        _encerrar_cobranca(db, atualizada)
 
     promovida = None
     if ocupava and not vai_ocupar:
         liberar_vaga(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
         promovida = promover_proximo_da_espera(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
-    return atualizada, promovida
+    return mudanca, promovida
 
 
 def _cobrar_quem_ocupou_a_vaga(db: Session, inscricao: Inscricao) -> None:
@@ -203,10 +253,16 @@ def _cobrar_quem_ocupou_a_vaga(db: Session, inscricao: Inscricao) -> None:
         cobranca_evento.cobrar_inscricao(db, evento=evento, inscricao=inscricao)
 
 
-def _encerrar_cobranca(db: Session, inscricao: Inscricao, *, se_nada_foi_pago: bool = False) -> None:
+def _passar_cobranca_adiante(db: Session, inscricao: Inscricao) -> None:
     from app.services import cobranca_evento
 
-    cobranca_evento.encerrar_cobranca_da_inscricao(db, inscricao, se_nada_foi_pago=se_nada_foi_pago)
+    cobranca_evento.passar_cobranca_adiante(db, inscricao)
+
+
+def _encerrar_cobranca(db: Session, inscricao: Inscricao) -> None:
+    from app.services import cobranca_evento
+
+    cobranca_evento.encerrar_cobranca_da_inscricao(db, inscricao)
 
 
 def _atualizar_situacao_do_associado(db: Session, inscricao: Inscricao) -> None:
@@ -300,9 +356,11 @@ def promover_a_espera_apos_mudar_o_limite(db: Session, *, id_evento: int) -> int
     return len(chamados)
 
 
-def _reembolsar_inscricao_se_devido(db: Session, *, inscricao: Inscricao, contexto_tipo: str, id_contexto: int):
+def _reembolsar_inscricao_se_devido(
+    db: Session, *, inscricao: Inscricao, contexto_tipo: str, id_contexto: int, pela_asaf: bool = False, id_usuario: Optional[int] = None,
+):
     """v4.9 - reembolso da cobrança de inscrição (quando havia uma - ver
-    app/services/cobranca_evento.py) no autocancelamento público. Nunca estorna o título original
+    app/services/cobranca_evento.py) no cancelamento, pelo link ou pelo painel. Nunca estorna o título original
     (o dinheiro realmente entrou) - gera um título 'A Pagar' novo (ver
     app/services/reembolso_cancelamento.py), pago pelo mesmo POST /baixar-titulo/ de sempre."""
     if not inscricao.id_titulo_cobranca:
@@ -330,11 +388,16 @@ def _reembolsar_inscricao_se_devido(db: Session, *, inscricao: Inscricao, contex
         db, horas_ate_evento=horas_ate_evento, prazo_horas=evento.prazo_cancelamento_horas,
         percentual_override=evento.percentual_reembolso_cancelamento,
     )
-    if evento.status == STATUS_EVENTO_CANCELADO:
+    if pela_asaf or evento.status == STATUS_EVENTO_CANCELADO:
         percentual = Decimal("100")  # v5.5d - quem cancelou foi a ASAF: a pessoa recebe tudo de volta, sem a taxa de quem desiste
+    elif (
+        (remarcado_em := servico_status_do_evento.remarcado_em(db, evento)) is not None and inscricao.data_inscricao < remarcado_em
+        and not servico_status_do_evento.encerrado_para_o_inscrito(evento)
+    ):
+        percentual = Decimal("100")  # a ASAF mudou a data depois da inscrição: quem não puder ir recebe tudo (decisão do Presidente, 30/12/2026)
     return reembolso_cancelamento.gerar_reembolso(
         db, titulo_original=titulo_original, percentual=percentual,
-        motivo=f"cancelamento da inscrição em '{evento.titulo}'",
+        motivo=f"cancelamento da inscrição em '{evento.titulo}'", id_usuario=id_usuario,
     )
 
 
@@ -360,6 +423,7 @@ def _cancelar_na_mesma_operacao(db: Session, *, token_cancelamento: str) -> tupl
 
     # primeiro o cancelamento (quem já estava cancelado para aqui); quem pagou recebe de volta mesmo que tenha ido para a lista de espera
     cancelada = servico_inscricao.cancelar_por_token(db, token_cancelamento=token_cancelamento, gravar=False)
+    _passar_cobranca_adiante(db, cancelada)
     titulo_reembolso = _reembolsar_inscricao_se_devido(db, inscricao=cancelada, contexto_tipo=contexto_tipo, id_contexto=id_contexto)
     _encerrar_cobranca(db, cancelada)
 
@@ -393,6 +457,7 @@ def expirar_promocoes_vencidas(db: Session) -> list[dict]:
             if cobranca is not None and reembolso_cancelamento.valor_pago(db, cobranca) > 0 and reembolso_cancelamento.devolucao_de(db, cobranca) is None:
                 continue  # pagou a inscrição: a vaga é dele, mesmo sem ter aberto o link para confirmar
             servico_inscricao.alterar_status(db, id_inscricao=id_inscricao, novo_status=CANCELADO, gravar=False)
+            _passar_cobranca_adiante(db, insc)
             _encerrar_cobranca(db, insc)
             liberar_vaga(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)
             promovido = promover_proximo_da_espera(db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, categoria_cota=categoria_cota)

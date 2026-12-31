@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import type { PaginationState } from '@tanstack/react-table'
 import { Upload, UserPlus, Users } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router'
 
 import { ExportarAssociados } from '@/components/associados/ExportarAssociados'
 import {
@@ -19,6 +19,7 @@ import {
   type AssociadoListagem,
 } from '@/lib/api'
 import { porPaginaNaTela } from '@/lib/celular'
+import { useFiltrosDoEndereco } from '@/lib/filtros-do-endereco'
 import { cn } from '@/lib/utils'
 
 // v3.0.2 (achado 2026-09-15) - até aqui, /associados só tinha a guarda de permissão (navegação
@@ -105,7 +106,7 @@ const ORDEM_DAS_SITUACOES = [
 // A lista é paginada e filtrada no servidor (v5.4h): a busca, a situação e a categoria vão na própria consulta e ficam no endereço (dá para mandar o link
 // de uma lista filtrada); a tabela mostra uma página de cada vez.
 export function AssociadosPage() {
-  const [filtros, setFiltros] = useSearchParams()
+  const [filtros, mudarFiltros] = useFiltrosDoEndereco()
   const busca = filtros.get('busca') ?? ''
   const situacao = filtros.get('situacao') ?? ''
   const categoria = filtros.get('categoria') ?? ''
@@ -116,30 +117,15 @@ export function AssociadosPage() {
   }))
 
   function mudar(novos: Record<string, string>) {
-    const proximo = new URLSearchParams(filtros)
-    for (const [chave, valor] of Object.entries(novos)) {
-      if (valor === '') proximo.delete(chave)
-      else proximo.set(chave, valor)
-    }
-    setFiltros(proximo, { replace: true })
+    mudarFiltros(novos)
     setPaginacao((p) => ({ ...p, pageIndex: 0 }))
   }
-
-  // o temporizador da busca chama a versão MAIS NOVA de `mudar` (a do último desenho da tela), não a de quando a pessoa começou a digitar: sem isso, escolher
-  // um filtro logo depois de digitar na busca perdia o filtro (o endereço voltava ao que era antes do filtro)
-  const mudarAtual = useRef(mudar)
-  useEffect(() => {
-    mudarAtual.current = mudar
-  })
 
   // a busca por texto espera a pessoa parar de digitar antes de ir ao servidor
   const [textoBusca, setTextoBusca] = useState(busca)
   useEffect(() => {
     if (textoBusca === busca) return
-    const espera = setTimeout(
-      () => mudarAtual.current({ busca: textoBusca }),
-      400,
-    )
+    const espera = setTimeout(() => mudar({ busca: textoBusca }), 400)
     return () => clearTimeout(espera)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [textoBusca])

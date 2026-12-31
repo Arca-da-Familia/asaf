@@ -5,7 +5,7 @@ crédito de associado. Reaproveita o `TituloFinanceiro`/`baixar_titulo` que já 
 v2.6/v3.0 - uma "Cobrança" é só um título "A Receber" que nasce em lote, nunca um conceito
 paralelo com sua própria baixa/estorno/auditoria."""
 import calendar
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 
@@ -19,7 +19,7 @@ from app.models.financeiro import (
     CampanhaDescontoAntecipado, CreditoAssociado, Exercicio, IsencaoContribuicao,
     PlanoDeContribuicao, ReconhecimentoReceitaDiferida, TituloFinanceiro, ValorPlanoContribuicao,
 )
-from app.services import contabilidade
+from app.services import auditoria_financeira, contabilidade
 
 # v3.2 - status de arrolamento (catálogo `status_arrolamento`, v0.1/v0.2) que ainda geram
 # cobrança - "Desligado", "Licenciado" e "Suspenso (Estatuto)" não são cobrados enquanto durar a
@@ -64,6 +64,19 @@ def data_vencimento_da_competencia(competencia: str, dia_vencimento: int) -> dat
     return datetime(ano, mes, min(dia_vencimento, ultimo_dia))
 
 
+# Decisão do Presidente (30/12/2026): a cobrança gerada depois do dia do plano não nasce vencida.
+DIAS_PARA_PAGAR_A_GERADA_COM_ATRASO = 10
+
+
+def vencimento_da_cobranca(db: Session, competencia: str, dia_vencimento: int) -> datetime:
+    """O dia do plano; se ele já passou quando a cobrança é gerada, 10 dias depois de gerada (gerada em 12/12, vence em 22/12)."""
+    do_plano = data_vencimento_da_competencia(competencia, dia_vencimento)
+    hoje = contabilidade.data_de_competencia(db)
+    if do_plano.date() >= hoje.date():
+        return do_plano
+    return datetime(hoje.year, hoje.month, hoje.day) + timedelta(days=DIAS_PARA_PAGAR_A_GERADA_COM_ATRASO)
+
+
 def _somar_meses(competencia: str, quantidade: int) -> str:
     """v3.2.3 - "AAAA-MM" + N meses, sem depender de `datetime` (mês 13 não existe)."""
     ano, mes = _mes_ano(competencia)
@@ -102,10 +115,12 @@ def _titular_do_nucleo(db: Session, associado: Associado) -> Optional[Associado]
     """v3.2 - "cobrança por família": se este associado é um DEPENDENTE registrado de outra
     pessoa (`DependenteFamiliar.id_pessoa_vinculada`) e essa outra pessoa também é associado
     elegível, ele é o titular do núcleo - retorna esse titular (ou None se este associado não é
-    dependente de ninguém, ou se o "titular" não é ele mesmo um associado cobrável)."""
+    dependente de ninguém, ou se o "titular" não é ele mesmo um associado cobrável).
+    O cônjuge não é dependente aqui: no casal em que os dois são associados, cada um paga a sua
+    (decisão do Presidente, 30/12/2026)."""
     vinculo = (
         db.query(DependenteFamiliar)
-        .filter(DependenteFamiliar.id_pessoa_vinculada == associado.pessoa.id_pessoa)
+        .filter(DependenteFamiliar.id_pessoa_vinculada == associado.pessoa.id_pessoa, DependenteFamiliar.grau_parentesco.is_distinct_from("CONJUGE"))
         .order_by(DependenteFamiliar.id_dependente)
         .first()
     )
@@ -134,6 +149,62 @@ def _percentual_isencao(db: Session, id_associado: int, id_plano: Optional[int],
     if not isencoes:
         return Decimal("0")
     return min(Decimal("100"), max(i.percentual_desconto for i in isencoes))
+
+
+def _parte_devida(db: Session, id_associado: int, plano: PlanoDeContribuicao, inicio: str, fim: Optional[str]) -> Decimal:
+    """Que parte do período (de 0 a 1) o associado paga, mês a mês: a isenção que começa ou acaba no meio do semestre só vale nos meses dela
+    (decisão do Presidente, 30/12/2026)."""
+    quantidade = _quantidade_meses_entre(inicio, fim or inicio)
+    devido = sum(
+        Decimal("100") - _percentual_isencao(
+            db, id_associado, plano.id_plano, data_vencimento_da_competencia(_somar_meses(inicio, i), plano.dia_vencimento),
+        )
+        for i in range(quantidade)
+    )
+    return devido / (100 * quantidade)
+
+
+def registrar_isencao(db: Session, isencao: IsencaoContribuicao, *, usuario: Usuario, ip_origem: Optional[str] = None) -> None:
+    """Grava a isenção e acerta as cobranças de contribuição já geradas que ainda não venceram; no que já venceu não se mexe, e o que já foi pago fica
+    (decisão do Presidente, 30/12/2026). Tudo na mesma transação."""
+    hoje = contabilidade.data_de_competencia(db)
+    em_aberto = db.query(TituloFinanceiro).filter(
+        TituloFinanceiro.id_associado == isencao.id_associado, TituloFinanceiro.id_plano_contribuicao.isnot(None),
+        TituloFinanceiro.competencia.isnot(None), TituloFinanceiro.status == "Pendente",
+        TituloFinanceiro.data_vencimento >= datetime(hoje.year, hoje.month, hoje.day),
+    ).order_by(TituloFinanceiro.id_titulo).with_for_update().populate_existing().all()
+
+    def parte(titulo: TituloFinanceiro) -> Decimal:
+        plano = db.get(PlanoDeContribuicao, titulo.id_plano_contribuicao)
+        return _parte_devida(db, titulo.id_associado, plano, titulo.competencia, titulo.competencia_fim)
+
+    antes = {titulo.id_titulo: parte(titulo) for titulo in em_aberto}
+    db.add(isencao)
+    db.flush()
+    for titulo in em_aberto:
+        depois = parte(titulo)
+        if depois >= antes[titulo.id_titulo]:
+            continue
+        auditoria_financeira.exigir_titulo_destravado(db, titulo.id_titulo, "mudar o valor pela isenção")
+        dados_antes = {"valor_original": str(titulo.valor_original), "saldo_devedor": str(titulo.saldo_devedor), "status": titulo.status}
+        pago = titulo.valor_original - titulo.saldo_devedor
+        novo = max(pago, (titulo.valor_original * depois / antes[titulo.id_titulo]).quantize(Decimal("0.01")))
+        if novo <= 0:
+            titulo.status = "Cancelado"  # isento de tudo o que esta cobrança cobria; o valor fica para o histórico
+        else:
+            titulo.valor_original, titulo.saldo_devedor = novo, novo - pago
+            if novo == pago:
+                titulo.status = "Pago"
+        registrar_auditoria(
+            db, usuario, "titulos_financeiros", "AJUSTE_POR_ISENCAO", id_registro_afetado=titulo.id_titulo, dados_antes=dados_antes,
+            dados_depois={"valor_original": str(titulo.valor_original), "saldo_devedor": str(titulo.saldo_devedor), "status": titulo.status},
+            ip_origem=ip_origem, confirmar=False,
+        )
+    registrar_auditoria(
+        db, usuario, "isencoes_contribuicao", "CREATE", id_registro_afetado=isencao.id_isencao,
+        dados_depois={"id_associado": isencao.id_associado, "motivo": isencao.motivo, "percentual_desconto": str(isencao.percentual_desconto)},
+        ip_origem=ip_origem,
+    )
 
 
 def campanha_vigente(db: Session, data_referencia: datetime) -> Optional[CampanhaDescontoAntecipado]:
@@ -225,11 +296,10 @@ def gerar_cobranca_bloco(
         raise HTTPException(status_code=400, detail=f"Já existe título (#{conflito.id_titulo}) cobrindo algum mês entre {competencia_inicio} e {competencia_fim} para este associado/plano.")
 
     valor_base = valor_vigente(db, plano.id_plano, data_referencia)
-    percentual_isencao = _percentual_isencao(db, id_associado, plano.id_plano, data_referencia)
     valor_bruto_bloco = valor_base * campanha.quantidade_meses
     valor_final = (
         valor_bruto_bloco
-        * (Decimal("100") - percentual_isencao) / Decimal("100")
+        * _parte_devida(db, id_associado, plano, competencia_inicio, competencia_fim)
         * (Decimal("100") - campanha.percentual_desconto) / Decimal("100")
     ).quantize(Decimal("0.01"))
     if valor_final <= 0:
@@ -245,7 +315,7 @@ def gerar_cobranca_bloco(
         id_associado=id_associado,
         descricao=f"{plano.descricao} — bloco de {campanha.quantidade_meses} meses ({competencia_inicio} a {competencia_fim}), desconto de {campanha.percentual_desconto}% por pagamento antecipado",
         valor_original=valor_final,
-        data_vencimento=data_vencimento_da_competencia(competencia_inicio, plano.dia_vencimento),
+        data_vencimento=vencimento_da_cobranca(db, competencia_inicio, plano.dia_vencimento),
         id_plano_contribuicao=plano.id_plano,
         competencia=competencia_inicio, competencia_fim=competencia_fim,
         id_campanha_desconto_antecipado=campanha.id_campanha,
@@ -573,7 +643,8 @@ def gerar_cobrancas(
             pulados[associado.id_associado] = (associado, titular.id_associado, plano.id_plano)
             continue
 
-        data_vencimento = data_vencimento_da_competencia(competencia, plano.dia_vencimento)
+        data_do_plano = data_vencimento_da_competencia(competencia, plano.dia_vencimento)
+        data_vencimento = vencimento_da_cobranca(db, competencia, plano.dia_vencimento)
         valor_base = valor_da_chave[chave]
         competencia_inicio, competencia_fim = competencia, None
         meses_cobrados = 1
@@ -587,9 +658,10 @@ def gerar_cobrancas(
             meses_cobrados = _quantidade_meses_entre(competencia_inicio, competencia_fim)
             valor_base = (valor_base * meses_cobrados / meses).quantize(Decimal("0.01"))
 
-        percentual = _percentual_isencao(db, associado.id_associado, plano.id_plano, data_vencimento)
-        valor_final = (valor_base * (Decimal("100") - percentual) / Decimal("100")).quantize(Decimal("0.01"))
-        if valor_final <= 0:
+        # isento neste mês: nada é gerado agora, e o resto do período é cobrado quando a isenção acabar
+        isento_agora = _percentual_isencao(db, associado.id_associado, plano.id_plano, data_do_plano) >= 100
+        valor_final = (valor_base * _parte_devida(db, associado.id_associado, plano, competencia_inicio, competencia_fim)).quantize(Decimal("0.01"))
+        if isento_agora or valor_final <= 0:
             total_isentos_totais += 1
             continue
 
@@ -605,6 +677,7 @@ def gerar_cobrancas(
             "id_associado": associado.id_associado, "nome": associado.nome_completo,
             "id_plano": plano.id_plano, "descricao_plano": plano.descricao, "valor": valor_final,
             "periodicidade": plano.periodicidade, "periodo": periodo, "meses": meses_cobrados, "meses_do_periodo": meses,
+            "data_vencimento": data_vencimento,
         })
         valor_total += valor_final
         total_gerados += 1

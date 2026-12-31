@@ -5,6 +5,7 @@ eletrônica fica pra FASE 20."""
 import uuid
 from datetime import datetime, timedelta
 
+from tests.apoio_mensalidade import e_mensalidade
 from tests.test_situacao import _criar_associado
 
 
@@ -26,10 +27,11 @@ def _criar_titulo_vencido(client, auth_headers, conta_receita, id_associado, val
     return r.json()["id_titulo"]
 
 
-def test_negociar_divida_cria_parcelas_e_marca_original_renegociado(client, auth_headers):
+def test_negociar_divida_cria_parcelas_e_marca_original_renegociado(client, auth_headers, db):
     conta_receita = _criar_conta(client, auth_headers, "Receita")
     associado = _criar_associado(client)
     id_titulo = _criar_titulo_vencido(client, auth_headers, conta_receita, associado["id_associado"], valor=100)
+    e_mensalidade(db, id_titulo)
 
     calculada = client.get(f"/api/associados/{associado['id_associado']}/categoria-calculada", headers=auth_headers).json()
     assert calculada["status_arrolamento_materializado"] == "Ativo - Inadimplente"
