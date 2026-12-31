@@ -35,6 +35,7 @@ from app.services.categoria_associado import calcular_categoria
 from app.services.busca import numero_que_cabe_no_banco
 from app.services.catalogos import validar_codigo_em_catalogo
 from app.services.duplicidade import detectar_cadastro_duplicado
+from app.services.fuso import ao_meio_dia, para_belem
 from app.services.linha_do_tempo import publicar_evento_linha_do_tempo
 from app.services.matricula import proximo_numero_matricula
 
@@ -105,6 +106,8 @@ def cadastrar_ficha_master(
             profissao=dados.profissao, naturalidade=dados.naturalidade,
             numero_matricula=proximo_numero_matricula(db),  # v1.2
         )
+        if dados.data_admissao:
+            novo_associado.data_admissao = ao_meio_dia(dados.data_admissao)
         db.add(novo_associado)
         db.commit()
         db.refresh(novo_associado)
@@ -309,6 +312,14 @@ def admin_editar_associado(id_associado: int, dados: AssociadoAdminUpdate, db: S
         "nome_completo": associado.nome_completo, "email_contato": associado.email_contato,
         "telefone_whatsapp": associado.telefone_whatsapp, "categoria": associado.categoria,
     }
+    # a data de entrada não muda a situação, a experiência nem o voto: só a partir de que mês se cobra e o que a credencial e os relatórios mostram
+    entrada = para_belem(associado.data_admissao).date() if associado.data_admissao else None
+    if dados.data_admissao and dados.data_admissao != entrada:
+        if associado.data_desligamento and dados.data_admissao > associado.data_desligamento.date():
+            raise HTTPException(status_code=409, detail=f"A data de entrada não pode ser depois do desligamento ({associado.data_desligamento:%d/%m/%Y}).")
+        contribuicoes.exigir_entrada_sem_cobranca_anterior(db, associado, dados.data_admissao)
+        dados_antes["data_admissao"] = entrada
+        associado.data_admissao = ao_meio_dia(dados.data_admissao)
     associado.nome_completo = dados.nome_completo
     associado.email_contato = dados.email_contato
     associado.telefone_whatsapp = dados.telefone_whatsapp
@@ -335,7 +346,10 @@ def admin_editar_associado(id_associado: int, dados: AssociadoAdminUpdate, db: S
     registrar_auditoria(
         db, usuario, "associados", "UPDATE", id_registro_afetado=id_associado,
         dados_antes=dados_antes,
-        dados_depois={"nome_completo": associado.nome_completo, "email_contato": associado.email_contato, "telefone_whatsapp": associado.telefone_whatsapp, "categoria": associado.categoria},
+        dados_depois={
+            "nome_completo": associado.nome_completo, "email_contato": associado.email_contato, "telefone_whatsapp": associado.telefone_whatsapp,
+            "categoria": associado.categoria, **({"data_admissao": dados.data_admissao} if "data_admissao" in dados_antes else {}),
+        },
     )
     return {"mensagem": "Ficha master atualizada com sucesso!"}
 
@@ -586,6 +600,7 @@ def obter_associado(id_associado: int, db: Session = Depends(get_db), _usuario: 
         "foto": associado.foto,
         "numero_matricula": associado.numero_matricula,
         "data_nascimento": associado.data_nascimento.date().isoformat() if associado.data_nascimento else None,
+        "data_admissao": para_belem(associado.data_admissao).date().isoformat() if associado.data_admissao else None,
         "estado_civil": associado.estado_civil,
         "profissao": associado.profissao,
         "naturalidade": associado.naturalidade,

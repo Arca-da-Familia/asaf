@@ -1,9 +1,9 @@
 from datetime import date
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, EmailStr, field_validator
+from pydantic import BaseModel, EmailStr, field_validator, model_validator
 
-from app.validadores import somente_digitos, validar_cpf, validar_data_nascimento_coerente, validar_telefone_br
+from app.validadores import somente_digitos, validar_cpf, validar_data_de_entrada, validar_data_nascimento_coerente, validar_telefone_br
 
 
 class LinhaVerificarDuplicidade(BaseModel):
@@ -24,6 +24,7 @@ class LinhaImportar(BaseModel):
     email_contato: Optional[EmailStr] = None
     telefone_whatsapp: Optional[str] = None
     data_nascimento: Optional[date] = None
+    data_admissao: Optional[date] = None  # a data de entrada; vazia, vale o dia da importação
     categoria: str = "Efetivo"
     resolucao: Literal["nova", "ignorar"] = "nova"
 
@@ -54,6 +55,11 @@ class LinhaImportar(BaseModel):
         if not validar_data_nascimento_coerente(v):
             raise ValueError("Data de nascimento inválida.")
         return v
+
+    @model_validator(mode="after")
+    def validar_entrada(self):
+        validar_data_de_entrada(self.data_admissao, self.data_nascimento)
+        return self
 
 
 class ImportarLoteRequest(BaseModel):
