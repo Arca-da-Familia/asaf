@@ -35,6 +35,7 @@ from app.models.core import Usuario
 from app.models.linha_do_tempo import EventoLinhaDoTempo
 from app.models.pessoas import Papel, Pessoa
 from app.models.voluntariado import Funcionario, TermoAdesaoVoluntario
+from app.services.mandatos import esperar_a_vez_nos_mandatos, momentos_sem_quem_registre, recusar_se_ninguem_mais_registrar
 
 _CAMPOS_PESSOAIS = [
     "cpf", "data_nascimento", "email_contato", "telefone_whatsapp",
@@ -722,6 +723,9 @@ def mesclar_pessoas(
     if id_pessoa_mantida == id_pessoa_absorvida:
         raise HTTPException(status_code=400, detail="Não é possível mesclar uma pessoa consigo mesma.")
 
+    esperar_a_vez_nos_mandatos(db)  # a junção leva mandatos e pode desativar uma conta (ver `recusar_se_ninguem_mais_registrar`)
+    agora = datetime.utcnow()
+    sem_quem_registre = momentos_sem_quem_registre(db, agora)
     mantida = _buscar_pessoa_ou_404(db, id_pessoa_mantida)
     absorvida = _buscar_pessoa_ou_404(db, id_pessoa_absorvida)
 
@@ -794,6 +798,7 @@ def mesclar_pessoas(
             db, mantida, absorvida, associado_mantida, associado_absorvida, funcionario_mantida, funcionario_absorvida,
             linhas, escolhas, contagens, trazidos, usuario,
         )
+        recusar_se_ninguem_mais_registrar(db, sem_quem_registre, agora)
         db.commit()
     except HTTPException:
         db.rollback()  # recusa no meio (pagamento em dobro, voto repetido): nada foi gravado

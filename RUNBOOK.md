@@ -286,11 +286,10 @@ Presidente, 30/12/2026): registre as datas como estão na ata, o fim de um e o c
 O mandato registrado antes desta regra não precisa de acerto, com uma exceção: dois mandatos do mesmo cargo, um terminando no dia em que o outro começa. Nesse
 dia os dois constariam como "Vigente". Se for o caso, peça ajuda técnica antes; no próprio dia, **Encerrar mandato** no antigo deixa só o novo.
 
-**O que a recusa do passo 2 não cobre.** Ela vale na posse e no encerramento. Quem registra mandatos também pode deixar de conseguir entrar por outros
-caminhos, e cada um tem a sua saída:
-- **a pessoa foi desligada da associação** (a conta é desativada junto): se foi engano, **Associados > a ficha > Readmitir associado** devolve o acesso. Se
-  não foi, registre antes quem fica no lugar dela, e só depois faça o desligamento;
-- **dois cadastros da mesma pessoa foram juntados e o que ficou está desligado:** o mesmo caminho, **Readmitir associado**;
+**A mesma recusa vale para o desligamento e a junção de cadastros** (resposta do Presidente, 30/12/2026): o sistema não desativa a conta de quem é o único que
+registra mandatos. Registre antes quem fica no cargo, já com acesso, e só depois faça o desligamento ou a junção.
+
+**O que ela não cobre**, e a saída de cada caso:
 - **o mandato de quem tinha acesso terminou e só restou em exercício quem não tem conta:** **Associados > Conceder acesso** para essa pessoa; ela entra,
   cadastra o segundo passo e registra os outros;
 - **todos os mandatos de quem registra terminaram sem a nova Diretoria registrada:** não há saída pela tela; peça ajuda técnica. Para não chegar a isso, confira

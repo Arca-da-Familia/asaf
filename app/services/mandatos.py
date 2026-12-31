@@ -4,13 +4,14 @@ princípio de app/services/categoria_associado.py para o período de experiênci
 from datetime import date, datetime
 from typing import Optional
 
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.models.associados import Associado
 from app.models.core import Catalogo, OpcaoCatalogo, Usuario
 from app.models.mandatos import Mandato
 from app.services.estatuto import obter_regra_vigente
-from app.services.fuso import comeco_do_dia_em_belem, hoje_em_belem
+from app.services.fuso import comeco_do_dia_em_belem, dia_em_belem, hoje_em_belem
 
 ORGAO_CONSELHO_FISCAL = "CONSELHO_FISCAL"
 ORGAO_DIRETORIA = "DIRETORIA_EXECUTIVA"
@@ -43,6 +44,29 @@ def so_registra_quem_nao_tem_acesso(db: Session, em: Optional[datetime] = None) 
     return bool(ids) and db.query(Usuario.id_usuario).join(Associado, Associado.id_usuario == Usuario.id_usuario).filter(
         Associado.id_associado.in_(ids), Usuario.ativo.is_(True),
     ).first() is None
+
+
+def momentos_sem_quem_registre(db: Session, agora: datetime) -> set[datetime]:
+    """Agora e nos dias em que começa um mandato já marcado de quem registra: quando só registraria quem não tem acesso ao sistema?"""
+    marcados = {
+        m.comeca_em for m in db.query(Mandato).filter(Mandato.orgao_codigo == ORGAO_DIRETORIA, Mandato.cargo_codigo.in_(REGISTRADORES)).all()
+        if m.comeca_em > agora and m.vigente(m.comeca_em)
+    }
+    return {momento for momento in {agora, *marcados} if so_registra_quem_nao_tem_acesso(db, momento)}
+
+
+def recusar_se_ninguem_mais_registrar(db: Session, antes: set[datetime], agora: datetime) -> None:
+    """Resposta do Presidente (30/12/2026): não se desativa a conta (desligamento, junção de cadastros) de quem é o único que registra mandatos. `antes` é o
+    `momentos_sem_quem_registre` de antes da mudança: o que já estava assim não é culpa dela. Quem chama entrou na fila dos mandatos e ainda não gravou."""
+    db.flush()
+    novos = momentos_sem_quem_registre(db, agora) - antes
+    if novos:
+        db.rollback()
+        quando = "" if agora in novos else f" a partir de {dia_em_belem(min(novos))}"
+        raise HTTPException(status_code=400, detail=(
+            f"Nada foi gravado: esta é a única pessoa com acesso ao sistema que registra mandatos{quando}. Registre antes, em Governança > Mandatos, quem fica no "
+            "cargo (o novo Presidente ou o 1º Secretário), já com acesso ao sistema."
+        ))
 
 
 def primeira_carga(db: Session) -> bool:
