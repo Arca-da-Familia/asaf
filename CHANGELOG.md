@@ -20,6 +20,7 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - Evento remarcado: quem já estava inscrito e não puder ir na nova data recebe o valor inteiro, e o e-mail da mudança diz isso.
 - Ao cancelar pelo painel a inscrição de quem pagou (tudo ou uma parte), quem cuida do evento já pede a devolução, e o Financeiro é avisado e confirma ao pagar. Se foi a ASAF que cancelou, volta tudo; se foi engano, a inscrição volta e o pedido é desfeito.
 - O preço de associado nos eventos é só de quem está em dia: quem saiu e quem tem mensalidade em atraso pagam o preço comum.
+- Na portaria, quem não pagou a inscrição só entra se a equipe tocar em Liberar a entrada, e isso fica na Auditoria. O certificado só sai depois do pagamento.
 
 ## v9.6t, 31/12/2026: cargos e mandatos
 

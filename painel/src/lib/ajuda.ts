@@ -304,7 +304,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       '"Novo evento" pede título, categoria, quem pode ver, local, responsável, vagas e descrição; termine em "Criar evento".',
       'Clique num evento para abri-lo; com a lista grande, use "Procurar evento" (título ou número).',
       'O evento aberto tem as abas "Programação", "Inscritos", "Cobrança" e "Presença e certificado"; "Editar evento" corrige os dados.',
-      'Em "Presença e certificado", "Gerar link da portaria" cria o link de check-in, que abre no celular sem entrar no painel.',
+      'Em "Presença e certificado", "Gerar link da portaria" cria o link de check-in, que abre no celular sem entrar no painel. Quem não pagou só entra se a equipe tocar em "Liberar a entrada", e o certificado sai depois do pagamento.',
       'Em "Cobrança", "Conceder isenção" vale também para quem já está inscrito e ainda não pagou: a cobrança muda na hora, e a tela diz o valor novo.',
       '"Criar nova edição" leva a cobrança, os preços por categoria e a regra de devolução, sem a promoção: confira o preço antes de divulgar.',
     ],

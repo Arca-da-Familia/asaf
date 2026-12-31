@@ -2081,7 +2081,11 @@ function SecaoElegibilidade({ evento }: { evento: Evento }) {
                     {p.nivel === 'indisponivel'
                       ? 'Elegibilidade indisponível — evento sem carga horária nem sessões configuradas.'
                       : `${p.percentual}% de presença (mínimo exigido: ${p.limite_aplicado}%) · ${
-                          p.elegivel ? 'elegível' : 'não elegível'
+                          p.elegivel
+                            ? 'elegível'
+                            : p.pagamento_pendente
+                              ? 'falta pagar a inscrição'
+                              : 'não elegível'
                         }`}
                   </p>
                 </div>
@@ -2099,9 +2103,11 @@ function SecaoElegibilidade({ evento }: { evento: Evento }) {
                     variant="outline"
                     disabled={emitirCertificado.isPending || !p.elegivel}
                     title={
-                      !p.elegivel
-                        ? 'Pessoa não elegível ao certificado neste momento.'
-                        : undefined
+                      p.pagamento_pendente
+                        ? 'O certificado sai depois do pagamento da inscrição.'
+                        : !p.elegivel
+                          ? 'Pessoa não elegível ao certificado neste momento.'
+                          : undefined
                     }
                     onClick={() => aoEmitirCertificado(p.id_pessoa)}
                   >

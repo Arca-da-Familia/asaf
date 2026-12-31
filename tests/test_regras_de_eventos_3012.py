@@ -172,3 +172,74 @@ def test_48_so_o_associado_em_dia_tem_preco_de_associado(client, auth_headers, d
     db.query(Associado).filter(Associado.id_associado == saiu).update({"status_arrolamento": "Desligado"})
     db.commit()
     assert [valor_para(i) for i in (em_dia, em_atraso, saiu)] == [50, 100, 100]
+
+
+# ------------------------------------------------------------------ 50: quem não pagou entra se a equipe liberar; certificado, só depois de pagar
+def _na_porta(client, token, **dados):
+    return client.post("/portaria/checkin", json={"chave_idempotencia": _chave(), **dados}, headers={"Authorization": f"Bearer {token}"})
+
+
+def _auditoria_da_porta(db, id_registro):
+    db.rollback()
+    linha = db.query(AuditLog).filter(AuditLog.acao == "CHECKIN_PORTARIA", AuditLog.id_registro_afetado == id_registro).one()
+    return json.loads(linha.dados_depois)
+
+
+def test_50_quem_nao_pagou_entra_so_se_a_equipe_liberar(client, auth_headers, db):
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    porta = _emitir_token_portaria(client, auth_headers, id_evento)
+    deve, sem_rede, pagou = (_inscrever(client, id_evento).json() for _ in range(3))
+    _baixar(client, auth_headers, _insc(db, pagou["id_inscricao"]).id_titulo, 100, caixa)
+
+    recusa = _na_porta(client, porta, metodo="codigo", codigo=deve["codigo_checkin"])
+    assert recusa.status_code == 402 and "não foi paga" in recusa.json()["detail"] and "100" not in recusa.json()["detail"], recusa.text
+    assert _insc(db, deve["id_inscricao"]).status == PRE_INSCRITO, "recusada: nada mudou"
+    assert _na_porta(client, porta, metodo="codigo", codigo=deve["codigo_checkin"], liberacao="qualquer").status_code == 422
+    for inscrito, liberacao, falta in ((deve, "equipe", True), (sem_rede, "sem_conexao", True), (pagou, None, False)):
+        r = _na_porta(client, porta, metodo="codigo", codigo=inscrito["codigo_checkin"], liberacao=liberacao)
+        assert r.status_code == 200 and r.json()["falta_pagar"] is falta, r.text
+        assert _insc(db, inscrito["id_inscricao"]).status == PRESENTE
+        registrado = _auditoria_da_porta(db, r.json()["id_registro"])
+        assert (registrado["falta_pagar"], registrado["liberacao"]) == (falta, liberacao)
+
+
+def test_50_quem_chega_sem_inscricao_ao_evento_pago_entra_liberado_e_fica_devendo(client, auth_headers, db):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, titulo = _evento_pago(client, auth_headers, receita, valor=100)
+    porta = _emitir_token_portaria(client, auth_headers, id_evento)
+    id_associado, id_pessoa = _criar_pessoa_associada(client, auth_headers, db)
+    cartao = {"metodo": "carteirinha", "token_carteirinha": _token_carteirinha(client, id_associado)}
+    assert _na_porta(client, porta, **cartao).status_code == 402
+    db.rollback()
+    assert db.query(Inscricao).filter(Inscricao.contexto_tipo == "Evento", Inscricao.id_contexto == id_evento).count() == 0 and _pendentes(db, titulo) == []
+    assert _na_porta(client, porta, liberacao="equipe", **cartao).status_code == 200
+    db.rollback()
+    inscricao = db.query(Inscricao).filter(Inscricao.contexto_tipo == "Evento", Inscricao.id_contexto == id_evento, Inscricao.id_pessoa == id_pessoa).one()
+    assert inscricao.status == PRESENTE and _pendentes(db, titulo) == [("A Receber", 100)]
+
+
+def test_50_o_certificado_so_sai_depois_de_pagar(client, auth_headers, db):
+    from tests.test_regras_de_dinheiro_3012 import _negociar
+
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    assert client.put(f"/api/eventos/{id_evento}/elegibilidade-config", json={"carga_horaria_horas": 4}, headers=auth_headers).status_code == 200
+    _criar_template(client, auth_headers, "CERTIFICADO_EVENTO", "Certificamos que {{nome_completo}} participou de {{titulo_evento}} em {{data_evento}}.")
+    id_associado, id_pessoa = _criar_pessoa_associada(client, auth_headers, db)
+    r = client.post(f"/api/eventos/{id_evento}/inscrever-associado", json={"id_associado": id_associado}, headers=auth_headers)
+    id_titulo = _insc(db, r.json()["id_inscricao"]).id_titulo
+    _marcar_presenca_com_duracao(db, contexto_tipo="Evento", id_contexto=id_evento, id_pessoa=id_pessoa, horas=4)
+
+    def certificado():
+        (linha,) = client.get(f"/api/eventos/{id_evento}/elegibilidade", headers=auth_headers).json()
+        r = client.post(f"/api/eventos/{id_evento}/certificados/{id_pessoa}", headers=auth_headers)
+        assert (linha["elegivel"], linha["pagamento_pendente"]) == ((True, False) if r.status_code == 200 else (False, True))
+        return r
+
+    recusa = certificado()
+    assert recusa.status_code == 400 and "depois do pagamento" in recusa.json()["detail"], recusa.text
+    [parcela] = _negociar(client, auth_headers, db, id_associado, [id_titulo], parcelas=1)
+    assert certificado().status_code == 400, "negociada não é paga"
+    _baixar(client, auth_headers, parcela, 100, caixa)
+    assert certificado().status_code == 200
