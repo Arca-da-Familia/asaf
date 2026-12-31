@@ -58,7 +58,7 @@ beforeEach(() => {
 })
 
 const AVISO =
-  'Devolução de R$ 80,00 pedida: o Financeiro foi avisado e confirma ao registrar o pagamento.'
+  'Devolução de R$ 80,00 pedida: o Financeiro foi avisado e confirma ao registrar o pagamento. Quem pediu não registra: tem de ser outra pessoa.'
 
 const foiCancelado = () =>
   waitFor(() =>

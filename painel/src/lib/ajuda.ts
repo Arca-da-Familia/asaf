@@ -171,7 +171,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       '"Ver nota fiscal" abre a nota anexada ao título.',
     ],
     atencao:
-      'Devolução já paga de um pagamento que não valia: no Razão, só o Presidente estorna esse pagamento, e só o que saiu a mais fica registrado como perda, com o motivo. Ninguém registra o pagamento de uma devolução que é para si mesmo: outra pessoa do Financeiro registra.',
+      'Devolução já paga de um pagamento que não valia: no Razão, só o Presidente estorna esse pagamento, e só o que saiu a mais fica registrado como perda, com o motivo. Ninguém registra o pagamento de uma devolução que pediu ou que é para si mesmo: outra pessoa do Financeiro registra.',
   },
   '/financeiro/registrar-saida': {
     paraQue:
@@ -311,7 +311,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       '"Criar nova edição" leva a cobrança, os preços por categoria e a regra de devolução, sem a promoção: confira o preço antes de divulgar.',
     ],
     atencao:
-      'Cancelar a inscrição de quem não pagou encerra a cobrança. Se a pessoa já pagou, a devolução é pedida na hora, pela regra do prazo, e o Financeiro confirma ao registrar o pagamento. "Cancelado pela ASAF" devolve tudo, pede o motivo e só vale até o fim do evento. Quem saiu da associação sem pagar não está com a inscrição paga: cancele e refaça a inscrição para cobrar de novo.',
+      'Cancelar a inscrição de quem não pagou encerra a cobrança. Se a pessoa já pagou, a devolução é pedida na hora, pela regra do prazo, e outra pessoa, do Financeiro, confirma ao registrar o pagamento. "Cancelado pela ASAF" devolve tudo, pede o motivo e só vale até o fim do evento. Quem saiu da associação sem pagar não está com a inscrição paga: cancele e refaça a inscrição para cobrar de novo.',
   },
   '/comunicacao': {
     paraQue:

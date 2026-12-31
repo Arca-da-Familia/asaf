@@ -20,7 +20,7 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - Evento remarcado: quem já estava inscrito e não puder ir na nova data recebe o valor inteiro, e o e-mail da mudança diz isso.
 - Ao cancelar pelo painel a inscrição de quem pagou (tudo ou uma parte), quem cuida do evento já pede a devolução, e o Financeiro é avisado e confirma ao pagar. Se foi engano, a inscrição volta e o pedido é desfeito.
 - Quando é a ASAF que cancela uma inscrição ou uma reserva, a tela pede o motivo e confirma antes de devolver tudo. Isso só vale até o fim do evento ou da reserva.
-- Ninguém registra o pagamento de uma devolução que é para si mesmo: outra pessoa do Financeiro registra.
+- A devolução passa por duas pessoas: quem a pediu, ou quem vai recebê-la, não registra o pagamento; outra pessoa do Financeiro registra.
 - O preço de associado nos eventos é só de quem está em dia: quem saiu e quem tem mensalidade em atraso pagam o preço comum.
 - Na portaria, quem não pagou a inscrição só entra se a equipe tocar em Liberar a entrada, e isso fica na Auditoria. O certificado só sai depois do pagamento.
 - Quem cuida do evento não consegue mais dar isenção de inscrição a si mesmo: outra pessoa da equipe concede.

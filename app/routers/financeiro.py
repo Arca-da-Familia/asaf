@@ -835,8 +835,8 @@ def _dar_baixa(db: Session, dados: BaixarTitulo, usuario, ip_origem: Optional[st
     if not titulo:
         raise HTTPException(status_code=404, detail="Título não encontrado.")
     _exigir_titulo_em_aberto(titulo)
-    if titulo.id_titulo_reembolso_de is not None and reembolso_cancelamento.e_para_quem_opera(db, titulo, usuario):
-        raise HTTPException(status_code=403, detail="Esta devolução é para você: outra pessoa do Financeiro confere e registra o pagamento.")
+    if titulo.id_titulo_reembolso_de is not None:
+        reembolso_cancelamento.exigir_outra_pessoa(db, titulo, usuario)
     excedente = Decimal("0")
     conta_adiantamento = None
     if dados.valor_pago > titulo.saldo_devedor:

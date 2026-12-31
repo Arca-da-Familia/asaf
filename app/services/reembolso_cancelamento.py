@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.auditoria import registrar_auditoria
 from app.config_cache import obter_configuracao
 from app.models.associados import Associado
-from app.models.core import Usuario
+from app.models.core import AuditLog, Usuario
 from app.models.espacos import Reserva
 from app.models.eventos import STATUS_EVENTO_CANCELADO
 from app.models.financeiro import LancamentoContabil, PartidaContabil, TituloFinanceiro
@@ -26,6 +26,7 @@ from app.services.contabilidade import CREDITO, DEBITO, criar_lancamento
 from app.services.formato import reais
 
 PERDA_DE_DEVOLUCAO = "PERDA_DE_DEVOLUCAO"
+PEDIDO = "PEDIDO_DE_DEVOLUCAO"  # na Auditoria do título da devolução: quem pediu
 CHAVE_PERCENTUAL_PADRAO = "PERCENTUAL_REEMBOLSO_CANCELAMENTO_PADRAO"
 _PERCENTUAL_NA_DESCRICAO = re.compile(r"^Reembolso \((\d+(?:\.\d+)?(?:E\+\d+)?)%\) - ")  # como `gerar_reembolso` escreve (e como já escreveu: "1E+2")
 
@@ -135,6 +136,22 @@ def e_para_quem_opera(db: Session, devolucao: TituloFinanceiro, usuario: Usuario
     ).first() is not None
 
 
+def foi_pedida_por(db: Session, devolucao: TituloFinanceiro, usuario: Usuario) -> bool:
+    """Quem opera é quem pediu esta devolução (cancelou a inscrição ou a reserva)? São duas pessoas: uma pede e outra registra o pagamento. A pedida pelo link do site não tem quem opera."""
+    return db.query(AuditLog.id_log).filter(
+        AuditLog.tabela_afetada == "titulos_financeiros", AuditLog.id_registro_afetado == devolucao.id_titulo, AuditLog.acao == PEDIDO,
+        AuditLog.id_usuario == usuario.id_usuario,
+    ).first() is not None
+
+
+def exigir_outra_pessoa(db: Session, devolucao: TituloFinanceiro, usuario: Usuario) -> None:
+    """Quem registra o pagamento da devolução não pode ser quem a recebe nem quem a pediu."""
+    if e_para_quem_opera(db, devolucao, usuario):
+        raise HTTPException(status_code=403, detail="Esta devolução é para você: outra pessoa do Financeiro confere e registra o pagamento.")
+    if foi_pedida_por(db, devolucao, usuario):
+        raise HTTPException(status_code=403, detail="Você pediu esta devolução: outra pessoa do Financeiro confere e registra o pagamento.")
+
+
 def _perda_ja_registrada(db: Session, devolucao: TituloFinanceiro) -> Decimal:
     """O que os estornos anteriores já lançaram como perda desta devolução (a perda não se estorna)."""
     valores = db.query(PartidaContabil.valor).join(LancamentoContabil, LancamentoContabil.id_lancamento == PartidaContabil.id_lancamento).filter(
@@ -168,6 +185,10 @@ def gerar_reembolso(
     )
     db.add(reembolso)
     db.flush()  # quem cancela grava a devolução junto com o cancelamento
+    registrar_auditoria(
+        db, db.get(Usuario, id_usuario) if id_usuario else None, "titulos_financeiros", PEDIDO, id_registro_afetado=reembolso.id_titulo,
+        dados_depois={"valor": str(valor_reembolso), "id_titulo_original": titulo_original.id_titulo}, confirmar=False,
+    )
     return reembolso
 
 
