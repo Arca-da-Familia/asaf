@@ -148,3 +148,27 @@ def test_47_o_cancelamento_por_engano_desfaz_o_pedido_que_ainda_nao_foi_pago(cli
     _mudar_status(client, auth_headers, inscricao.id, PRE_INSCRITO)
     assert [r[2] for r in _reembolsos_de(db, inscricao.id_titulo)] == ["Cancelado"] and _pendentes(db, titulo) == []
     assert _insc(db, inscricao.id).id_titulo == inscricao.id_titulo and _titulo(db, inscricao.id_titulo).status == "Pago"
+
+
+# ------------------------------------------------------------------ 48: quem saiu e quem está em atraso não têm preço de associado
+def test_48_so_o_associado_em_dia_tem_preco_de_associado(client, auth_headers, db):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    r = client.post(f"/api/eventos/{id_evento}/faixas-preco", json={"categoria": "ASSOCIADO", "valor": "50.00"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+
+    def valor_para(id_associado):
+        r = client.post(f"/api/eventos/{id_evento}/inscrever-associado", json={"id_associado": id_associado}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        return Decimal(_titulo(db, _insc(db, r.json()["id_inscricao"]).id_titulo).valor)
+
+    em_dia, em_atraso, saiu = (_criar_pessoa_associada(client, auth_headers, db)[0] for _ in range(3))
+    vencida = client.post("/titulos/", json={
+        "tipo_titulo": "A Receber", "id_conta_contabil": receita, "descricao": "Mensalidade vencida", "valor_original": 30, "id_associado": em_atraso,
+        "data_vencimento": (datetime.utcnow() - timedelta(days=90)).strftime(_ISO),
+    }, headers=auth_headers)
+    assert vencida.status_code == 200, vencida.text
+    e_mensalidade(db, vencida.json()["id_titulo"])
+    db.query(Associado).filter(Associado.id_associado == saiu).update({"status_arrolamento": "Desligado"})
+    db.commit()
+    assert [valor_para(i) for i in (em_dia, em_atraso, saiu)] == [50, 100, 100]

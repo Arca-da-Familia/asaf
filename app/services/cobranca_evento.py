@@ -22,7 +22,7 @@ from app.services import precos_evento
 from app.services import reembolso_cancelamento
 from app.services import status_do_evento as servico_status_do_evento
 from app.services import vagas as servico_vagas
-from app.services.categoria_associado import recalcular_categoria_associado
+from app.services.categoria_associado import ATIVO_INADIMPLENTE, calcular_categoria, recalcular_categoria_associado
 from app.services.formato import reais
 
 CONTEXTO_EVENTO = "Evento"
@@ -33,6 +33,12 @@ def _associado_da_pessoa(db: Session, id_pessoa: int) -> Optional[Associado]:
     return db.query(Associado).filter(Associado.id_pessoa == id_pessoa).first()
 
 
+def _tem_preco_de_associado(db: Session, id_pessoa: int) -> bool:
+    """Quem saiu e quem está em atraso pagam como a comunidade externa (decisão do Presidente, 30/12/2026). A vaga (cota) continua a de associado."""
+    associado = _associado_da_pessoa(db, id_pessoa)
+    return associado is not None and associado.status_arrolamento != "Desligado" and calcular_categoria(db, associado.id_associado) != ATIVO_INADIMPLENTE
+
+
 def calcular_valor_inscricao(
     db: Session, *, evento: Evento, id_pessoa: int, categoria_preco: Optional[str] = None,
     codigo_cupom: Optional[str] = None, pelo_site: bool = False,
@@ -41,6 +47,8 @@ def calcular_valor_inscricao(
         return {"valor_final": Decimal("0"), "categoria": None, "cupom": None, "percentual_isencao": Decimal("0")}
 
     categoria = categoria_preco or servico_vagas.categoria_da_inscricao(db, id_pessoa=id_pessoa, pelo_site=pelo_site)
+    if categoria == servico_vagas.CATEGORIA_ASSOCIADO and not _tem_preco_de_associado(db, id_pessoa):
+        categoria = servico_vagas.CATEGORIA_COMUNIDADE_EXTERNA
     valor = precos_evento.valor_vigente_evento(db, id_evento=evento.id_evento, categoria=categoria)
     if valor is None:
         valor = evento.valor_base
