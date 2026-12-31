@@ -2065,7 +2065,7 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
   let avisoDaBaixaMaior = ''
   let auditoriaDosCreditosAntes = 0
 
-  test('lançar títulos pela tela: campos vazios e conta do tipo errado são recusados; o devedor com título vencido há mais de 30 dias vira Inadimplente', async ({
+  test('lançar títulos pela tela: campos vazios e conta do tipo errado são recusados; a conta avulsa vencida há mais de 30 dias não deixa ninguém inadimplente (só a mensalidade)', async ({
     page,
   }, info) => {
     test.setTimeout(480_000)
@@ -2183,14 +2183,15 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
       cartaoDeTitulo(page, D.t4),
     )
 
-    // inadimplência: o título vencido há mais de 30 dias muda a situação do devedor; o pagador (títulos a vencer) continua em dia
+    // inadimplência: só a mensalidade em atraso muda a situação (decisão do Presidente, 30/12/2026); a conta avulsa vencida há mais de 30 dias se
+    // cobra, mas o devedor continua em dia, como o pagador (títulos a vencer)
     await page.goto('/associados')
     await page.getByLabel('Filtrar').fill(a.devedor.nome)
     const linhaDoDevedor = page
       .getByRole('row')
       .filter({ hasText: a.devedor.nome })
-    await expect(linhaDoDevedor).toContainText('Ativo - Inadimplente')
-    await ver(page, info, 'devedor com titulo vencido: Ativo - Inadimplente')
+    await expect(linhaDoDevedor).toContainText('Ativo - Em Dia')
+    await ver(page, info, 'devedor com conta avulsa vencida: Ativo - Em Dia')
     await page.getByLabel('Filtrar').fill(a.pagador.nome)
     await expect(
       page.getByRole('row').filter({ hasText: a.pagador.nome }),
@@ -2584,7 +2585,7 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
     expect(vigia.problemas()).toEqual([])
   })
 
-  test('negociação de dívida: seleção e total ao centavo, recusas, 3 parcelas de R$ 50,17 / 50,17 / 50,16, refazer o que já foi renegociado é recusado, o devedor volta a Em Dia e a Auditoria registra tudo', async ({
+  test('negociação de dívida: seleção e total ao centavo, recusas, 3 parcelas de R$ 50,17 / 50,17 / 50,16, refazer o que já foi renegociado é recusado, o devedor segue Em Dia e a Auditoria registra tudo', async ({
     page,
   }, info) => {
     test.setTimeout(480_000)
@@ -2766,7 +2767,7 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
       ),
     )
 
-    // sem título vencido pendente, o devedor volta a Em Dia
+    // sem título vencido pendente, o devedor segue Em Dia
     await page.goto('/associados')
     await page.getByLabel('Filtrar').fill(a.devedor.nome)
     await expect(
@@ -3384,7 +3385,9 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
   const BANCO = `Banco da conciliação de teste do robô ${ETIQUETA}`
   const vencimento = diaEmBelem(2)
   const competenciaAtual = competenciaDaqui(0)
-  const competenciaEncerrada = competenciaDaqui(-1)
+  const mesPassado = competenciaDaqui(-1)
+  // o mês passado só fecha a partir do dia combinado deste mês; o anterior a ele já fecha em qualquer dia
+  const competenciaEncerrada = competenciaDaqui(-2)
   let conta: Conta | undefined
   let idContaFinanceira = 0
   let idTitulo = 0
@@ -3633,7 +3636,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     expect(vigia.problemas()).toEqual([])
   })
 
-  test('a baixa que o extrato sugere, na conta de banco do teste, com competência no 1º dia do mês: o saldo da Conta Financeira passa a R$ 321,09 e o razão mostra a competência', async ({
+  test('a baixa que o extrato sugere, na conta de banco do teste, com competência no 1º dia de um mês que já pode ser fechado: o saldo da Conta Financeira passa a R$ 321,09 e o razão mostra a competência', async ({
     page,
   }, info) => {
     test.setTimeout(420_000)
@@ -3644,7 +3647,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     await page.goto('/financeiro/titulos?periodo=todos')
     const cartao = cartaoDeTitulo(page, DESCRICAO)
     await expect(cartao).toBeVisible()
-    const primeiroDoMes = `${competenciaAtual}-01`
+    const primeiroDoMes = `${competenciaEncerrada}-01`
     const baixa = await baixarPelaTela(
       page,
       cartao,
@@ -3673,11 +3676,9 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     await expect(razao).toContainText(
       `Crédito ${CONTA_RECEITA} ${reais(CENTAVOS)}`,
     )
-    if (new Date().toISOString().slice(0, 10) !== `${competenciaAtual}-01`) {
-      await expect(razao).toContainText(
-        `Competência: ${brDaCompetencia(competenciaAtual, 1)}`,
-      )
-    }
+    await expect(razao).toContainText(
+      `Competência: ${brDaCompetencia(competenciaEncerrada, 1)}`,
+    )
     await verNaTela(
       page,
       info,
@@ -3713,13 +3714,12 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const saldoDoExtrato = form.getByPlaceholder('Saldo do extrato (R$)')
     const alerta = (texto: string) =>
       form.getByRole('alert').filter({ hasText: texto })
-    // a tela propõe o último mês encerrado; no mês corrente (o dos lançamentos desta rodada) ela pergunta antes, dizendo o que trava
-    await expect(competencia).toHaveValue(competenciaEncerrada)
-    const janela = page.getByRole('alertdialog')
-    const fecharMesCorrente = async () => {
-      await fechar.click()
-      await janela.getByRole('button', { name: 'Fechar mesmo assim' }).click()
-    }
+    // a tela propõe o último mês encerrado e diz a partir de quando ele fecha; o que ainda corre, o servidor recusa
+    await expect(secao).toContainText(
+      /O mês só se fecha a partir do dia \d+ do mês seguinte/,
+    )
+    await expect(competencia).toHaveValue(mesPassado)
+    await competencia.fill(competenciaEncerrada)
 
     // recusa 1: sem conta financeira; recusa 2: competência fora do formato
     await fechar.click()
@@ -3738,19 +3738,24 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
       contaDoBanco.descricao,
     )
 
-    await fechar.click()
-    await expect(janela).toContainText(contaDoBanco.descricao)
-    await expect(janela).toContainText('não dá para reabrir o mês')
-    await ver(page, info, 'fechar o mes corrente: a tela pergunta antes')
-    await janela.getByRole('button', { name: 'Cancelar' }).click()
-    await expect(janela).toHaveCount(0)
+    const corrente = await disparar(
+      page,
+      chamada('POST', '/api/fechamentos-mensais/'),
+      () => fechar.click(),
+    )
+    expect(corrente.status, resumo(corrente)).toBe(400)
+    await expect(
+      alerta(`A competência ${competenciaAtual} ainda não acabou`),
+    ).toHaveCount(1)
+    await ver(page, info, 'fechar o mes corrente: recusado')
+    await competencia.fill(competenciaEncerrada)
 
     // recusa 3: o extrato diz R$ 300,00 e o sistema tem R$ 321,09 (diferença de R$ 21,09)
     await saldoDoExtrato.fill('300.00')
     const abaixo = await disparar(
       page,
       chamada('POST', '/api/fechamentos-mensais/'),
-      fecharMesCorrente,
+      () => fechar.click(),
     )
     expect(abaixo.status, resumo(abaixo)).toBe(400)
     await expect(
@@ -3770,7 +3775,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const acima = await disparar(
       page,
       chamada('POST', '/api/fechamentos-mensais/'),
-      fecharMesCorrente,
+      () => fechar.click(),
     )
     expect(acima.status, resumo(acima)).toBe(400)
     await expect(
@@ -3780,7 +3785,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     ).toHaveCount(1)
     await expect(
       secao.getByText(
-        `${competenciaAtual} — conta financeira #${idContaFinanceira}`,
+        `${competenciaEncerrada} — conta financeira #${idContaFinanceira}`,
       ),
     ).toHaveCount(0)
 
@@ -3789,7 +3794,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const certo = await disparar(
       page,
       chamada('POST', '/api/fechamentos-mensais/'),
-      fecharMesCorrente,
+      () => fechar.click(),
     )
     exigirOk(certo, 'fechar o mês com o saldo exato')
     const fechamento = dadosDe<{
@@ -3801,7 +3806,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     expect(Math.round(fechamento.saldo_sistema * 100)).toBe(CENTAVOS)
     expect(Math.round(fechamento.divergencia * 100)).toBe(0)
     const linha = secao.locator('div.rounded-md.border').filter({
-      hasText: `${competenciaAtual} — conta financeira #${idContaFinanceira}`,
+      hasText: `${competenciaEncerrada} — conta financeira #${idContaFinanceira}`,
     })
     await expect(linha).toHaveCount(1)
     await expect(linha).toContainText(`conferido, divergência ${reais(0)}`)
@@ -3811,12 +3816,12 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const denovo = await disparar(
       page,
       chamada('POST', '/api/fechamentos-mensais/'),
-      fecharMesCorrente,
+      () => fechar.click(),
     )
     expect(denovo.status, resumo(denovo)).toBe(400)
     await expect(
       form.getByRole('alert').filter({
-        hasText: `A competência ${competenciaAtual} desta conta financeira já está fechada.`,
+        hasText: `A competência ${competenciaEncerrada} desta conta financeira já está fechada.`,
       }),
     ).toHaveCount(1)
     await expect(linha).toHaveCount(1)

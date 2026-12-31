@@ -96,7 +96,14 @@ export type AcaoPortariaPayload = {
   codigo?: string
   token_carteirinha?: string
   id_sessao?: number
+  liberacao?: LiberacaoDaEntrada
 }
+
+/** Quem não pagou a inscrição: a equipe liberou, ou o aparelho registrou a entrada sem internet (a pessoa já passou). */
+export type LiberacaoDaEntrada = 'equipe' | 'sem_conexao'
+
+/** O que o servidor responde quando a inscrição não foi paga e ninguém liberou a entrada. */
+export const STATUS_FALTA_PAGAR = 402
 
 export type CheckinPortariaResultado = {
   mensagem: string
@@ -104,6 +111,7 @@ export type CheckinPortariaResultado = {
   contexto_tipo: string
   id_contexto: number
   hora_entrada: string
+  falta_pagar: boolean
 }
 
 export function registrarCheckin(

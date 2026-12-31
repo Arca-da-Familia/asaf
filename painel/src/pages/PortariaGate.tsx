@@ -24,6 +24,7 @@ import {
 import {
   enfileirarCheckin,
   enfileirarCheckout,
+  mascararCredencial,
   reenviarItemComErro,
   useFilaPortaria,
   type ItemFilaPortaria,
@@ -181,11 +182,13 @@ function CartaoConfirmacao({
   item,
   onCheckout,
   onTentarNovamente,
+  onLiberar,
   enviando,
 }: {
   item: ItemFilaPortaria
   onCheckout: (item: ItemFilaPortaria) => void
   onTentarNovamente: (item: ItemFilaPortaria) => void
+  onLiberar: (item: ItemFilaPortaria) => void
   enviando: boolean
 }) {
   const rotuloStatus =
@@ -222,6 +225,22 @@ function CartaoConfirmacao({
         {valorLido && ` · ${valorLido}`}
       </p>
       <p className="mt-1">{rotuloStatus}</p>
+      {item.falta_pagar && item.status === 'sincronizado' && (
+        <p className="mt-1 font-medium">
+          Entrou sem pagar a inscrição: encaminhe a pessoa à tesouraria.
+        </p>
+      )}
+      {item.falta_pagar && item.status === 'erro' && (
+        <Button
+          type="button"
+          size="sm"
+          className="mt-2"
+          disabled={enviando}
+          onClick={() => onLiberar(item)}
+        >
+          Liberar a entrada
+        </Button>
+      )}
       {soOFimDaCredencial(item) && (
         <p className="mt-2 text-muted-foreground">
           {item.status === 'erro'
@@ -245,18 +264,20 @@ function CartaoConfirmacao({
             Registrar check-out desta pessoa
           </Button>
         )}
-      {item.status === 'erro' && !soOFimDaCredencial(item) && (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="mt-2"
-          disabled={enviando}
-          onClick={() => onTentarNovamente(item)}
-        >
-          Tentar novamente
-        </Button>
-      )}
+      {item.status === 'erro' &&
+        !item.falta_pagar &&
+        !soOFimDaCredencial(item) && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="mt-2"
+            disabled={enviando}
+            onClick={() => onTentarNovamente(item)}
+          >
+            Tentar novamente
+          </Button>
+        )}
     </div>
   )
 }
@@ -311,6 +332,11 @@ function PortariaGateConteudo({ token }: { token: string }) {
   const [erroEnvio, setErroEnvio] = useState<string | null>(null)
   const [chaveUltimaAcao, setChaveUltimaAcao] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
+  // a credencial recusada por falta de pagamento que a equipe liberou: o aparelho só guarda o fim do código, então o QR é lido de novo, e a liberação
+  // vale só para ele
+  const [credencialLiberada, setCredencialLiberada] = useState<string | null>(
+    null,
+  )
 
   const registrar = useCallback(
     async (acaoParaEnviar: AcaoSelecionada, valorLido: string) => {
@@ -323,6 +349,13 @@ function PortariaGateConteudo({ token }: { token: string }) {
           metodo === 'codigo'
             ? { metodo: 'codigo', codigo: texto.toUpperCase() }
             : { metodo: 'carteirinha', token_carteirinha: texto }
+        if (
+          acaoParaEnviar === 'checkin' &&
+          payload.token_carteirinha &&
+          mascararCredencial(payload.token_carteirinha) === credencialLiberada
+        )
+          payload.liberacao = 'equipe'
+        setCredencialLiberada(null)
         const item =
           acaoParaEnviar === 'checkin'
             ? await enfileirarCheckin(token, payload)
@@ -336,8 +369,27 @@ function PortariaGateConteudo({ token }: { token: string }) {
         setEnviando(false)
       }
     },
-    [metodo, token],
+    [metodo, token, credencialLiberada],
   )
+
+  const liberarEntrada = useCallback(async (item: ItemFilaPortaria) => {
+    if (soOFimDaCredencial(item)) {
+      setAcao('checkin')
+      setMetodo('carteirinha')
+      setCredencialLiberada(item.payload.token_carteirinha ?? null)
+      inputRef.current?.focus()
+      return
+    }
+    setErroEnvio(null)
+    setEnviando(true)
+    try {
+      await reenviarItemComErro(item.chave_idempotencia, 'equipe')
+    } catch (erro) {
+      setErroEnvio(mensagemDeErro(erro))
+    } finally {
+      setEnviando(false)
+    }
+  }, [])
 
   const registrarCheckoutDoItem = useCallback(
     async (item: ItemFilaPortaria) => {
@@ -544,6 +596,11 @@ function PortariaGateConteudo({ token }: { token: string }) {
                 : 'Registrar check-out'}
           </Button>
 
+          {credencialLiberada && (
+            <p role="status" className="text-sm font-medium">
+              Entrada liberada: leia o QR da credencial de novo.
+            </p>
+          )}
           {erroEnvio && (
             <p
               role="alert"
@@ -597,6 +654,7 @@ function PortariaGateConteudo({ token }: { token: string }) {
           item={itemUltimaAcao}
           onCheckout={(item) => void registrarCheckoutDoItem(item)}
           onTentarNovamente={(item) => void tentarNovamente(item)}
+          onLiberar={(item) => void liberarEntrada(item)}
           enviando={enviando}
         />
       )}

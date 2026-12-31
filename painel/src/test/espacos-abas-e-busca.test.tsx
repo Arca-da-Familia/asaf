@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { axe } from 'jest-axe'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -21,6 +21,8 @@ const api = vi.hoisted(() => ({
   listarOpcoesCatalogo: vi.fn(),
   listarPlanoContas: vi.fn(),
   listarAssociados: vi.fn(),
+  listarReservasEspacoPagina: vi.fn(),
+  cancelarReserva: vi.fn(),
 }))
 vi.mock('@/lib/api', async (original) => ({
   ...(await original<typeof import('@/lib/api')>()),
@@ -132,5 +134,52 @@ describe('Reserva de Espaço em abas, com a lista em páginas', () => {
     const { container } = renderizar(<EspacosPage />, '/reserva-espaco')
     await screen.findByText('Auditório Central')
     expect(await axe(container)).toHaveNoViolations()
+  })
+
+  it('o cancelamento da ASAF pergunta antes, manda que foi ela e mostra o que a tesouraria precisa tratar', async () => {
+    const user = userEvent.setup()
+    api.listarReservasEspacoPagina.mockResolvedValue({
+      itens: [
+        {
+          id_reserva: 9,
+          id_espaco: 1,
+          data_hora_inicio: '2027-02-10T18:00:00',
+          data_hora_fim: '2027-02-10T20:00:00',
+          finalidade: 'Reunião de família',
+          status: 'CONFIRMADA',
+          id_titulo_cobranca: 40,
+        },
+      ],
+      total: 1,
+    })
+    api.cancelarReserva.mockResolvedValue({
+      reembolso: null,
+      taxa: null,
+      aviso: 'A cobrança desta reserva foi negociada junto com outras dívidas.',
+    })
+    renderizar(<EspacosPage />, '/reserva-espaco')
+    await screen.findByText('Auditório Central')
+    await user.click(itens()[0]!)
+    await user.click(
+      await screen.findByRole('button', { name: 'Cancelamento da ASAF' }),
+    )
+    const janela = await screen.findByRole('alertdialog')
+    expect(janela).toHaveTextContent('recebe de volta tudo o que já pagou')
+    expect(api.cancelarReserva).not.toHaveBeenCalled()
+    await user.type(screen.getByLabelText('Motivo'), 'A sala alagou')
+    await user.click(
+      screen.getByRole('button', { name: 'Cancelar e devolver tudo' }),
+    )
+    await waitFor(() =>
+      expect(api.cancelarReserva).toHaveBeenCalledWith(
+        9,
+        'A sala alagou',
+        true,
+      ),
+    )
+    expect(
+      await screen.findByText(/negociada junto com outras dívidas/),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 })

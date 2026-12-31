@@ -31,7 +31,7 @@ from app.schemas.core import (
     ValoresCampoDefinir,
 )
 from app.security import exigir_permissao, get_current_user, nivel_efetivo_id, usuario_tem_permissao
-from app.services import reembolso_cancelamento
+from app.services import fechamento, reembolso_cancelamento
 
 router = APIRouter()
 
@@ -769,6 +769,8 @@ def _validar_valor_configuracao(config: ConfiguracaoInstitucional, valor: Option
         if percentual is None:
             raise HTTPException(status_code=422, detail="O percentual de devolução precisa ser um número de 0 a 100 (por exemplo, 50 ou 50,5).")
         return f"{percentual.normalize():f}"  # sempre com ponto e sem zeros à toa: é o que o campo de número da tela sabe mostrar
+    if config.chave_configuracao == fechamento.CHAVE_DO_DIA and fechamento.ler_dia(valor) is None:
+        raise HTTPException(status_code=422, detail="O dia precisa ser um número inteiro de 1 a 28.")
     if config.tipo == "numero":
         try:
             float(valor)

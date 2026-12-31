@@ -4,6 +4,7 @@ cadastro, consulta de CEP e carteirinha digital (QR assinado, verificação púb
 import random
 import uuid
 
+from tests.apoio_mensalidade import e_mensalidade
 from tests.test_pessoas import _cpf_unico
 from tests.apoio_auth import cabecalho_admin
 
@@ -52,7 +53,7 @@ def test_status_arrolamento_nao_e_mais_editavel_no_schema(client, auth_headers):
     assert calculada["status_arrolamento_materializado"] == "Ativo - Em Dia"
 
 
-def test_categoria_calculada_fica_inadimplente_apos_titulo_vencido_e_volta_ao_pagar(client, auth_headers, exercicio_financeiro_aberto):
+def test_categoria_calculada_fica_inadimplente_apos_titulo_vencido_e_volta_ao_pagar(client, auth_headers, db, exercicio_financeiro_aberto):
     associado = _criar_associado(client).json()
     id_associado = associado["id_associado"]
 
@@ -76,6 +77,7 @@ def test_categoria_calculada_fica_inadimplente_apos_titulo_vencido_e_volta_ao_pa
         },
         headers=auth_headers,
     ).json()
+    e_mensalidade(db, titulo["id_titulo"])
 
     calculada = client.get(f"/api/associados/{id_associado}/categoria-calculada", headers=cabecalho_admin(client)).json()
     assert calculada["status_arrolamento_materializado"] == "Ativo - Inadimplente"

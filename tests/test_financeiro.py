@@ -203,9 +203,20 @@ def test_com_dois_exercicios_abertos_nao_abre_mais_um(client, auth_headers, exer
     assert r.status_code == 400
 
 
+def test_o_ano_so_se_fecha_depois_de_acabar(client, auth_headers, db, exercicio_financeiro_aberto):
+    """Decisão do Presidente (30/12/2026): enquanto o ano corre, o exercício dele não se fecha."""
+    atual = next(e for e in client.get("/api/exercicios/", headers=auth_headers).json() if e["ano"] == exercicio_financeiro_aberto)
+    r = client.post(f"/api/exercicios/{atual['id_exercicio']}/fechar", headers=auth_headers)
+    situacao = db.query(Exercicio.status).filter(Exercicio.id_exercicio == atual["id_exercicio"]).scalar()
+    db.query(Exercicio).filter(Exercicio.id_exercicio == atual["id_exercicio"]).update({"status": "Aberto"})
+    db.commit()
+    assert r.status_code == 400 and "ainda não acabou" in r.json()["detail"], r.text
+    assert situacao == "Aberto"
+
+
 def test_exercicio_fechado_bloqueia_lancamento_novo(client, auth_headers, db, exercicio_financeiro_aberto):
     exercicios = client.get("/api/exercicios/", headers=auth_headers).json()
-    aberto = next(e for e in exercicios if e["ano"] == exercicio_financeiro_aberto)
+    aberto = next(e for e in exercicios if e["ano"] == exercicio_financeiro_aberto - 1)
 
     conta_despesa = _criar_conta(client, auth_headers, "4.1.9002", "Despesa Teste Exercicio Fechado", tipo="Despesa")
     conta_caixa = _criar_conta(client, auth_headers, "1.1.9003", "Caixa Teste Exercicio Fechado", tipo="Ativo")
@@ -221,7 +232,7 @@ def test_exercicio_fechado_bloqueia_lancamento_novo(client, auth_headers, db, ex
     try:
         r = client.post("/baixar-titulo/", json={
             "id_titulo": titulo["id_titulo"], "valor_pago": 50, "forma_pagamento": "Pix",
-            "id_conta_contabil_contrapartida": conta_caixa,
+            "id_conta_contabil_contrapartida": conta_caixa, "data_competencia": f"{aberto['ano']}-12-30T00:00:00",
         }, headers=auth_headers)
         assert r.status_code == 400
         assert "exercício" in r.json()["detail"].lower()
@@ -230,7 +241,7 @@ def test_exercicio_fechado_bloqueia_lancamento_novo(client, auth_headers, db, ex
         r = client.post(f"/api/exercicios/{aberto['id_exercicio']}/fechar", headers=auth_headers)
         assert r.status_code == 400
     finally:
-        # reabre direto no banco (nenhuma rota reabre): os outros testes da suíte lançam no ano de hoje.
+        # reabre direto no banco (nenhuma rota reabre): os outros testes da suíte lançam no ano anterior.
         db.query(Exercicio).filter(Exercicio.id_exercicio == aberto["id_exercicio"]).update({"status": "Aberto"})
         db.commit()
 

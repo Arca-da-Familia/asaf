@@ -206,7 +206,7 @@ function FormularioPlano({
               {...form.register('cobranca_por_nucleo_familiar')}
             />
             Cobrança por família (dependente cadastrado não recebe cobrança
-            própria)
+            própria; no casal em que os dois são associados, cada um paga a sua)
           </label>
           <div className="flex gap-2 sm:col-span-3">
             <Button type="submit" size="sm" disabled={criar.isPending}>

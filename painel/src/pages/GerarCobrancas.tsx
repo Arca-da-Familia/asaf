@@ -13,6 +13,7 @@ import {
   listarPlanosContribuicao,
   type PrevisaoCobranca,
 } from '@/lib/api'
+import { isoParaDataBr } from '@/lib/datas'
 import { nomeDoMes } from '@/lib/meses'
 import { gerarCobrancaBlocoSchema, gerarCobrancasSchema } from '@/lib/schemas'
 
@@ -251,6 +252,10 @@ export function GerarCobrancasPage() {
                 {formatarReais(previa.valor_total)}
               </li>
               <li>
+                a cobrança gerada depois do dia do plano vence 10 dias depois de
+                gerada
+              </li>
+              <li>
                 {previa.total_ja_existentes} já existente(s) para esta
                 competência (não serão duplicadas)
               </li>
@@ -290,7 +295,8 @@ export function GerarCobrancasPage() {
                           {d.meses < d.meses_do_periodo &&
                             ` (proporcional: ${d.meses} de ${d.meses_do_periodo} meses)`}
                         </span>
-                      )}
+                      )}{' '}
+                      · vence em {isoParaDataBr(d.data_vencimento.slice(0, 10))}
                     </span>
                     <span>{formatarReais(d.valor)}</span>
                   </div>

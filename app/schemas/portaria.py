@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, field_validator
 
@@ -9,6 +9,7 @@ class TokenPortariaCriar(BaseModel):
 
 
 class CheckinPortariaCriar(BaseModel):
+    liberacao: Optional[Literal["equipe", "sem_conexao"]] = None  # quem não pagou: a equipe liberou, ou o aparelho registrou sem internet
     chave_idempotencia: str
     metodo: str  # "codigo" | "carteirinha"
     codigo: Optional[str] = None

@@ -8,9 +8,11 @@ import pytest
 from fastapi import HTTPException
 
 from app.auditoria import registrar_auditoria as auditoria_de_verdade
+from app.config_cache import invalidar_cache_configuracao
+from app.models.core import ConfiguracaoInstitucional
 from app.models.financeiro import CreditoAssociado, LancamentoContabil, TituloFinanceiro
 from app.routers import financeiro
-from app.services import contabilidade
+from app.services import contabilidade, fechamento
 from tests.test_antifraude import _criar_conta
 from tests.test_registrar_saida import _ROTA, _pedido, _preparo
 from tests.test_situacao import _criar_associado
@@ -74,10 +76,61 @@ def test_o_estorno_de_lancamento_do_mes_fechado_entra_hoje_e_o_mes_fica_como_foi
     assert banco["fechar"](f"{banco['ano']}-07", 100).status_code == 200, "junho e julho continuam com os 100 do extrato"
 
 
-def test_mes_que_ainda_nao_comecou_nao_se_fecha(db, banco):
-    hoje = contabilidade.data_de_competencia(db)
-    r = banco["fechar"](f"{hoje.year + (hoje.month == 12)}-{hoje.month % 12 + 1:02d}", 100)
-    assert r.status_code == 400 and "ainda não começou" in r.json()["detail"]
+def _no_dia(monkeypatch, *quando):
+    monkeypatch.setattr(fechamento, "data_de_competencia", lambda _db: datetime(*quando))
+
+
+def _dia_de_fechar(db, valor):
+    config = db.query(ConfiguracaoInstitucional).filter(ConfiguracaoInstitucional.chave_configuracao == fechamento.CHAVE_DO_DIA).one()
+    config.valor_configuracao = valor
+    db.commit()
+    invalidar_cache_configuracao(fechamento.CHAVE_DO_DIA)
+
+
+@pytest.fixture
+def dia_de_fechar(db):
+    yield lambda valor: _dia_de_fechar(db, valor)
+    db.rollback()
+    _dia_de_fechar(db, "15")
+
+
+def test_o_mes_so_se_fecha_a_partir_do_dia_combinado_do_mes_seguinte(client, auth_headers, banco, monkeypatch, dia_de_fechar):
+    """Fechar não tem volta: enquanto o Presidente não escolhe o critério, há tempo para as notas atrasadas (padrão: até o dia 15)."""
+    ano = banco["ano"]
+    for hoje, competencia, a_partir in (((ano, 9, 1), "08", f"15/09/{ano}"), ((ano, 9, 14, 23, 59), "08", f"15/09/{ano}"), ((ano + 1, 1, 14), "12", f"15/01/{ano + 1}")):
+        _no_dia(monkeypatch, *hoje)
+        r = banco["fechar"](f"{ano}-{competencia}", 100)
+        assert r.status_code == 400 and f"a partir de {a_partir}" in r.json()["detail"], (hoje, r.text)
+        assert client.get("/api/fechamentos-mensais/prazo", headers=auth_headers).json() == {"dia": 15}
+    _no_dia(monkeypatch, ano, 9, 1)
+    assert banco["fechar"](f"{ano}-07", 100).status_code == 200, "o mês de antes já passou do dia"
+    _no_dia(monkeypatch, ano, 9, 15)
+    assert banco["fechar"](f"{ano}-08", 100).status_code == 200
+
+    dia_de_fechar("5")
+    _no_dia(monkeypatch, ano, 10, 5)
+    assert client.get("/api/fechamentos-mensais/prazo", headers=auth_headers).json() == {"dia": 5}
+    assert banco["fechar"](f"{ano}-09", 100).status_code == 200
+    dia_de_fechar("trinta")  # um valor que não serve não abre a porta: vale o padrão
+    _no_dia(monkeypatch, ano, 11, 14)
+    assert banco["fechar"](f"{ano}-10", 100).status_code == 400
+
+
+def test_o_dia_de_fechar_o_mes_e_de_1_a_28(client, auth_headers, dia_de_fechar):
+    rota = f"/api/configuracoes/{fechamento.CHAVE_DO_DIA}"
+    for valor in ("0", "29", "-3", "7.5", "quinze"):
+        r = client.put(rota, json={"valor": valor}, headers=auth_headers)
+        assert r.status_code == 422 and "1 a 28" in r.json()["detail"], (valor, r.text)
+    assert client.put(rota, json={"valor": "10"}, headers=auth_headers).json()["valor"] == "10"
+
+
+def test_mes_so_se_fecha_depois_de_acabar(db, banco, monkeypatch):
+    """Decisão do Presidente (30/12/2026): nem o mês que não começou nem o que está correndo."""
+    ano = banco["ano"]
+    for hoje, competencia in ((datetime(ano, 8, 31, 23, 59), f"{ano}-08"), (datetime(ano, 8, 31, 23, 59), f"{ano}-09"), (datetime(ano, 12, 31, 12), f"{ano}-12")):
+        monkeypatch.setattr(fechamento, "data_de_competencia", lambda _db, hoje=hoje: hoje)
+        r = banco["fechar"](competencia, 100)
+        assert r.status_code == 400 and "ainda não acabou" in r.json()["detail"], (hoje, competencia, r.text)
 
 
 # ------------------------------------------------------------------ a saída registrada

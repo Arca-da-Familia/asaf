@@ -36,12 +36,15 @@ const HOJE = new Intl.DateTimeFormat('en-CA', {
 }).format(new Date())
 const MES = HOJE.slice(0, 7)
 const br = (dia: string) => dia.split('-').reverse().join('/')
-const MES_PASSADO = (() => {
-  const [ano, mes] = MES.split('-').map(Number) as [number, number]
-  return mes === 1
-    ? `${ano - 1}-12`
-    : `${ano}-${String(mes - 1).padStart(2, '0')}`
-})()
+const mesAntes = (quantos: number) =>
+  new Date(
+    Date.UTC(Number(MES.slice(0, 4)), Number(MES.slice(5)) - 1 - quantos),
+  )
+    .toISOString()
+    .slice(0, 7)
+const MES_PASSADO = mesAntes(1)
+// o mês passado só fecha a partir do dia combinado deste mês; o anterior a ele já fecha em qualquer dia
+const MES_FECHAVEL = mesAntes(2)
 
 let idConta = 0
 
@@ -71,7 +74,7 @@ test('saldo inicial: recusa valor negativo, confere antes de gravar, corrige por
   await entrar(page, 'presidente')
   const autorizacao = await autorizacaoDaSessao(page, '/financeiro')
   const cab = { headers: { Authorization: autorizacao } }
-  await garantirExercicio(page, autorizacao, Number(HOJE.slice(0, 4)))
+  await garantirExercicio(page, autorizacao, Number(MES_FECHAVEL.slice(0, 4)))
   // preparo pela API: as telas do plano de contas e da conta financeira são do roteiro v5.4e-01
   const criarConta = async (sufixo: string, nome: string, tipo: string) => {
     const r = await page.request.post(`${API_HML}/plano-contas/`, {
@@ -106,7 +109,9 @@ test('saldo inicial: recusa valor negativo, confere antes de gravar, corrige por
   const lancar = async (valor: string) => {
     await lancarNaTela.click()
     await janela.getByLabel('Saldo inicial (R$)').fill(valor)
-    await janela.getByLabel('Data de início dos lançamentos').fill(`${MES}-01`)
+    await janela
+      .getByLabel('Data de início dos lançamentos')
+      .fill(`${MES_FECHAVEL}-01`)
     await janela
       .getByLabel('Conta de patrimônio')
       .selectOption(String(patrimonio))
@@ -123,7 +128,9 @@ test('saldo inicial: recusa valor negativo, confere antes de gravar, corrige por
 
   await lancar('125,40')
   await expect(janela.getByText('Confira antes de lançar')).toBeVisible()
-  await expect(janela).toContainText(`01/${MES.slice(5)}/${MES.slice(0, 4)}`)
+  await expect(janela).toContainText(
+    `01/${MES_FECHAVEL.slice(5)}/${MES_FECHAVEL.slice(0, 4)}`,
+  )
   await ver(page, info, 'saldo inicial: a conferencia antes de gravar')
   await janela.getByRole('button', { name: 'Lançar saldo inicial' }).click()
   await expect(page.getByText(/Saldo inicial: R\$\s125,40/)).toBeVisible()
@@ -136,7 +143,7 @@ test('saldo inicial: recusa valor negativo, confere antes de gravar, corrige por
       ...cab,
       data: {
         valor: '1.00',
-        data: `${MES}-01`,
+        data: `${MES_FECHAVEL}-01`,
         id_conta_patrimonio: patrimonio,
         origem: 'Repetido',
       },
@@ -160,7 +167,7 @@ test('saldo inicial: recusa valor negativo, confere antes de gravar, corrige por
 
   // não é receita nem despesa, e o mês da conta fecha com o extrato
   const relatorio = await page.request.get(
-    `${API_HML}/api/relatorios/receitas-despesas?data_inicio=${MES}-01&data_fim=${HOJE}`,
+    `${API_HML}/api/relatorios/receitas-despesas?data_inicio=${MES_FECHAVEL}-01&data_fim=${HOJE}`,
     cab,
   )
   expect(relatorio.status()).toBe(200)
@@ -170,7 +177,7 @@ test('saldo inicial: recusa valor negativo, confere antes de gravar, corrige por
     .locator('section')
     .filter({ has: page.getByRole('heading', { name: 'Fechamento mensal' }) })
     .locator('form')
-  await form.getByPlaceholder('AAAA-MM').fill(MES)
+  await form.getByPlaceholder('AAAA-MM').fill(MES_FECHAVEL)
   await expect(
     form.locator('option', { hasText: CONTA }),
     'a conta aparece na lista',
@@ -178,9 +185,8 @@ test('saldo inicial: recusa valor negativo, confere antes de gravar, corrige por
   await form.locator('select').selectOption(String(idConta))
   await form.getByPlaceholder('Saldo do extrato (R$)').fill('1250.40')
   await form.getByRole('button', { name: 'Fechar mês' }).click()
-  await janela.getByRole('button', { name: 'Fechar mesmo assim' }).click()
   await expect(
-    page.getByText(`${MES} — conta financeira #${idConta}`),
+    page.getByText(`${MES_FECHAVEL} — conta financeira #${idConta}`),
   ).toBeVisible()
   await ver(page, info, 'o mes fecha com o extrato', { paginaInteira: false })
   await naAuditoria(page, 'contas_financeiras', 'SALDO_INICIAL', idConta)

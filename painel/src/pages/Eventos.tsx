@@ -10,6 +10,7 @@ import {
   SeloDoStatusDoEvento,
   StatusDoEvento,
 } from '@/components/eventos/StatusDoEvento'
+import { CancelamentoDaAsaf } from '@/components/feedback/CancelamentoDaAsaf'
 import { ErroCampo, FormShell } from '@/components/forms/FormShell'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { InscreverAssociadoNoEvento } from '@/components/eventos/InscreverAssociadoNoEvento'
@@ -727,6 +728,9 @@ const STATUS_INSCRICAO = [
   'Ausente',
 ] as const
 
+// o servidor recebe "Cancelado" com a marca de que foi a ASAF: a pessoa recebe tudo de volta, sem a regra do prazo
+const CANCELADO_PELA_ASAF = 'Cancelado pela ASAF (devolve tudo)'
+
 const TRANSICOES_VALIDAS_INSCRICAO: Record<string, string[]> = {
   'Pré-inscrito': ['Confirmado', 'Lista de Espera', 'Cancelado'],
   Confirmado: ['Cancelado', 'Presente', 'Ausente'],
@@ -744,13 +748,26 @@ function LinhaInscrito({
   onErro: (mensagem: string | null) => void
 }) {
   const queryClient = useQueryClient()
-  const transicoes = TRANSICOES_VALIDAS_INSCRICAO[inscrito.status] ?? []
-  // cancelar por aqui não registra a devolução: se a pessoa já pagou, o servidor avisa quanto entrou
+  const validas = TRANSICOES_VALIDAS_INSCRICAO[inscrito.status] ?? []
+  const transicoes =
+    inscrito.id_titulo_cobranca != null && validas.includes('Cancelado')
+      ? [...validas, CANCELADO_PELA_ASAF]
+      : validas
+  // se a pessoa já pagou, cancelar pede a devolução ao Financeiro: o servidor diz quanto
   const [aviso, setAviso] = useState<string | null>(null)
 
+  const [cancelandoPelaAsaf, setCancelandoPelaAsaf] = useState(false)
+
   const alterarStatus = useMutation({
-    mutationFn: (status: string) =>
-      atualizarStatusInscricao(inscrito.id_inscricao, status),
+    mutationFn: (v: { status: string; motivoDaAsaf?: string }) =>
+      v.motivoDaAsaf === undefined
+        ? atualizarStatusInscricao(inscrito.id_inscricao, v.status)
+        : atualizarStatusInscricao(
+            inscrito.id_inscricao,
+            v.status,
+            v.motivoDaAsaf,
+          ),
+    onSettled: () => setCancelandoPelaAsaf(false),
     onSuccess: (r) => {
       onErro(null)
       setAviso(r.aviso ?? null)
@@ -789,7 +806,10 @@ function LinhaInscrito({
             value=""
             disabled={alterarStatus.isPending}
             onChange={(e) => {
-              if (e.target.value) alterarStatus.mutate(e.target.value)
+              if (e.target.value === CANCELADO_PELA_ASAF)
+                setCancelandoPelaAsaf(true)
+              else if (e.target.value)
+                alterarStatus.mutate({ status: e.target.value })
               e.target.value = ''
             }}
             className="h-8 rounded-md border border-input bg-background px-2 text-xs"
@@ -805,6 +825,17 @@ function LinhaInscrito({
           <span className="text-xs text-muted-foreground">(final)</span>
         )}
       </div>
+      {cancelandoPelaAsaf && (
+        <CancelamentoDaAsaf
+          titulo="A ASAF está cancelando esta inscrição?"
+          descricao={`Use quando quem desiste é a ASAF, e não ${inscrito.nome_pessoa ?? 'a pessoa inscrita'}: ela recebe de volta tudo o que já pagou, sem a regra do prazo, e o que faltava deixa de ser cobrado.`}
+          carregando={alterarStatus.isPending}
+          onFechar={() => setCancelandoPelaAsaf(false)}
+          onConfirmar={(motivo) =>
+            alterarStatus.mutate({ status: 'Cancelado', motivoDaAsaf: motivo })
+          }
+        />
+      )}
     </div>
   )
 }
@@ -2072,7 +2103,11 @@ function SecaoElegibilidade({ evento }: { evento: Evento }) {
                     {p.nivel === 'indisponivel'
                       ? 'Elegibilidade indisponível — evento sem carga horária nem sessões configuradas.'
                       : `${p.percentual}% de presença (mínimo exigido: ${p.limite_aplicado}%) · ${
-                          p.elegivel ? 'elegível' : 'não elegível'
+                          p.elegivel
+                            ? 'elegível'
+                            : p.pagamento_pendente
+                              ? 'falta pagar a inscrição'
+                              : 'não elegível'
                         }`}
                   </p>
                 </div>
@@ -2090,9 +2125,11 @@ function SecaoElegibilidade({ evento }: { evento: Evento }) {
                     variant="outline"
                     disabled={emitirCertificado.isPending || !p.elegivel}
                     title={
-                      !p.elegivel
-                        ? 'Pessoa não elegível ao certificado neste momento.'
-                        : undefined
+                      p.pagamento_pendente
+                        ? 'O certificado sai depois do pagamento da inscrição.'
+                        : !p.elegivel
+                          ? 'Pessoa não elegível ao certificado neste momento.'
+                          : undefined
                     }
                     onClick={() => aoEmitirCertificado(p.id_pessoa)}
                   >

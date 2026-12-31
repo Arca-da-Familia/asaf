@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { useSearchParams } from 'react-router'
 import type { PaginationState } from '@tanstack/react-table'
 
 import { DataTable, type ColunaTabela } from '@/components/data/DataTable'
@@ -12,6 +11,7 @@ import {
   type EntradaAuditoria,
 } from '@/lib/api'
 import { formatarData } from '@/lib/datas'
+import { useFiltrosDoEndereco } from '@/lib/filtros-do-endereco'
 import { porPaginaNaTela } from '@/lib/celular'
 
 const colunas: ColunaTabela<EntradaAuditoria>[] = [
@@ -64,19 +64,9 @@ const colunas: ColunaTabela<EntradaAuditoria>[] = [
 export function AuditoriaPage() {
   const [filtroUsuario, setFiltroUsuario] = useState('')
   // v9.3f: o assunto e a ação podem vir no endereço (`/auditoria?tabela=eventos&acao=STATUS_ALTERADO`), para outra tela apontar direto para eles
-  const [parametros, setParametros] = useSearchParams()
+  const [parametros, mudar] = useFiltrosDoEndereco()
   const tabela = parametros.get('tabela') ?? ''
   const acao = parametros.get('acao') ?? ''
-  function filtrar(chave: 'tabela' | 'acao', valor: string) {
-    setParametros(
-      (p) => {
-        if (valor) p.set(chave, valor)
-        else p.delete(chave)
-        return p
-      },
-      { replace: true },
-    )
-  }
   const [desde, setDesde] = useState('')
   const [ate, setAte] = useState('')
   // v9.3z2: 10 por página no celular (25 viravam 13,5 alturas de tela)
@@ -146,7 +136,7 @@ export function AuditoriaPage() {
           <select
             id="auditoria-assunto"
             value={tabela}
-            onChange={(e) => filtrar('tabela', e.target.value)}
+            onChange={(e) => mudar({ tabela: e.target.value })}
             className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
           >
             <option value="">Todos</option>
@@ -164,7 +154,7 @@ export function AuditoriaPage() {
           <select
             id="auditoria-acao"
             value={acao}
-            onChange={(e) => filtrar('acao', e.target.value)}
+            onChange={(e) => mudar({ acao: e.target.value })}
             className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
           >
             <option value="">Tudo</option>

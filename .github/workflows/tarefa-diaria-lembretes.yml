@@ -107,6 +107,11 @@ jobs:
         if: ${{ !cancelled() && env.DATABASE_URL != '' }}
         run: PYTHONPATH=. python scripts/conferir_cobranca_do_mes.py
 
+      # Decisão do Presidente (30/12/2026): a rotina que falha avisa quem precisa saber, no máximo uma vez por dia. Sem o banco à mão não há como: aí só a execução vermelha acusa.
+      - name: Avisar que a rotina falhou (sino do Financeiro e e-mail ao Presidente)
+        if: ${{ failure() && env.DATABASE_URL != '' }}
+        run: PYTHONPATH=. python scripts/avisar_falha_de_rotina.py lembretes
+
       - name: Fechar o banco para esta máquina (apaga a regra temporária)
         if: always()
         run: |

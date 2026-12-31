@@ -16,7 +16,9 @@ import {
   registrarCheckin,
   registrarCheckout,
   STATUS_FALHA_DE_REDE,
+  STATUS_FALTA_PAGAR,
   type AcaoPortariaPayload,
+  type LiberacaoDaEntrada,
   type MetodoCheckinPortaria,
 } from './api-portaria'
 
@@ -29,6 +31,7 @@ export type PayloadAcaoPortaria = {
   codigo?: string
   token_carteirinha?: string
   id_sessao?: number
+  liberacao?: LiberacaoDaEntrada
 }
 
 export type ItemFilaPortaria = {
@@ -40,6 +43,7 @@ export type ItemFilaPortaria = {
   status: StatusItemFilaPortaria
   tentativas: number
   ultimo_erro?: string
+  falta_pagar?: boolean
 }
 
 interface FilaPortariaDBSchema extends DBSchema {
@@ -162,6 +166,7 @@ function montarPayloadEnvio(item: ItemFilaPortaria): AcaoPortariaPayload {
     codigo: item.payload.codigo,
     token_carteirinha: item.payload.token_carteirinha,
     id_sessao: item.payload.id_sessao,
+    liberacao: item.payload.liberacao,
   }
 }
 
@@ -173,7 +178,11 @@ async function enviarItem(item: ItemFilaPortaria): Promise<void> {
 
   try {
     if (item.tipo === 'checkin') {
-      await registrarCheckin(item.portariaToken, montarPayloadEnvio(item))
+      const entrada = await registrarCheckin(
+        item.portariaToken,
+        montarPayloadEnvio(item),
+      )
+      item.falta_pagar = entrada.falta_pagar
     } else {
       await registrarCheckout(item.portariaToken, montarPayloadEnvio(item))
     }
@@ -200,6 +209,7 @@ async function enviarItem(item: ItemFilaPortaria): Promise<void> {
       // `reenviarItemComErro`, usado pelo botão "Tentar novamente" em PortariaGate.tsx.
       item.status = 'erro'
       item.ultimo_erro = erro.detail
+      item.falta_pagar = erro.status === STATUS_FALTA_PAGAR
       // v9.5i: o recusado também guarda só o fim do código da credencial (o inteiro abriria a página de conferência da pessoa); para tentar de
       // novo, lê-se o QR de novo
       if (item.payload.token_carteirinha)
@@ -212,6 +222,8 @@ async function enviarItem(item: ItemFilaPortaria): Promise<void> {
       // conta a mesma presença duas vezes.
       item.status = 'pendente'
       item.ultimo_erro = erro instanceof Error ? erro.message : 'Falha de rede.'
+      // sem internet, a tela já disse "registrado" e a pessoa entrou: quando o servidor receber, a falta de pagamento fica anotada, sem recusa
+      if (item.tipo === 'checkin') item.payload.liberacao ??= 'sem_conexao'
     }
   }
   await db.put(LOJA, item)
@@ -251,10 +263,12 @@ export async function sincronizarFilaPortaria(): Promise<void> {
 // itens diferentes (a automática nunca toca `erro`).
 export async function reenviarItemComErro(
   chaveIdempotencia: string,
+  liberacao?: LiberacaoDaEntrada,
 ): Promise<void> {
   const db = await getDb()
   const item = await db.get(LOJA, chaveIdempotencia)
   if (!item || item.status !== 'erro') return
+  if (liberacao) item.payload.liberacao = liberacao
   await enviarItem(item)
 }
 

@@ -12,9 +12,11 @@ import pytest
 from app.models.associados import Associado
 from app.models.core import AuditLog, ConfiguracaoInstitucional
 from app.models.financeiro import LembreteMensalidadeEnviado, PlanoDeContas, PlanoDeContribuicao, TituloFinanceiro
-from app.services import comunicacao, contas_a_pagar, lembretes, preferencias_de_comunicacao
+from app.services import comunicacao, contas_a_pagar, contribuicoes, lembretes, preferencias_de_comunicacao
+from tests.apoio_mensalidade import id_de_um_plano
 from tests.test_cobranca_periodicidade import _escolher, _gerar, _plano
 from tests.test_contribuicoes import _criar_conta
+from tests.test_correcao_cobranca import _SO_NA_ROTINA, _na_rotina
 from tests.test_lembretes import _criar_titulo_a_receber
 from tests.test_situacao import _criar_associado
 from tests.test_tarefas_pix import ler_br_code
@@ -306,16 +308,15 @@ def test_a_conta_recorrente_gera_no_dia_cadastrado_uma_vez_e_a_desativada_nao_ge
 
 def test_a_frase_da_reabilitacao_so_vai_para_quem_o_pagamento_reabilita(client, auth_headers, db, conta, caixa):
     hoje = datetime(2087, 4, 20)
-    _, ativo = _titulo(client, auth_headers, conta, hoje - timedelta(days=7))
-    _, falecido = _titulo(client, auth_headers, conta, hoje - timedelta(days=7))
-    _, suspenso = _titulo(client, auth_headers, conta, hoje - timedelta(days=7))
+    (mensalidade, ativo), (_, so_do_evento), (_, falecido), (_, suspenso) = (_titulo(client, auth_headers, conta, hoje - timedelta(days=7)) for _ in range(4))
+    db.get(TituloFinanceiro, mensalidade).id_plano_contribuicao = id_de_um_plano(db)
     r = client.post(f"/api/associados/{falecido}/desligar", json={"motivo": "FALECIMENTO", "data_efetiva": "2087-04-15"}, headers=auth_headers)
     assert r.status_code == 200, r.text
     db.get(Associado, suspenso).status_arrolamento = "Suspenso"
     db.commit()
     lembretes.rodada_de_lembretes(db, hoje=hoje)
-    corpos = {quem: [c for d, _, c in caixa if d == _email(db, quem)] for quem in (ativo, falecido, suspenso)}
-    assert ["reabilita" in c for c in corpos[ativo]] == [True]
+    corpos = {quem: [c for d, _, c in caixa if d == _email(db, quem)] for quem in (ativo, so_do_evento, falecido, suspenso)}
+    assert ["reabilita" in c for c in corpos[ativo] + corpos[so_do_evento]] == [True, False], "só a mensalidade tira direitos (decisão do Presidente, 30/12/2026)"
     assert not any("reabilita" in c for c in corpos[falecido] + corpos[suspenso])
 
 
@@ -334,6 +335,18 @@ def test_sem_a_chave_pix_a_rodada_para_com_registro_e_o_roteiro_acusa(client, au
     assert _rodar(roteiro)[0] == 0
     db.rollback()
     assert db.query(LembreteMensalidadeEnviado).filter(LembreteMensalidadeEnviado.id_titulo == id_titulo).count() == 1
+
+
+@pytest.mark.parametrize("dias", [5, 0, -7], ids=["antes", "no dia", "em atraso"])
+def test_15_o_lembrete_de_qualquer_conta_diz_para_desconsiderar_se_ja_pagou(client, auth_headers, db, conta, caixa, dias):
+    """Decisão do Presidente (30/12/2026): vale para qualquer conta, não só a mensalidade."""
+    dia = datetime(2091, 7, 20)
+    id_titulo, id_associado = _titulo(client, auth_headers, conta, dia + timedelta(days=dias))
+    db.get(TituloFinanceiro, id_titulo).descricao = "Reserva da churrasqueira"
+    db.commit()
+    lembretes.rodada_de_lembretes(db, hoje=dia)
+    [corpo] = [c for d, _, c in caixa if d == _email(db, id_associado)]
+    assert "Reserva da churrasqueira" in corpo and "Se você já pagou, desconsidere este aviso." in corpo
 
 
 def test_o_lembrete_so_chama_de_mensalidade_a_contribuicao(client, auth_headers, db, conta, caixa):
@@ -364,12 +377,24 @@ def test_quem_ficou_sem_lembrete_por_falta_de_email_e_contado_sem_nome(client, a
 # --- T6 (parte técnica): o mês que ficou sem cobrança aparece ----------------------------------------------------------------------------------------------
 
 
-def test_o_mes_sem_a_cobranca_do_dia_1_deixa_a_conferencia_vermelha_ate_a_cobranca_sair(client, auth_headers, db, conta, monkeypatch):
+@pytest.fixture
+def so_os_do_teste(db, monkeypatch):
+    """A cobrança só enxerga os associados que o teste mandar (`_na_rotina`): o banco dos testes é um só, e quem outro arquivo deixou sem plano acenderia a conferência."""
+    monkeypatch.setattr(contribuicoes, "STATUS_ELEGIVEIS_PARA_COBRANCA", {_SO_NA_ROTINA})
+    yield
+    db.rollback()
+    db.query(Associado).filter(Associado.status_arrolamento == _SO_NA_ROTINA).update({"status_arrolamento": "Ativo - Em Dia"})
+    db.commit()
+
+
+def test_o_mes_sem_a_cobranca_do_dia_1_deixa_a_conferencia_vermelha_ate_a_cobranca_sair(client, auth_headers, db, conta, monkeypatch, so_os_do_teste):
     from scripts import conferir_cobranca_do_mes as roteiro
 
     categoria = f"CategoriaConferencia{conta}"
     _plano(client, auth_headers, categoria=categoria, periodicidade="Mensal", valor=90, conta_receita=conta)
-    nome = db.get(Associado, _criar_associado(client, categoria=categoria)["id_associado"]).nome_completo
+    a_cobrar = _criar_associado(client, categoria=categoria)["id_associado"]
+    nome = db.get(Associado, a_cobrar).nome_completo
+    _na_rotina(db, a_cobrar)
 
     def no_dia(dia):
         monkeypatch.setattr(comunicacao, "hoje", lambda: date(2087, 10, dia))
@@ -394,17 +419,18 @@ def test_o_mes_sem_a_cobranca_do_dia_1_deixa_a_conferencia_vermelha_ate_a_cobran
     assert no_dia(2)[0] == 0
 
 
-def test_a_geracao_que_deixou_gente_sem_cobranca_nao_cala_a_conferencia(client, auth_headers, db, conta, monkeypatch):
+def test_a_geracao_que_deixou_gente_sem_cobranca_nao_cala_a_conferencia(client, auth_headers, db, conta, monkeypatch, so_os_do_teste):
     from scripts import conferir_cobranca_do_mes as roteiro
 
     categoria = f"CategoriaConferenciaFalta{conta}"
     _plano(client, auth_headers, categoria=categoria, periodicidade="Mensal", valor=90, conta_receita=conta)
     associado = db.get(Associado, _criar_associado(client, categoria=categoria)["id_associado"])
     associado.periodicidade_contribuicao = "Semestral"  # a categoria só tem o plano mensal: fica sem cobrança
-    db.commit()
+    _na_rotina(db, associado.id_associado)
     assert sum(_gerar(client, auth_headers, "2087-08")["sem_cobranca"].values()) >= 1
     monkeypatch.setattr(comunicacao, "hoje", lambda: date(2087, 8, 5))
-    assert _rodar(roteiro)[0] == 0  # ainda não há como cobrar: quem acusou foi a própria rotina do dia 1
+    codigo, impresso = _rodar(roteiro)  # fica vermelha até o cadastro ficar certo (decisão do Presidente, 30/12/2026)
+    assert codigo == 1 and "sem cobrança por causa do cadastro" in impresso and associado.nome_completo not in impresso
 
     associado.periodicidade_contribuicao = "Mensal"  # o cadastro foi acertado, mas ninguém gerou de novo
     db.commit()

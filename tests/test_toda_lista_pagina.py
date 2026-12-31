@@ -20,7 +20,7 @@ NAO_SAO_LISTA = (
         "/", "/health", "/health/live", "/health/ready", "/auth/me", "/auth/me/ficha-360", "/auth/perfil", "/api/minha-credencial", "/api/credenciais/resumo", "/api/credenciais/modelo-em-uso", "/portaria/evento",
         "/api/associados/resumo", "/api/associados/painel-de-graficos", "/api/atendimentos/resumo", "/api/titulos/resumo", "/api/intencoes-doacao/resumo", "/api/financeiro/pendencias",
         "/api/associados/exportar", "/api/beneficiarios/exportar", "/api/inscricoes/exportar", "/api/reservas-espaco/exportar", "/api/configuracoes/exportar",
-        "/api/instituicao/", "/api/configuracoes/", "/api/espacos/ocupacao-mapa-calor", "/api/fluxo-de-caixa/",
+        "/api/instituicao/", "/api/configuracoes/", "/api/espacos/ocupacao-mapa-calor", "/api/fluxo-de-caixa/", "/api/fechamentos-mensais/prazo",
         "/api/relatorios/balancete", "/api/relatorios/inadimplencia", "/api/relatorios/por-projeto", "/api/relatorios/receitas-despesas",
         "/api/relatorios/receitas-despesas-por-centro-custo",
         "/api/privacidade/encarregado", "/api/privacidade/inventario", "/api/privacidade/inventario-pdf", "/api/privacidade/inventario-planilha",

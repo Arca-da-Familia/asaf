@@ -12,11 +12,11 @@ from app.auditoria import registrar_auditoria
 from app.database import get_db
 from app.models.associados import Associado
 from app.models.core import Usuario
-from app.models.financeiro import TituloFinanceiro
 from app.models.pessoas import Papel
 from app.models.situacao import DESLIGAMENTO, LICENCA, READMISSAO, MudancaSituacao
 from app.schemas.situacao import DesligamentoCriar, LicencaCriar, ReadmissaoCriar
 from app.security import exigir_permissao
+from app.services import divida_de_quem_saiu
 from app.services.anonimizacao import anonimizar_associado, anonimizar_vencidos, data_elegivel_para_anonimizacao
 from app.services.categoria_associado import ATIVO_EM_DIA, LICENCIADO
 from app.services.catalogos import validar_codigo_em_catalogo as _validar_motivo_em_catalogo
@@ -88,20 +88,12 @@ def desligar_associado(
     associado.data_fim_licenca = None
 
     # Efeitos automáticos: papel inativo (invalida a carteirinha - ver verificar_carteirinha),
-    # acesso ao sistema revogado, cobranças futuras (ainda não vencidas) canceladas. Dado
-    # financeiro em si nunca é apagado - só marcado, mesma regra congelada da FASE 3.
+    # acesso ao sistema revogado, cobranças futuras (ainda não vencidas) canceladas; do falecido, todas.
+    # Dado financeiro em si nunca é apagado - só marcado, mesma regra congelada da FASE 3.
     db.query(Papel).filter(Papel.id_pessoa == associado.id_pessoa, Papel.tipo_papel == "associado").update({"ativo": False})
     if associado.id_usuario:
         db.query(Usuario).filter(Usuario.id_usuario == associado.id_usuario).update({"ativo": False})
-    canceladas = (
-        db.query(TituloFinanceiro)
-        .filter(
-            TituloFinanceiro.id_associado == id_associado,
-            TituloFinanceiro.status == "Pendente",
-            TituloFinanceiro.data_vencimento > data_efetiva,
-        )
-        .update({"status": "Cancelado"}, synchronize_session=False)
-    )
+    canceladas = divida_de_quem_saiu.encerrar(db, associado, usuario=usuario, ip_origem=request.client.host if request.client else None)
     db.commit()
 
     registrar_auditoria(
@@ -135,6 +127,7 @@ def readmitir_associado(
     if dados.telefone_whatsapp:
         associado.telefone_whatsapp = dados.telefone_whatsapp
 
+    divida_de_quem_saiu.reabrir_do_falecimento(db, associado, usuario=usuario, ip_origem=request.client.host if request.client else None)
     associado.status_arrolamento = ATIVO_EM_DIA
     associado.data_desligamento = None
     papel = db.query(Papel).filter(Papel.id_pessoa == associado.id_pessoa, Papel.tipo_papel == "associado").first()

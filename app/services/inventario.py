@@ -327,6 +327,7 @@ ROTINAS_DO_GITHUB: dict[str, tuple[str, ...]] = {
     "scripts/apagar_fotos_da_diretoria_vencidas.py": ("GOVERNANCA",),
     "scripts/aplicar_retencao_de_dados.py": ("ACESSO", "ATENDIMENTO", "CADASTRO", "DOACOES", "COMUNICACAO", "VISITANTE", "CONSENTIMENTOS", "PROJETOS_EVENTOS",
                                              "VOLUNTARIADO"),
+    "scripts/avisar_falha_de_rotina.py": ("FINANCEIRO",),  # avisa o Presidente e quem opera o Financeiro; sem nome de associado
     "scripts/avisar_fim_de_experiencia.py": ("CADASTRO",),
     "scripts/avisar_prazos_de_atendimento.py": ("ATENDIMENTO",),
     "scripts/conferir_cobranca_do_mes.py": ("FINANCEIRO",),  # só confere e imprime a contagem
@@ -345,7 +346,7 @@ ROTINAS_DO_GITHUB: dict[str, tuple[str, ...]] = {
 ENVIOS_DE_EMAIL: dict[str, str] = {
     "atendimento": "ATENDIMENTO", "automaticos_de_associado": "CADASTRO", "conta_de_visitante": "VISITANTE", "doacao_online": "DOACOES",
     "envio_de_avisos": "COMUNICACAO", "modelos_de_aviso": "COMUNICACAO", "esqueci_a_senha": "ACESSO", "eventos": "PROJETOS_EVENTOS",
-    "status_do_evento": "PROJETOS_EVENTOS", "vagas": "PROJETOS_EVENTOS", "lembretes": "FINANCEIRO",
+    "status_do_evento": "PROJETOS_EVENTOS", "vagas": "PROJETOS_EVENTOS", "lembretes": "FINANCEIRO", "falha_de_rotina": "FINANCEIRO",
 }
 
 

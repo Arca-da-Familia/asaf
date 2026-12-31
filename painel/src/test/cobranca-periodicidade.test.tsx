@@ -255,6 +255,7 @@ const PREVIA: PrevisaoCobranca = {
       periodo: '01/2027',
       meses: 1,
       meses_do_periodo: 1,
+      data_vencimento: '2027-05-04T00:00:00',
     },
     {
       id_associado: 2,
@@ -266,6 +267,7 @@ const PREVIA: PrevisaoCobranca = {
       periodo: '04/2027 a 06/2027',
       meses: 3,
       meses_do_periodo: 6,
+      data_vencimento: '2027-05-04T00:00:00',
     },
   ],
   avisos: [
@@ -325,12 +327,12 @@ describe('Gerar cobranças com a periodicidade (v9.6a)', () => {
       'div',
     )!
     expect(linhaSemestral).toHaveTextContent(
-      'Bia Semestral — Semestralidade · semestral de 04/2027 a 06/2027 (proporcional: 3 de 6 meses)',
+      'Bia Semestral — Semestralidade · semestral de 04/2027 a 06/2027 (proporcional: 3 de 6 meses) · vence em 04/05/2027',
     )
     expect(linhaSemestral).toHaveTextContent('R$ 270,00')
     const linhaMensal = screen.getByText(/Ana Mensal/).closest('div')!
     expect(linhaMensal.textContent?.replace(/\s/g, ' ')).toBe(
-      'Ana Mensal — MensalidadeR$ 100,00',
+      'Ana Mensal — Mensalidade · vence em 04/05/2027R$ 100,00',
     )
     expect(
       screen.getByText('Atenção: nem todos foram cobrados'),

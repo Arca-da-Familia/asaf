@@ -3924,6 +3924,7 @@ export type PrevisaoCobranca = {
     periodo: string
     meses: number
     meses_do_periodo: number
+    data_vencimento: string
   }[]
   // v9.6a - o que não pôde ser cobrado (sem nome: quem são vai em `associados_sem_plano`)
   avisos: string[]
@@ -4369,6 +4370,11 @@ export function listarFechamentosMensais(
 ): Promise<FechamentoMensal[]> {
   const query = competencia ? `?competencia=${competencia}` : ''
   return apiFetch(`/api/fechamentos-mensais/${query}`)
+}
+
+// a partir de que dia do mês seguinte um mês pode ser fechado (Regras do sistema)
+export function prazoDoFechamento(): Promise<{ dia: number }> {
+  return apiFetch('/api/fechamentos-mensais/prazo')
 }
 
 export function fecharMes(dados: {
@@ -5012,19 +5018,23 @@ export function recusarReserva(
 // ou fora da janela). O título gerado é "A Pagar" e precisa de baixa manual na tela de Títulos
 // (`/financeiro/titulos`, fluxo `baixarTitulo` já existente) - este endpoint só cria o título,
 // nunca paga sozinho.
+// `pelaAsaf`: foi a ASAF que cancelou, e não quem reservou: volta tudo o que foi pago e não há taxa.
 export function cancelarReserva(
   idReserva: number,
   motivo: string,
+  pelaAsaf = false,
 ): Promise<
   ReservaEspaco & {
     reembolso: { id_titulo: number; valor: number } | null
     // cancelar fora do prazo gera uma taxa (título a receber): quem cancelou precisa ser avisado
     taxa?: { id_titulo: number; valor: number } | null
+    // o que a tesouraria precisa tratar à mão (cobrança negociada junto com outras dívidas)
+    aviso?: string | null
   }
 > {
   return apiFetch(`/api/reservas-espaco/${idReserva}/cancelar`, {
     method: 'POST',
-    body: JSON.stringify({ motivo }),
+    body: JSON.stringify({ motivo, pela_asaf: pelaAsaf }),
   })
 }
 
@@ -5755,10 +5765,16 @@ export function inscreverAssociadoNoEvento(
 export function atualizarStatusInscricao(
   idInscricao: number,
   status: string,
+  // ao cancelar: foi a ASAF que desistiu, por este motivo, e a pessoa recebe tudo de volta
+  motivoDaAsaf?: string,
 ): Promise<{ mensagem: string; status: string; aviso?: string | null }> {
   return apiFetch(`/api/inscricoes/${idInscricao}/status`, {
     method: 'PUT',
-    body: JSON.stringify({ status }),
+    body: JSON.stringify({
+      status,
+      pela_asaf: motivoDaAsaf !== undefined,
+      motivo: motivoDaAsaf,
+    }),
   })
 }
 
@@ -6105,6 +6121,7 @@ export type ElegibilidadePessoa = {
   percentual: number | null
   limite_aplicado: number
   elegivel: boolean
+  pagamento_pendente: boolean
 }
 
 export function listarElegibilidadeEvento(
