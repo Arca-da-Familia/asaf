@@ -49,7 +49,7 @@ NAO_PORTAVEIS = frozenset({
     "treinamentos_de_privacidade",  # v7.5a: registro da associação sobre o treinamento (não é dado que a pessoa forneceu); aparece no relatório
     "beneficiarios_projeto", "registros_atendimento", "encaminhamentos_rede_externa", "eventos_linha_do_tempo", "registros_presenca", "documentos_emitidos",
     "alocacoes_voluntarios", "registros_horas_voluntariado", "trocas_turno_voluntario", "equipe_projeto", "funcionarios", "papeis", "fotos_da_diretoria",
-    "historico_cargos", "mandatos", "mudancas_situacao", "processos_disciplinares", "manifestacoes_diretoria_disciplinar", "propostas_de_socios",
+    "historico_cargos", "mandatos", "trocas_da_presidencia", "mudancas_situacao", "processos_disciplinares", "manifestacoes_diretoria_disciplinar", "propostas_de_socios",
     "habilitados_assembleia", "credenciamentos_assembleia", "comprovantes_voto_secreto", "votos_abertos", "adesoes_peticao", "impugnacoes_votacao",
     "justificativas_falta_assembleia", "questionamentos_lancamento", "declaracoes_conflito_interesse", "delegacoes_aprovacao", "aprovacoes_compra",
     "solicitacoes_compra", "atos_do_encarregado", "avisos_destinatarios", "entregas_de_aviso",
