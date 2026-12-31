@@ -328,6 +328,7 @@ ROTINAS_DO_GITHUB: dict[str, tuple[str, ...]] = {
     "scripts/aplicar_retencao_de_dados.py": ("ACESSO", "ATENDIMENTO", "CADASTRO", "DOACOES", "COMUNICACAO", "VISITANTE", "CONSENTIMENTOS", "PROJETOS_EVENTOS",
                                              "VOLUNTARIADO"),
     "scripts/avisar_fim_de_experiencia.py": ("CADASTRO",),
+    "scripts/avisar_mandatos_vencendo.py": ("GOVERNANCA",),
     "scripts/avisar_prazos_de_atendimento.py": ("ATENDIMENTO",),
     "scripts/conferir_cobranca_do_mes.py": ("FINANCEIRO",),  # só confere e imprime a contagem
     "scripts/enviar_emails_de_avisos.py": ("COMUNICACAO",),

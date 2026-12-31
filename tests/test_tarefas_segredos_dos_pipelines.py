@@ -30,6 +30,7 @@ EXIGE = {
     "conferir_cobranca_do_mes.py": BANCO,
     "expirar_promocoes_vagas.py": BANCO | EMAIL,  # avisa por e-mail quem saiu da lista de espera; os links dele levam o código da própria inscrição
     "avisar_prazos_de_atendimento.py": BANCO,
+    "avisar_mandatos_vencendo.py": BANCO,
     "apagar_fotos_da_diretoria_vencidas.py": BANCO | ARQUIVOS,
     "expirar_intencoes_de_doacao.py": BANCO,
     "aplicar_retencao_de_dados.py": BANCO | ARQUIVOS,

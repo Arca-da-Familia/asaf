@@ -293,7 +293,8 @@ registra mandatos. Registre antes quem fica no cargo, já com acesso, e só depo
 - **o mandato de quem tinha acesso terminou e só restou em exercício quem não tem conta:** **Associados > Conceder acesso** para essa pessoa; ela entra,
   cadastra o segundo passo e registra os outros;
 - **todos os mandatos de quem registra terminaram sem a nova Diretoria registrada:** não há saída pela tela; peça ajuda técnica. Para não chegar a isso, confira
-  **Mandatos vencendo** e registre a nova Diretoria assim que a ata estiver pronta: a posse pode ser marcada com antecedência.
+  **Mandatos vencendo** e registre a nova Diretoria assim que a ata estiver pronta: a posse pode ser marcada com antecedência. O sino do painel avisa a Diretoria
+  a 90, 30, 7 e 1 dia do fim, enquanto não houver ninguém registrado para depois.
 
 **Como conferir:** a tela Mandatos mostra os dez cargos como "Vigente", com um só Presidente; o 1º Secretário e o Presidente veem o botão "Registrar mandato", e
 o administrador sem cargo não vê. A página **/diretoria/** do site mostra os nomes em 15 a 30 minutos.

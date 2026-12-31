@@ -29,6 +29,14 @@ def em_exercicio_na_diretoria(db: Session, *cargos: str, em: Optional[datetime] 
     return [m for m in db.query(Mandato).filter(Mandato.orgao_codigo == ORGAO_DIRETORIA, Mandato.cargo_codigo.in_(cargos)).all() if m.vigente(em)]
 
 
+def contas_da_diretoria(db: Session, em: Optional[datetime] = None) -> set[int]:
+    """As contas ativas de quem está em exercício na Diretoria Executiva (o Conselho Fiscal não é Diretoria)."""
+    ids = {m.id_associado for m in db.query(Mandato).filter(Mandato.orgao_codigo == ORGAO_DIRETORIA).all() if m.vigente(em)}
+    return {i for (i,) in db.query(Usuario.id_usuario).join(Associado, Associado.id_usuario == Usuario.id_usuario).filter(
+        Associado.id_associado.in_(ids), Usuario.ativo.is_(True),
+    )}
+
+
 def quem_registra_mandatos(db: Session, em: Optional[datetime] = None) -> list[Mandato]:
     """Os mandatos de quem registra: o Presidente e o 1º Secretário em exercício; o 2º Secretário, só quando não há 1º."""
     em_exercicio = em_exercicio_na_diretoria(db, *REGISTRADORES, em=em)

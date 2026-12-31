@@ -100,6 +100,12 @@ jobs:
         if: always()
         run: PYTHONPATH=. python scripts/avisar_prazos_de_atendimento.py
 
+      # resposta do Presidente (30/12/2026): os mandatos não podem vencer sem a nova Diretoria registrada; a Diretoria é avisada no sino a 90, 30, 7 e 1 dia do
+      # fim, uma vez em cada marco, enquanto não houver sucessor registrado.
+      - name: Avisar os mandatos que estão para acabar
+        if: always()
+        run: PYTHONPATH=. python scripts/avisar_mandatos_vencendo.py
+
       # v5.7d - a foto de quem ficou sem mandato vigente nem marcado é apagada sozinha (decisão do Presidente: "a foto da diretoria tem que apagar automaticamente; não pode ficar guardada"). Usa a conta
       # de armazenamento privada pela identidade do GitHub, que na PRODUÇÃO só tem papel de dados no contêiner `fotos-diretoria` (na homologação, na conta inteira). Se alguma foto não puder ser apagada o passo FALHA (sai com 1): foi
       # assim que se achou que o papel tinha sido criado para o identificador errado. Sem foto para apagar, nem toca no armazenamento.

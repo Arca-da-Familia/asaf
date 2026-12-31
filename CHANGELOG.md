@@ -12,6 +12,7 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - O sistema recusa a posse ou o encerramento que deixaria para registrar mandatos só quem não tem acesso, e diz o que fazer antes.
 - O site mostra "Presidente (interino)" quando um Vice-Presidente assume a Presidência provisoriamente.
 - O sistema recusa desligar da associação, ou juntar a um cadastro desligado, a única pessoa com acesso que registra mandatos, e diz o que fazer antes.
+- O sino avisa a Diretoria quando um mandato está para acabar (90, 30, 7 e 1 dia antes) e ninguém foi registrado para depois.
 - A tela da Ata ganhou a ajuda "Como usar esta tela", que diz quem pode concluir uma eleição.
 - Sem 1º Secretário em exercício, o 2º Secretário faz a ata: abre as assembleias, as atas e as deliberações.
 - Quem erra muitas senhas espera cada vez mais (15 minutos a partir do 5º erro, até 4 horas). A espera é só de onde vieram as tentativas: a pessoa entra normalmente de outro lugar.
