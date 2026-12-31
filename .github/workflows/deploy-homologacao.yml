@@ -217,6 +217,15 @@ jobs:
       - name: Liga as sondas da API de TESTE
         run: python infra/aplicar_sondas.py "$RESOURCE_GROUP" "$CONTAINER_APP"
 
+      # As mesmas rotinas da produção, com o banco de teste e só com disparo à mão. Um ramo antigo não as tem: aí não há o que publicar.
+      - name: Leva a imagem às rotinas do Azure
+        run: |
+          if [ ! -f infra/rotinas.bicep ]; then echo "::notice::Este ramo não tem as rotinas do Azure."; exit 0; fi
+          EXISTE=$(az containerapp job list --resource-group "$RESOURCE_GROUP" --query "length([?name=='asaf-rotina-avisos-hml'])" -o tsv)
+          if [ "$EXISTE" = "0" ]; then echo "::notice::As rotinas do Azure ainda não foram criadas: nada a publicar."; exit 0; fi
+          az deployment group create --resource-group "$RESOURCE_GROUP" --name rotinas-homologacao --template-file infra/rotinas.bicep \
+            --parameters ambiente=homologacao imagem="$REGISTRY.azurecr.io/$IMAGE_NAME:hml-${CODIGO_SHA}" -o none
+
       - name: Espera a API de teste responder
         run: |
           for i in $(seq 1 30); do

@@ -49,7 +49,13 @@ jobs:
           else
             { echo "CONTAINER_APP=asaf-api-hml"; echo "PREFIXO=hml-"; echo "API=https://hml-api.asaf.org.br"; } >> "$GITHUB_ENV"
           fi
-          echo "VERSAO=$VERSAO" >> "$GITHUB_ENV"
+          { echo "VERSAO=$VERSAO"; echo "AMBIENTE=$AMBIENTE"; } >> "$GITHUB_ENV"
+
+      # o modelo das rotinas é o da `main`; o histórico inteiro serve para saber se a versão antiga já tinha as rotinas
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: Login no Azure (OIDC)
         uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
@@ -80,6 +86,18 @@ jobs:
             sleep 10
           done
           echo "::error::A API não respondeu depois de voltar a versão."; exit 1
+
+      # Depois da API, que é o urgente. A imagem de antes das rotinas não tem os roteiros: aí elas ficam na imagem em que estão, e o banco mais novo continua servindo.
+      - name: Leva a imagem às rotinas do Azure
+        run: |
+          SUFIXO=""; if [ "$AMBIENTE" = "homologacao" ]; then SUFIXO="-hml"; fi
+          EXISTE=$(az containerapp job list --resource-group "$RESOURCE_GROUP" --query "length([?name=='asaf-rotina-avisos$SUFIXO'])" -o tsv)
+          if [ "$EXISTE" = "0" ]; then echo "::notice::As rotinas do Azure ainda não foram criadas: nada a voltar."; exit 0; fi
+          if ! git cat-file -e "${MARCA#"$PREFIXO"}:scripts/rodar_rotina.py" 2>/dev/null; then
+            echo "::warning::A versão $MARCA é de antes das rotinas do Azure: elas continuam na imagem atual."; exit 0
+          fi
+          az deployment group create --resource-group "$RESOURCE_GROUP" --name "rotinas-$AMBIENTE" --template-file infra/rotinas.bicep \
+            --parameters ambiente="$AMBIENTE" imagem="$REGISTRY.azurecr.io/$IMAGE_NAME:$MARCA" -o none
 
       - name: Logout
         if: always()

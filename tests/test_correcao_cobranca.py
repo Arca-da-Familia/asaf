@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.services import contabilidade, contribuicoes
+from app.services import comunicacao, contabilidade, contribuicoes
 from tests.apoio_exercicio import exercicios  # noqa: F401 - fixture
 from tests.test_catalogos_permissao import _criar_usuario_com_permissao, _headers
 from tests.test_cobranca_periodicidade import _contas, _do, _escolher, _gerar, _plano, _titulos
@@ -126,7 +126,7 @@ def rotina_do_dia_1(client, auth_headers, db, monkeypatch):
     from app.models.associados import Associado
     from scripts import tarefa_mensal_financeiro
 
-    monkeypatch.setattr(tarefa_mensal_financeiro, "datetime", _DiaPrimeiroDeJunhoDe2098)
+    monkeypatch.setattr(comunicacao, "datetime", _DiaPrimeiroDeJunhoDe2098)
     monkeypatch.setattr(contribuicoes, "STATUS_ELEGIVEIS_PARA_COBRANCA", {_SO_NA_ROTINA})
     monkeypatch.setattr(contribuicoes, "reconhecer_receita_diferida_do_mes", lambda *_, **__: [])
     yield tarefa_mensal_financeiro

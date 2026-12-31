@@ -13,12 +13,12 @@ Uso: `python scripts/tarefa_mensal_financeiro.py` a partir da raiz do repositór
 `DATABASE_URL` já no ambiente."""
 import logging
 import sys
-from datetime import datetime
 
 from sqlalchemy.orm import Session
 
 from app.database import SessaoLocal
-from app.services import contas_a_pagar, contribuicoes
+from app.services import comunicacao, contas_a_pagar, contribuicoes
+from app.uma_rodada_por_vez import uma_rodada_por_vez
 
 LOG = logging.getLogger("tarefa-mensal")
 
@@ -45,11 +45,12 @@ def _contas_a_pagar_do_mes(db: Session, competencia: str) -> bool:
     return True
 
 
+@uma_rodada_por_vez
 def main() -> int:
     """Cada parte roda na própria sessão: a falha de uma não impede a outra. O código de saída 1 (alguma parte falhou, alguém ficou sem a cobrança que
     devia ter ou há receita por reconhecer) faz a execução aparecer como falha no GitHub. Resolvido o cadastro, rodar de novo no mesmo mês é seguro: as
     duas gerações pulam o que já existe."""
-    competencia = datetime.utcnow().strftime("%Y-%m")
+    competencia = comunicacao.hoje().strftime("%Y-%m")  # o mês de Belém: rodada à mão na noite do último dia, ainda é o mês que termina
     falhou = False
     for nome, parte in (("cobrancas", _cobrancas_do_mes), ("contas a pagar recorrentes", _contas_a_pagar_do_mes)):
         with SessaoLocal() as db:

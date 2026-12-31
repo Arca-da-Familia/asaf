@@ -10,8 +10,10 @@ import sys
 
 from app.database import SessaoLocal
 from app.services import fechamento_evento
+from app.uma_rodada_por_vez import uma_rodada_por_vez
 
 
+@uma_rodada_por_vez
 def main() -> int:
     db = SessaoLocal()
     try:

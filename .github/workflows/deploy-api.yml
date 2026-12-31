@@ -12,6 +12,12 @@ on:
       - "templates/**"
       - "infra/config/api-producao*.env" # v8.5: a configuração versionada (v8.3) também publica - antes, mudá-la sozinha não chegava à produção
       - "infra/aplicar_sondas.py"
+      - "scripts/**" # as rotinas do Azure rodam os roteiros que estão na imagem; os que só servem à homologação e ao site não publicam a API
+      - "!scripts/*hml*.py"
+      - "!scripts/*homologacao*.py"
+      - "!scripts/*directus*.py"
+      - "infra/rotinas.bicep"
+      - "infra/rotinas.json"
       - ".github/workflows/deploy-api.yml"
   workflow_dispatch: {}
 
@@ -154,6 +160,14 @@ jobs:
       # v8.4a: as sondas de partida, vida e prontidão (/health/live e /health/ready); só troca as sondas, e só se mudaram
       - name: Liga as sondas do Container App
         run: python infra/aplicar_sondas.py "${{ env.RESOURCE_GROUP }}" "${{ env.CONTAINER_APP }}"
+
+      # As rotinas automáticas rodam a mesma imagem da API. A primeira criação é de uma pessoa (RUNBOOK.md, seção 10): enquanto elas não existem, nada é criado aqui.
+      - name: Leva a imagem às rotinas do Azure
+        run: |
+          EXISTE=$(az containerapp job list --resource-group "$RESOURCE_GROUP" --query "length([?name=='asaf-rotina-avisos'])" -o tsv)
+          if [ "$EXISTE" = "0" ]; then echo "::notice::As rotinas do Azure ainda não foram criadas: nada a publicar."; exit 0; fi
+          az deployment group create --resource-group "$RESOURCE_GROUP" --name rotinas-producao --template-file infra/rotinas.bicep \
+            --parameters ambiente=producao imagem="$REGISTRY.azurecr.io/$IMAGE_NAME:${{ github.sha }}" -o none
 
       - name: Fechar o banco para esta máquina (apaga a regra temporária)
         if: always()

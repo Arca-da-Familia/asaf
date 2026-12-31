@@ -293,7 +293,7 @@ def test_a_conta_recorrente_gera_no_dia_cadastrado_uma_vez_e_a_desativada_nao_ge
             return datetime(2087, 3, 1, 9)
 
     with pytest.MonkeyPatch.context() as m:
-        m.setattr(tarefa_mensal_financeiro, "datetime", Relogio)
+        m.setattr(comunicacao, "datetime", Relogio)
         m.setattr(tarefa_mensal_financeiro, "_cobrancas_do_mes", lambda *_: True)  # só as contas a pagar: a cobrança acusa quem outros testes deixaram sem plano
         primeira, segunda = _rodar(tarefa_mensal_financeiro), _rodar(tarefa_mensal_financeiro)
     assert primeira[0] == segunda[0] == 0

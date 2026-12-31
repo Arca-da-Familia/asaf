@@ -162,7 +162,7 @@ def test_da_para_publicar_uma_branch_na_homologacao_antes_da_main():
     # `github.sha` é o da main: a imagem tem que levar o SHA do código de verdade publicado
     assert "github.sha" not in CODIGO
     assert 'echo "CODIGO_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"' in CODIGO
-    assert CODIGO.count("hml-${CODIGO_SHA}") == 2
+    assert CODIGO.count("hml-${CODIGO_SHA}") == 3, "montada, e levada à API e às rotinas"
 
 
 def test_mexer_so_no_robo_de_conferencia_nao_reconstroi_o_painel_de_producao():

@@ -5,6 +5,8 @@ O servidor (Postgres Flexible B1ms) aceita 50 conexões (`max_connections`), das
 próprio Azure (o mínimo medido em 30 dias foi 5 conexões abertas), a API de produção (o conjunto de cada cópia vezes o máximo de cópias), a de teste, o
 editor do site (Directus) e uma folga para as rotinas agendadas, a migração e quem administra. O padrão do SQLAlchemy (5 + 10 por cópia) com duas cópias
 passava do limite; o banco do Azure não oferece o PgBouncer embutido no plano Burstable (recusou `pgbouncer.enabled`), então o controle é aqui."""
+import json
+import re
 from pathlib import Path
 
 from tests.test_infra_config import _variaveis
@@ -17,7 +19,13 @@ RESERVADAS = 10 + 5
 DO_AZURE = 5
 DIRECTUS = 10  # o Directus não define DB_POOL__MAX: vale o padrão do Knex, até 10
 HOMOLOGACAO = (3 + 1) * 1  # DB_POOL_SIZE=3, DB_MAX_OVERFLOW=1 (deploy-homologacao.yml), uma cópia no máximo
-FOLGA = 4  # rotinas agendadas, migração e administração
+FOLGA = 3  # a migração e quem administra (e a rotina rodada à mão pelo GitHub)
+
+
+def _rotinas() -> int:
+    """Uma rotina do Azure de cada vez: as diárias começam fora do quarto de hora da de 15 minutos (infra/rotinas.json)."""
+    texto = (RAIZ / "infra" / "rotinas.bicep").read_text(encoding="utf-8")
+    return sum(int(re.search(rf"name: '{nome}', value: '(\d+)'", texto)[1]) for nome in ("DB_POOL_SIZE", "DB_MAX_OVERFLOW"))
 
 
 def _producao() -> int:
@@ -27,11 +35,17 @@ def _producao() -> int:
 
 
 def test_tudo_cabe_no_que_o_servidor_aceita():
-    total = DO_AZURE + _producao() + HOMOLOGACAO + DIRECTUS + FOLGA
+    total = DO_AZURE + _producao() + HOMOLOGACAO + DIRECTUS + _rotinas() + FOLGA
     assert total <= MAX_CONNECTIONS - RESERVADAS, (
         f"{total} conexões possíveis ao mesmo tempo, o servidor aceita {MAX_CONNECTIONS - RESERVADAS}: diminua o conjunto por cópia (api-producao.env), o "
         "máximo de cópias (api-producao-escala.env) ou suba o plano do banco (RUNBOOK.md, seção 11)"
     )
+
+
+def test_as_rotinas_do_dia_nao_comecam_junto_com_a_de_15_minutos_nem_juntas():
+    crons = [c["cron"].split() for c in json.loads((RAIZ / "infra" / "rotinas.json").read_text(encoding="utf-8")).values()]
+    diarias = [(int(c[1]), int(c[0])) for c in crons if c[0] != "*/15"]
+    assert len(diarias) == len(crons) - 1 == len(set(diarias)) and all(minuto % 15 for _, minuto in diarias)
 
 
 def test_a_producao_define_o_conjunto_de_conexoes():
@@ -49,4 +63,4 @@ def test_tres_copias_com_o_conjunto_atual_nao_caberiam():
     """Prova de que o teste pega o erro: subir o máximo para 3 cópias sem mexer no resto estoura."""
     config = _variaveis(CONFIG / "api-producao.env")
     tres = (int(config["DB_POOL_SIZE"]) + int(config["DB_MAX_OVERFLOW"])) * 3
-    assert DO_AZURE + tres + HOMOLOGACAO + DIRECTUS + FOLGA > MAX_CONNECTIONS - RESERVADAS
+    assert DO_AZURE + tres + HOMOLOGACAO + DIRECTUS + _rotinas() + FOLGA > MAX_CONNECTIONS - RESERVADAS

@@ -1,0 +1,6 @@
+{
+  "avisos": { "cron": "*/15 * * * *", "limiteSegundos": 840, "novasTentativas": 0, "assinaLinks": true, "mexeEmArquivos": true },
+  "eventos": { "cron": "5 6 * * *", "limiteSegundos": 900, "novasTentativas": 0, "assinaLinks": false, "mexeEmArquivos": false },
+  "mensal": { "cron": "5 9 1 * *", "limiteSegundos": 1800, "novasTentativas": 1, "assinaLinks": false, "mexeEmArquivos": false },
+  "lembretes": { "cron": "5 12 * * *", "limiteSegundos": 3600, "novasTentativas": 0, "assinaLinks": true, "mexeEmArquivos": false }
+}

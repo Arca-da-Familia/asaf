@@ -11,9 +11,11 @@ import sys
 from app import security
 from app.database import SessaoLocal
 from app.services import lembretes
+from app.uma_rodada_por_vez import uma_rodada_por_vez
 from scripts import conferir_link_de_descadastro
 
 
+@uma_rodada_por_vez
 def main() -> int:
     if not security.JWT_SECRET:
         print("[lembretes] JWT_SECRET ausente no ambiente: nada foi enviado")

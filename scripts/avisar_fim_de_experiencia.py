@@ -6,8 +6,10 @@ import sys
 
 from app.database import SessaoLocal
 from app.services import automaticos_de_associado
+from app.uma_rodada_por_vez import uma_rodada_por_vez
 
 
+@uma_rodada_por_vez
 def main() -> int:
     db = SessaoLocal()
     try:
