@@ -2,20 +2,28 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { z } from 'zod'
 
+import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { ErroCampo, FormShell } from '@/components/forms/FormShell'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
-import { abrirExercicio, fecharExercicio, listarExercicios } from '@/lib/api'
+import {
+  abrirExercicio,
+  fecharExercicio,
+  listarExercicios,
+  type Exercicio,
+} from '@/lib/api'
 import { formatarData } from '@/lib/datas'
 import { exercicioAbrirSchema } from '@/lib/schemas'
 
 // v2.5.8 (FASE 2.5 - Painel) - Exercícios contábeis (backend v3.0, só faltava a tela). Sem
 // PUT/DELETE no backend: só abrir (POST) e fechar (POST .../fechar) - nunca editar ou reabrir.
-// Regra de negócio real (app/services/contabilidade.py::exigir_exercicio_aberto): só pode
-// existir um exercício "Aberto" por vez - o backend recusa (400) uma segunda abertura, a
-// mensagem de erro real é mostrada, o painel não tenta adivinhar/bloquear antes.
+// Regra de negócio real (app/services/contabilidade.py::exigir_exercicio_aberto): cada
+// lançamento entra no exercício do ano da data dele; na virada do ano, o que termina e o seguinte
+// ficam abertos juntos, nunca mais que dois - o backend recusa (400) e a mensagem de erro real é
+// mostrada, o painel não tenta adivinhar/bloquear antes.
 export function ExerciciosPage() {
   const [mostrarForm, setMostrarForm] = useState(false)
+  const [aFechar, setAFechar] = useState<Exercicio | null>(null)
   const queryClient = useQueryClient()
 
   const { data: exercicios } = useQuery({
@@ -38,13 +46,14 @@ export function ExerciciosPage() {
   const fechar = useMutation({
     mutationFn: (idExercicio: number) => fecharExercicio(idExercicio),
     onSuccess: invalidar,
+    onSettled: () => setAFechar(null),
   })
 
   return (
     <>
       <PageHeader
         titulo="Exercícios contábeis"
-        descricao="Só um exercício pode ficar aberto por vez; fechá-lo bloqueia novos lançamentos nele."
+        descricao="Cada lançamento entra no exercício do ano da data dele. Na virada do ano, o que termina e o seguinte podem ficar abertos juntos; fechar um exercício bloqueia novos lançamentos nele."
         trilha={[
           { rotulo: 'Financeiro', href: '/financeiro' },
           { rotulo: 'Exercícios' },
@@ -124,7 +133,7 @@ export function ExerciciosPage() {
                   variant="outline"
                   size="sm"
                   disabled={fechar.isPending}
-                  onClick={() => fechar.mutate(e.id_exercicio)}
+                  onClick={() => setAFechar(e)}
                 >
                   Fechar
                 </Button>
@@ -138,6 +147,20 @@ export function ExerciciosPage() {
           )}
         </div>
       </section>
+
+      {aFechar && (
+        <ConfirmDialog
+          aberto
+          onAbertoChange={(aberto) => {
+            if (!aberto) setAFechar(null)
+          }}
+          titulo={`Fechar o exercício de ${aFechar.ano}?`}
+          descricao={`${aFechar.ano >= new Date().getFullYear() ? `O ano de ${aFechar.ano} ainda não acabou: os lançamentos dele param agora. ` : ''}Nenhum lançamento com data de ${aFechar.ano} será mais aceito: nem recebimento, nem saída, transferência ou estorno. Hoje não dá para reabrir o exercício pelo sistema. Antes de fechar, confira se tudo o que é de ${aFechar.ano} já foi lançado.`}
+          rotuloConfirmar={`Fechar o exercício de ${aFechar.ano}`}
+          onConfirmar={() => fechar.mutate(aFechar.id_exercicio)}
+          carregando={fechar.isPending}
+        />
+      )}
     </>
   )
 }

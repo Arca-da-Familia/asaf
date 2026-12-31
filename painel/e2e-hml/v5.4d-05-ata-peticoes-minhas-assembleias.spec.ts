@@ -10,6 +10,7 @@ import {
 } from '@playwright/test'
 
 import {
+  API_HML,
   atingirQuorum,
   campo,
   abrirMenuPessoal,
@@ -179,6 +180,103 @@ function pdfDeTeste(texto: string): Buffer {
   return Buffer.from(pdf, 'latin1')
 }
 
+/** Chama a API de teste com a sessão de quem está logado na página. */
+async function chamarApi<T>(
+  page: Page,
+  metodo: 'GET' | 'POST',
+  caminho: string,
+  corpo?: unknown,
+): Promise<T> {
+  const resposta = await page.evaluate(
+    async (d) => {
+      const renovada = await fetch(`${d.api}/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+      })
+      const { access_token } = (await renovada.json()) as {
+        access_token?: string
+      }
+      const r = await fetch(`${d.api}${d.caminho}`, {
+        method: d.metodo,
+        headers: {
+          Authorization: `Bearer ${access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: d.corpo === undefined ? undefined : JSON.stringify(d.corpo),
+      })
+      return { status: r.status, json: (await r.json()) as unknown }
+    },
+    { api: API_HML, metodo, caminho, corpo },
+  )
+  expect(
+    resposta.status,
+    `${metodo} ${caminho}: ${JSON.stringify(resposta.json).slice(0, 300)}`,
+  ).toBe(200)
+  return resposta.json as T
+}
+
+/** As cobranças que os robôs geram vencem com o tempo, e quem passa da tolerância sem pagar não vota (Art. 13). Este roteiro precisa do voto de
+ * quem está logado: se a pessoa estiver inadimplente, as contas vencidas dela são pagas antes de a lista de habilitados ser congelada. */
+async function pagarOQueEstaVencido(page: Page, info: TestInfo): Promise<void> {
+  const { id_associado } = await chamarApi<{ id_associado: number }>(
+    page,
+    'GET',
+    '/auth/me',
+  )
+  const situacao = async () =>
+    (
+      await chamarApi<{ categoria_calculada_agora: string }>(
+        page,
+        'GET',
+        `/api/associados/${id_associado}/categoria-calculada`,
+      )
+    ).categoria_calculada_agora
+  if ((await situacao()) !== 'Ativo - Inadimplente') return
+  const hoje = new Date().toISOString().slice(0, 10)
+  const vencidos = (
+    await chamarApi<
+      {
+        id_titulo: number
+        id_associado: number | null
+        descricao: string
+        saldo_devedor: number | string
+        data_vencimento: string
+        status: string
+      }[]
+    >(
+      page,
+      'GET',
+      `/api/titulos/?tipo_titulo=${encodeURIComponent('A Receber')}&data_ate=${hoje}&busca=${encodeURIComponent('Marta Souza')}`,
+    )
+  ).filter(
+    (t) =>
+      t.id_associado === id_associado &&
+      !['Pago', 'Renegociado', 'Cancelado'].includes(t.status),
+  )
+  expect(
+    vencidos.length,
+    'quem aparece como inadimplente tem de ter conta vencida em aberto',
+  ).toBeGreaterThan(0)
+  const [conta] = await chamarApi<{ id_conta: number }[]>(
+    page,
+    'GET',
+    '/api/contas-financeiras/',
+  )
+  for (const t of vencidos) {
+    await chamarApi(page, 'POST', '/baixar-titulo/', {
+      id_titulo: t.id_titulo,
+      valor_pago: t.saldo_devedor,
+      forma_pagamento: 'Pix',
+      id_conta_contabil_contrapartida: conta?.id_conta,
+    })
+  }
+  info.annotations.push({
+    type: 'preparo',
+    description: `contas vencidas pagas para poder votar: ${vencidos.map((t) => `#${t.id_titulo} ${t.descricao} (venceu em ${t.data_vencimento})`).join('; ')}`,
+  })
+  expect(await situacao()).toBe('Ativo - Em Dia')
+}
+
 // --------------------------------------------------------------------------------------------------------------------------- assembleia
 test.describe('assembleia própria: justificativas, chamada, sessão, detalhe e ata', () => {
   test.describe.configure({ mode: 'serial' })
@@ -188,6 +286,7 @@ test.describe('assembleia própria: justificativas, chamada, sessão, detalhe e 
   }, info) => {
     const vigia = vigiar(page)
     await entrar(page, 'presidente')
+    await pagarOQueEstaVencido(page, info)
     await page.goto('/governanca/nova')
     await campo(page, 'Tipo *').selectOption({ index: 1 })
     await campo(page, 'Data e hora da 1ª convocação *').fill(daqui30dias())

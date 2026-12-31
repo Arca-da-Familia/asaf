@@ -150,6 +150,24 @@ Para atualizar a tabela: `az keyvault secret list --vault-name kv-asaf-arca --qu
 Uma rotina vermelha não para o sistema: abra a execução, leia o erro e, se não for passageiro (rede, Azure), corrija pelo caminho normal (homologação
 primeiro).
 
+A **Tarefa Mensal** também fica vermelha quando gerou as cobranças mas alguém ficou de fora ("FALTOU COBRAR") ou quando falta reconhecer receita. Quem são está
+no painel, na prévia de **Gerar cobranças** do mês. Acerte o plano, a forma de pagamento, a família ou o exercício contábil e rode a tarefa de novo: ela não
+cobra ninguém duas vezes.
+
+### 10.1 A virada do ano no Financeiro
+
+Cada lançamento entra no exercício do **ano da data dele**. Sem o exercício daquele ano aberto, o sistema recusa o lançamento e diz qual abrir. O passo, todo ano:
+
+1. **Em dezembro, abra o ano que vem:** Financeiro → Exercícios → **Abrir exercício** → o ano (em dezembro de 2026, `2027`). Os dois ficam abertos juntos; nunca
+   mais que dois. Tem de estar feito antes de 01/01: dali em diante todo lançamento do dia é do ano novo, inclusive o que a rotina do dia 1 reconhece.
+2. **Em janeiro, termine o ano que passou:** lance o que ainda é dele e, em Conciliação, feche dezembro com o saldo do extrato. Feche sempre o mês que já acabou:
+   o mês fechado não recebe mais lançamento naquela conta.
+3. **Só então feche o exercício que terminou.** Confira o ano no botão e na pergunta: haverá dois botões **Fechar** na tela. O exercício fechado não reabre pelo
+   sistema, e nenhum lançamento com data daquele ano entra mais.
+
+Na **homologação** vale o mesmo. O robô `v5.4e-02` lança até três meses à frente e abre sozinho o exercício seguinte quando precisa (de outubro a dezembro); para
+adiantar, ou para explorar as telas, abra-o à mão como acima. Não clique em **Fechar** ao explorar: só recriando o banco de teste ele volta.
+
 ## 11. Quando crescer (gatilhos de escala)
 
 Quando: a rotina **Revisão de desempenho** (a cada 3 meses) abriu um aviso no GitHub (Issues, rótulo `revisao-de-desempenho`), ou vem aí algo bem maior

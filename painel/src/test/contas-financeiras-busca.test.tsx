@@ -121,6 +121,38 @@ describe('Contas financeiras: ordem, busca e páginas de 10', () => {
     expect(nomesNaTela()).toEqual(['1.1.12 — Conta 12'])
   })
 
+  it('cadastrada enquanto a lista ainda carregava, a conta nova aparece do mesmo jeito', async () => {
+    const u = userEvent.setup()
+    // a primeira consulta saiu antes do cadastro e só responde depois dele, sem a conta nova
+    const antigas = [...contas]
+    let responder = () => {}
+    vi.mocked(api.listarContasFinanceiras).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          responder = () => resolve(antigas)
+        }),
+    )
+    vi.mocked(api.criarContaFinanceira).mockImplementation(() => {
+      contas = [...contas, conta(99, '1.1.99', 'Banco novo')]
+      return Promise.resolve({ mensagem: 'ok', id_conta_financeira: 99 })
+    })
+    desenhar()
+    expect(
+      screen.queryByText('Nenhuma conta financeira cadastrada.'),
+    ).not.toBeInTheDocument()
+    await u.click(screen.getByRole('button', { name: 'Nova conta financeira' }))
+    await screen.findByRole('option', { name: /Banco novo/ })
+    await screen.findByRole('option', { name: 'Conta Corrente' })
+    const [contaContabil, tipo] = screen.getAllByRole('combobox')
+    await u.selectOptions(contaContabil!, '500')
+    await u.selectOptions(tipo!, 'Conta Corrente')
+    await u.click(screen.getByRole('button', { name: 'Cadastrar' }))
+    await waitFor(() => expect(api.criarContaFinanceira).toHaveBeenCalled())
+    responder()
+    // na lista, e não na opção do formulário, que tem o mesmo texto
+    await waitFor(() => expect(nomesNaTela()).toContain('1.1.99 — Banco novo'))
+  })
+
   it('a conta recém-cadastrada aparece: a lista vai à página dela', async () => {
     const u = userEvent.setup()
     vi.mocked(api.criarContaFinanceira).mockImplementation(() => {
@@ -137,7 +169,8 @@ describe('Contas financeiras: ordem, busca e páginas de 10', () => {
     await u.selectOptions(tipo!, 'Conta Corrente')
     await u.click(screen.getByRole('button', { name: 'Cadastrar' }))
     await waitFor(() => expect(api.criarContaFinanceira).toHaveBeenCalled())
-    expect(await screen.findByText('1.1.99 — Banco novo')).toBeInTheDocument()
+    // na lista, e não na opção do formulário, que tem o mesmo texto
+    await waitFor(() => expect(nomesNaTela()).toContain('1.1.99 — Banco novo'))
     expect(screen.getByText(/^Página 2 de 2/)).toBeInTheDocument()
   })
 
