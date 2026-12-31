@@ -114,7 +114,10 @@ const historico = (titulo: Locator) =>
 
 /** "Lançado por" diz o nome e o cargo de quem lançou, nunca o e-mail; o histórico também não. */
 async function conferirQuemLancou(titulo: Locator): Promise<void> {
-  await expect(dado(titulo, 'Lançado por')).toContainText(/.+, .+ · /)
+  await expect(
+    dado(titulo, 'Lançado por'),
+    'FALTA DADO, não é defeito da tela: "Lançado por" veio sem o cargo porque o Tesoureiro de teste está sem mandato em vigor na homologação. Registre o mandato dele (o robô v5.4d-04 faz isso) e rode de novo',
+  ).toContainText(/.+, .+ · /)
   await expect(dado(titulo, 'Lançado por')).not.toContainText('@')
   await expect(
     titulo.getByRole('region', { name: 'Histórico deste título' }),

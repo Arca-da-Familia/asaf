@@ -178,7 +178,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'Tudo sobre um título: valor, vencimento, quem paga ou recebe, a categoria e de onde ele veio.',
     passos: [
       'Em "Origem", veja de onde o título veio: a mensalidade e o mês, a parcela de uma negociação, uma compra, um reembolso, uma conta fixa ou um evento.',
-      'Se falta a nota fiscal, anexe o PDF ou a foto, confira e clique em "Guardar a nota fiscal". Depois de guardada, ela não pode ser trocada por aqui.',
+      'Se falta a nota fiscal, anexe o PDF ou a foto, confira e clique em "Guardar a nota fiscal". Depois de guardada, ela não pode ser trocada por aqui. Se o Conselho Fiscal já aprovou o título, um conselheiro precisa reabrir a auditoria dele antes.',
       'Em "Histórico deste título", veja quando ele foi lançado e por quem, se passou do vencimento, as baixas e os estornos.',
       'Em "Baixas", cada pagamento aparece com a forma, a data, a conta e o comprovante.',
       'Se o título está em aberto, "Dar baixa" registra o pagamento; em entradas, "Ver Pix" mostra o código.',

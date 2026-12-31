@@ -729,6 +729,58 @@ describe('a nota fiscal e o histórico no título aberto', () => {
     expect(vi.mocked(api.anexarNotaFiscal).mock.calls[0]![0]).toBe(7)
   })
 
+  it('dois cliques seguidos em "Guardar a nota fiscal" mandam um pedido só; depois de uma recusa, dá para tentar de novo', async () => {
+    const u = userEvent.setup()
+    vi.mocked(api.anexarNotaFiscal).mockRejectedValue(new Error('Sem conexão.'))
+    desenhar('/financeiro/titulos/7')
+    await u.upload(
+      await screen.findByLabelText('Nota fiscal'),
+      notaDe('nota.pdf'),
+    )
+    const botao = await screen.findByRole('button', {
+      name: 'Guardar a nota fiscal',
+    })
+    // sem espera entre os cliques: o segundo chega antes de o botão se redesenhar desligado
+    fireEvent.click(botao)
+    fireEvent.click(botao)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Sem conexão.')
+    expect(api.anexarNotaFiscal).toHaveBeenCalledTimes(1)
+    await u.click(screen.getByRole('button', { name: 'Guardar a nota fiscal' }))
+    await waitFor(() => expect(api.anexarNotaFiscal).toHaveBeenCalledTimes(2))
+  })
+
+  it('no título que o Conselho Fiscal já aprovou, explica que ele precisa ser reaberto e não oferece anexar; passa no axe', async () => {
+    const auditoria = {
+      situacao: 'Aprovado',
+      aprovacoes: 2,
+      quorum: 2,
+      votos: [],
+    }
+    vi.mocked(api.obterTitulo).mockResolvedValue(tituloDetalhado({ auditoria }))
+    const { container, unmount } = desenhar('/financeiro/titulos/7')
+    expect(
+      await screen.findByText(
+        'O Conselho Fiscal já aprovou este título, e ele está travado. Para anexar a nota, peça a um conselheiro que reabra a auditoria do título.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByLabelText('Nota fiscal')).not.toBeInTheDocument()
+    expect(await axe(container)).toHaveNoViolations()
+    unmount()
+
+    // com a nota já anexada, ela continua à vista
+    vi.mocked(api.obterTitulo).mockResolvedValue(
+      tituloDetalhado({
+        auditoria,
+        nota_fiscal: '/uploads/comprovantes/n.pdf',
+      }),
+    )
+    desenhar('/financeiro/titulos/7')
+    expect(
+      await screen.findByRole('link', { name: 'Ver nota fiscal' }),
+    ).toBeVisible()
+    expect(screen.queryByText(/ele está travado/)).not.toBeInTheDocument()
+  })
+
   it('a recusa do servidor aparece e o arquivo escolhido continua lá', async () => {
     const u = userEvent.setup()
     vi.mocked(api.anexarNotaFiscal).mockRejectedValue(

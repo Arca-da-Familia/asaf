@@ -1,8 +1,8 @@
 // v9.6d - a caixa da nota fiscal no título aberto (desenho aprovado, `fin-titulos`): tracejada enquanto falta, verde quando já está. O arquivo escolhido
 // só vale depois de "Guardar a nota fiscal": é a hora de conferir, porque a nota guardada não se troca por aqui.
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Check, Upload } from 'lucide-react'
-import { useState } from 'react'
+import { Check, Lock, Upload } from 'lucide-react'
+import { useRef, useState } from 'react'
 
 import {
   Anexo,
@@ -20,7 +20,7 @@ const BOLINHA =
 export function NotaFiscalDoTitulo({
   titulo,
 }: {
-  titulo: Pick<TituloDetalhado, 'id_titulo' | 'nota_fiscal'>
+  titulo: Pick<TituloDetalhado, 'id_titulo' | 'nota_fiscal' | 'auditoria'>
 }) {
   const queryClient = useQueryClient()
   const [caminho, setCaminho] = useState('')
@@ -28,7 +28,12 @@ export function NotaFiscalDoTitulo({
   const guardar = useMutation({
     mutationFn: () => anexarNotaFiscal(titulo.id_titulo, caminho),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['titulos'] }),
+    onError: () => {
+      enviando.current = false
+    },
   })
+  // o segundo clique pode chegar antes de o botão se redesenhar desligado
+  const enviando = useRef(false)
 
   if (titulo.nota_fiscal)
     return (
@@ -48,6 +53,24 @@ export function NotaFiscalDoTitulo({
           >
             Ver nota fiscal
           </a>
+        </div>
+      </div>
+    )
+
+  // a mesma trava do estorno: o que o Conselho aprovou só muda depois de reaberto (o servidor também recusa)
+  if (titulo.auditoria.situacao === 'Aprovado')
+    return (
+      <div className={cn(CAIXA, 'border-dashed border-input bg-background')}>
+        <span className={cn(BOLINHA, 'border border-border bg-card')}>
+          <Lock aria-hidden="true" />
+        </span>
+        <div className="min-w-0 text-sm">
+          <p className="font-medium">Nota fiscal não anexada</p>
+          <p className="text-muted-foreground">
+            O Conselho Fiscal já aprovou este título, e ele está travado. Para
+            anexar a nota, peça a um conselheiro que reabra a auditoria do
+            título.
+          </p>
         </div>
       </div>
     )
@@ -79,7 +102,11 @@ export function NotaFiscalDoTitulo({
             <Button
               type="button"
               disabled={subindo || guardar.isPending || guardar.isSuccess}
-              onClick={() => guardar.mutate()}
+              onClick={() => {
+                if (enviando.current) return
+                enviando.current = true
+                guardar.mutate()
+              }}
               className="min-h-11 self-start max-sm:w-full sm:min-h-9"
             >
               {guardar.isPending
