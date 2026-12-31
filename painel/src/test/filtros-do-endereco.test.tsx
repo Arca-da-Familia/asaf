@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { Link, MemoryRouter, useLocation } from 'react-router'
+import { Link, MemoryRouter, useLocation, useNavigate } from 'react-router'
+import { useEffect, useLayoutEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useFiltrosDoEndereco } from '@/lib/filtros-do-endereco'
@@ -87,6 +88,7 @@ afterEach(() => {
 describe('useFiltrosDoEndereco', () => {
   function Tela() {
     const [filtros, mudar] = useFiltrosDoEndereco()
+    const navegar = useNavigate()
     return (
       <>
         <p>mês {filtros.get('mes') ?? 'atual'}</p>
@@ -96,6 +98,11 @@ describe('useFiltrosDoEndereco', () => {
           saídas
         </button>
         <button onClick={() => mudar({ busca: 'silva' })}>busca</button>
+        <button onClick={() => navegar(-1)}>voltar</button>
+        <button onClick={() => navegar(1)}>avançar</button>
+        <button onClick={() => navegar('/?aba=x', { replace: true })}>
+          troca de fora
+        </button>
       </>
     )
   }
@@ -126,6 +133,52 @@ describe('useFiltrosDoEndereco', () => {
     expect(noEndereco()).toEqual({})
     tocar('saídas')
     expect(noEndereco()).toEqual({ tipo: 'A Pagar' })
+  })
+
+  it('voltar e avançar: a escolha seguinte parte dos filtros da página em que a pessoa está', () => {
+    desenhar(<Tela />)
+    tocar('outubro')
+    fireEvent.click(screen.getByRole('link', { name: 'Pelo menu' }))
+    tocar('saídas')
+    tocar('voltar')
+    expect(noEndereco()).toEqual({ mes: '2026-10' })
+    tocar('busca')
+    expect(noEndereco()).toEqual({ mes: '2026-10', busca: 'silva' })
+    tocar('avançar')
+    expect(noEndereco()).toEqual({ tipo: 'A Pagar' })
+    tocar('busca')
+    expect(noEndereco()).toEqual({ tipo: 'A Pagar', busca: 'silva' })
+  })
+
+  it('a escolha que aparece atrasada na tela não desfaz a mais nova', () => {
+    // três escolhas: a segunda sai enquanto a primeira está aparecendo na tela, e a terceira logo depois, antes de a segunda aparecer
+    function TelaLenta() {
+      const [filtros, mudar] = useFiltrosDoEndereco()
+      const soAPrimeira = filtros.has('mes') && !filtros.has('tipo')
+      useLayoutEffect(() => {
+        if (soAPrimeira) mudar({ tipo: 'A Pagar' })
+      }, [soAPrimeira, mudar])
+      useEffect(() => {
+        if (soAPrimeira) mudar({ busca: 'silva' })
+      }, [soAPrimeira, mudar])
+      return <button onClick={() => mudar({ mes: '2026-10' })}>outubro</button>
+    }
+    desenhar(<TelaLenta />)
+    tocar('outubro')
+    expect(noEndereco()).toEqual({
+      mes: '2026-10',
+      tipo: 'A Pagar',
+      busca: 'silva',
+    })
+  })
+
+  it('troca de endereço feita por outra parte do painel, no lugar da atual: os filtros de antes não voltam', () => {
+    desenhar(<Tela />)
+    tocar('outubro')
+    tocar('troca de fora')
+    expect(noEndereco()).toEqual({ aba: 'x' })
+    tocar('busca')
+    expect(noEndereco()).toEqual({ aba: 'x', busca: 'silva' })
   })
 })
 
@@ -240,5 +293,38 @@ describe('digitar na busca e escolher um filtro antes de a busca ir ao endereço
     })
     fireEvent.change(filtro, { target: { value: valor } })
     await waitFor(() => expect(noEndereco()).toEqual(esperado))
+  })
+})
+
+describe('mudar um filtro volta à primeira página', () => {
+  it.each([
+    [
+      'Auditoria financeira',
+      <AuditoriaFinanceiraPage key="t" />,
+      '/auditoria-financeira',
+    ],
+    ['Títulos', <TitulosPage key="t" />, '/api/titulos'],
+  ])('%s', async (_nome, tela, rota) => {
+    const paginasPedidas = () =>
+      vi
+        .mocked(fetch)
+        .mock.calls.map(([pedido]) =>
+          pedido instanceof Request ? pedido.url : String(pedido),
+        )
+        .filter((url) => url.includes(rota) && url.includes('pagina='))
+        .map((url) => new URL(url, 'http://localhost').searchParams)
+    desenhar(tela, '/?pagina=3&mes=2026-10')
+    await waitFor(() =>
+      expect(paginasPedidas().at(-1)?.get('pagina')).toBe('3'),
+    )
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Tipo' }), {
+      target: { value: 'A Pagar' },
+    })
+    await waitFor(() =>
+      expect(noEndereco()).toEqual({ mes: '2026-10', tipo: 'A Pagar' }),
+    )
+    await waitFor(() =>
+      expect(paginasPedidas().at(-1)?.get('pagina')).toBe('1'),
+    )
   })
 })
