@@ -22,6 +22,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   obterContribuicaoDoAssociado: vi.fn(),
   mudarContribuicaoDoAssociado: vi.fn(),
   gerarCobrancas: vi.fn(),
+  listarMesesDeCobranca: vi.fn(),
   gerarCobrancaBloco: vi.fn(),
   listarAssociadosParaSelecao: vi.fn(),
   listarPlanosContribuicao: vi.fn(),
@@ -281,12 +282,44 @@ const PREVIA: PrevisaoCobranca = {
   reconhecimentos_receita_diferida: [],
 }
 
+async function escolherOMes(u: ReturnType<typeof userEvent.setup>) {
+  const mes = await screen.findByRole('combobox', { name: 'Mês da cobrança' })
+  await within(mes).findByRole('option', { name: 'Janeiro de 2027' })
+  await u.selectOptions(mes, '2027-01')
+  return mes
+}
+
 describe('Gerar cobranças com a periodicidade (v9.6a)', () => {
+  beforeEach(() => {
+    vi.mocked(api.listarMesesDeCobranca).mockResolvedValue({
+      meses: ['2027-01', '2027-02'],
+    })
+  })
+
+  it('o mês é escolhido numa lista, que começa no primeiro mês cobrado', async () => {
+    const u = userEvent.setup()
+    vi.mocked(api.gerarCobrancas).mockResolvedValue(PREVIA)
+    desenhar(<GerarCobrancasPage />)
+    const mes = await escolherOMes(u)
+    expect(
+      within(mes)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Selecione o mês…', 'Janeiro de 2027', 'Fevereiro de 2027'])
+    expect(
+      screen.getByRole('combobox', { name: 'Primeiro mês do bloco' }),
+    ).toHaveTextContent('Fevereiro de 2027')
+    await u.selectOptions(mes, '')
+    await u.click(screen.getByRole('button', { name: 'Ver prévia' }))
+    expect(await screen.findByText('Escolha o mês.')).toBeVisible()
+    expect(api.gerarCobrancas).not.toHaveBeenCalled()
+  })
+
   it('a linha do semestral mostra o período e a proporção; o mensal fica como sempre; os avisos aparecem com quem ficou de fora', async () => {
     const u = userEvent.setup()
     vi.mocked(api.gerarCobrancas).mockResolvedValue(PREVIA)
     desenhar(<GerarCobrancasPage />)
-    await u.type(screen.getByPlaceholderText('2026-10'), '2027-01')
+    await escolherOMes(u)
     await u.click(screen.getByRole('button', { name: 'Ver prévia' }))
     const linhaSemestral = (await screen.findByText(/Bia Semestral/)).closest(
       'div',
@@ -324,7 +357,7 @@ describe('Gerar cobranças com a periodicidade (v9.6a)', () => {
       associados_sem_plano: [],
     })
     desenhar(<GerarCobrancasPage />)
-    await u.type(screen.getByPlaceholderText('2026-10'), '2027-01')
+    await escolherOMes(u)
     await u.click(screen.getByRole('button', { name: 'Ver prévia' }))
     await screen.findByText(/Bia Semestral/)
     expect(screen.queryByText('Atenção: nem todos foram cobrados')).toBeNull()

@@ -198,6 +198,11 @@ describe('Contas financeiras: saldo inicial', () => {
     await u.click(
       await screen.findByRole('button', { name: /^Corrigir saldo inicial/ }),
     )
+    expect(
+      janela().getByText(
+        /Só dá enquanto o primeiro mês desta conta não foi fechado na Conciliação/,
+      ),
+    ).toBeVisible()
     await u.type(janela().getByLabelText('Motivo da correção'), 'Valor trocado')
     await u.click(
       janela().getByRole('button', { name: 'Estornar para corrigir' }),

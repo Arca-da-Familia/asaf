@@ -9,12 +9,14 @@ import {
   verificarDuplicidade,
   type LinhaImportacao,
   type ResultadoImportacao,
+  type VeredictoDuplicidade,
 } from '@/lib/api'
 import { hojeParaCampoDeData } from '@/lib/atendimentos'
 import { formatarData } from '@/lib/datas'
 import {
   CAMPOS_SISTEMA,
   aplicarMapeamento,
+  apontarRepetidas,
   conferirLinha,
   dataDaPlanilha,
   planilhaModeloCsv,
@@ -28,18 +30,53 @@ import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/layout/PageHeader'
 
 type LinhaRevisada = Record<ChaveCampoSistema, string> & {
+  /** O número da linha na planilha aberta. */
+  numero: number
   erro: string | null
-  duplicidade: 'cpf_exato' | 'nome_e_nascimento' | null
-  nomeEncontrado: string | null
-  resolucao: 'nova' | 'ignorar'
+  /** Quem já está no cadastro com este CPF, ou com este nome e nascimento: a linha fica de fora. */
+  jaCadastrado: string | null
+  descartados: VeredictoDuplicidade['descartados']
 }
+
+const CONTATOS = [
+  ['email_contato', 'E-mail'],
+  ['telefone_whatsapp', 'Telefone'],
+] as const
 
 const PASSOS = [
   'Enviar arquivo',
-  'Mapear colunas',
+  'Conferir colunas',
   'Revisar',
   'Confirmar',
 ] as const
+
+const entra = (l: LinhaRevisada) => !l.erro && !l.jaCadastrado
+
+/** O que vai acontecer com a linha, em palavras: o erro, quem já está no cadastro, o contato que não vale ou "Pronta". */
+function SituacaoDaLinha({ linha }: { linha: LinhaRevisada }) {
+  if (linha.erro) return <span className="text-destructive">{linha.erro}</span>
+  if (linha.jaCadastrado)
+    return (
+      <span className="text-amber-700 dark:text-amber-400">
+        Já está no cadastro ({linha.jaCadastrado}): fica de fora
+      </span>
+    )
+  return (
+    <>
+      <span className="text-emerald-700 dark:text-emerald-400">Pronta</span>
+      {CONTATOS.filter(([campo]) => linha.descartados.includes(campo)).map(
+        ([campo, rotulo]) => (
+          <span
+            key={campo}
+            className="block text-amber-700 dark:text-amber-400"
+          >
+            {rotulo} “{linha[campo]}” não vale: a pessoa entra sem ele
+          </span>
+        ),
+      )}
+    </>
+  )
+}
 
 export function ImportarAssociadosPage() {
   const [passo, setPasso] = useState(0)
@@ -79,7 +116,7 @@ export function ImportarAssociadosPage() {
       setPasso(1)
     } catch {
       setErroGeral(
-        'Não foi possível ler o arquivo. Confirme que é um CSV válido.',
+        'Não foi possível ler o arquivo. Confira se a planilha foi salva como CSV.',
       )
     }
   }
@@ -91,7 +128,7 @@ export function ImportarAssociadosPage() {
     )
     if (faltando.length > 0) {
       setErroGeral(
-        `Mapeie os campos obrigatórios: ${faltando.map((c) => c.rotulo).join(', ')}.`,
+        `Escolha a coluna de: ${faltando.map((c) => c.rotulo).join(', ')}.`,
       )
       return
     }
@@ -114,23 +151,32 @@ export function ImportarAssociadosPage() {
             linhasParaChecar.map((l) => ({
               nome_completo: l.nome_completo,
               cpf: l.cpf,
+              email_contato: l.email_contato || undefined,
+              telefone_whatsapp: l.telefone_whatsapp || undefined,
               data_nascimento: l.data_nascimento || undefined,
+              data_admissao: l.data_admissao || undefined,
             })),
           )
         : { resultados: [] }
-      const duplicidadePorIndiceOriginal = new Map(
+      const conferidas = new Map(
         linhasParaChecar.map((l, ordem) => [l.indice, resultados[ordem]]),
       )
 
       const revisadas: LinhaRevisada[] = comValidacaoLocal.map((r, i) => {
-        const dup = duplicidadePorIndiceOriginal.get(i)
+        const conferida = conferidas.get(i)
         return {
           ...r.linha,
-          erro: r.erro,
-          duplicidade: dup?.tipo ?? null,
-          nomeEncontrado: dup?.nome_encontrado ?? null,
-          resolucao: dup?.tipo ? 'ignorar' : 'nova',
+          numero: planilha.numeros[i]!,
+          erro: r.erro ?? conferida?.erro ?? null,
+          jaCadastrado: conferida?.tipo
+            ? (conferida.nome_encontrado ?? 'outra pessoa')
+            : null,
+          descartados: conferida?.descartados ?? [],
         }
+      })
+      const candidatas = revisadas.filter(entra)
+      apontarRepetidas(candidatas).forEach((erro, i) => {
+        candidatas[i]!.erro = erro
       })
       setLinhasRevisadas(revisadas)
       setPasso(2)
@@ -143,33 +189,41 @@ export function ImportarAssociadosPage() {
     }
   }
 
-  function alterarResolucao(indice: number, resolucao: 'nova' | 'ignorar') {
-    setLinhasRevisadas((atual) =>
-      atual.map((l, i) => (i === indice ? { ...l, resolucao } : l)),
-    )
-  }
-
   async function confirmarImportacao() {
     setCarregando(true)
     setErroGeral(null)
     try {
-      const linhas: LinhaImportacao[] = linhasRevisadas
-        .filter((l) => !l.erro)
-        .map((l) => ({
-          nome_completo: l.nome_completo,
-          cpf: l.cpf,
-          email_contato: l.email_contato || undefined,
-          telefone_whatsapp: l.telefone_whatsapp || undefined,
-          data_nascimento: l.data_nascimento || undefined,
-          data_admissao: l.data_admissao || undefined,
-          categoria: l.categoria,
-          resolucao: l.resolucao,
-        }))
+      const contato = (
+        l: LinhaRevisada,
+        campo: (typeof CONTATOS)[number][0],
+      ) => (l.descartados.includes(campo) ? undefined : l[campo] || undefined)
+      const linhas: LinhaImportacao[] = prontas.map((l) => ({
+        nome_completo: l.nome_completo,
+        cpf: l.cpf,
+        email_contato: contato(l, 'email_contato'),
+        telefone_whatsapp: contato(l, 'telefone_whatsapp'),
+        data_nascimento: l.data_nascimento || undefined,
+        data_admissao: l.data_admissao || undefined,
+        categoria: l.categoria,
+        resolucao: 'nova',
+      }))
       const resposta = await importarLote(linhas)
       setResultado(resposta)
       setPasso(3)
-    } catch {
-      setErroGeral('Falha ao importar o lote. Nada foi gravado.')
+    } catch (e) {
+      // a recusa do servidor vem com a posição da linha no que foi enviado; a pessoa precisa da linha da planilha
+      const recusas = (e instanceof ApiError ? e.errosCampos : []).map(
+        ({ campo, mensagem }) => {
+          const linha = prontas[Number(campo.split('.')[1])]
+          return linha ? `Linha ${linha.numero}: ${mensagem}` : mensagem
+        },
+      )
+      // sem resposta do servidor, não dá para afirmar que nada foi gravado
+      setErroGeral(
+        e instanceof ApiError && e.status < 500
+          ? `Nada foi gravado. ${recusas.join(' ') || e.message}`
+          : 'O servidor não confirmou a importação. Veja na lista de associados se as pessoas entraram antes de tentar de novo.',
+      )
     } finally {
       setCarregando(false)
     }
@@ -182,28 +236,21 @@ export function ImportarAssociadosPage() {
       await desfazerLote(resultado.id_lote)
       setDesfeito(true)
     } catch {
-      setErroGeral(
-        'Não foi possível desfazer o lote — veja o motivo na tela e tente novamente.',
-      )
+      setErroGeral('Não foi possível desfazer a importação. Tente de novo.')
     } finally {
       setCarregando(false)
     }
   }
 
-  const linhasValidas = linhasRevisadas.filter((l) => !l.erro)
-  const aSeremCriadas = linhasValidas.filter(
-    (l) => l.resolucao === 'nova',
-  ).length
-  const aSeremIgnoradas = linhasRevisadas.length - aSeremCriadas
-  const semEntrada = linhasValidas.filter(
-    (l) => l.resolucao === 'nova' && !l.data_admissao,
-  ).length
+  const prontas = linhasRevisadas.filter(entra)
+  const deFora = linhasRevisadas.length - prontas.length
+  const semEntrada = prontas.filter((l) => !l.data_admissao).length
 
   return (
     <>
       <PageHeader
         titulo="Importar associados"
-        descricao="Assistente de importação em massa a partir de planilha CSV — o arquivo é lido no seu navegador, nunca enviado bruto ao servidor."
+        descricao="Cadastre várias pessoas de uma vez a partir de uma planilha. Nada é gravado antes de você conferir e confirmar."
         trilha={[
           { rotulo: 'Início', href: '/' },
           { rotulo: 'Associados', href: '/associados' },
@@ -259,11 +306,14 @@ export function ImportarAssociadosPage() {
             </Button>
           </div>
           <p className="mb-4 text-sm text-muted-foreground">
-            Selecione um arquivo CSV com a primeira linha contendo os nomes das
-            colunas. Exportado do Excel/Google Sheets em "Salvar como &gt; CSV".
+            Escolha a planilha salva como CSV, com os nomes das colunas na
+            primeira linha. No Excel: Arquivo, Salvar como, tipo "CSV" (qualquer
+            um dos que aparecem). Nas Planilhas do Google: Arquivo, Fazer
+            download, "Valores separados por vírgula".
           </p>
           <input
             type="file"
+            aria-label="Planilha em CSV"
             accept=".csv,text/csv"
             onChange={aoSelecionarArquivo}
           />
@@ -273,8 +323,8 @@ export function ImportarAssociadosPage() {
       {passo === 1 && planilha && (
         <section className="rounded-xl border border-border bg-card p-6">
           <p className="mb-4 text-sm text-muted-foreground">
-            {planilha.linhas.length} linha(s) encontrada(s). Confirme qual
-            coluna do arquivo corresponde a cada campo do sistema.
+            {planilha.linhas.length} linha(s) encontrada(s). Confira de qual
+            coluna da planilha vem cada informação.
           </p>
           <div className="grid gap-4 sm:grid-cols-2">
             {CAMPOS_SISTEMA.map((campo) => (
@@ -299,7 +349,7 @@ export function ImportarAssociadosPage() {
                   }
                   className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
                 >
-                  <option value="">— não mapeado —</option>
+                  <option value="">— não tem na planilha —</option>
                   {planilha.cabecalhos.map((c) => (
                     <option key={c} value={c}>
                       {c}
@@ -314,7 +364,7 @@ export function ImportarAssociadosPage() {
             onClick={confirmarMapeamentoEValidar}
             disabled={carregando}
           >
-            {carregando ? 'Validando…' : 'Continuar'}
+            {carregando ? 'Conferindo…' : 'Continuar'}
           </Button>
         </section>
       )}
@@ -322,9 +372,10 @@ export function ImportarAssociadosPage() {
       {passo === 2 && (
         <section className="rounded-xl border border-border bg-card p-6">
           <p className="mb-4 text-sm text-muted-foreground">
-            {linhasValidas.length} de {linhasRevisadas.length} linha(s) passaram
-            na validação básica. Linhas com possível duplicidade precisam de uma
-            decisão antes de continuar.
+            {prontas.length} de {linhasRevisadas.length} linha(s) prontas para
+            entrar.
+            {deFora > 0 &&
+              ` ${deFora} fica(m) de fora: corrija na planilha e envie de novo, ou continue sem ela(s).`}
           </p>
           {semEntrada > 0 && (
             <p className="mb-4 rounded-md border border-border bg-azul-tinta px-3 py-2 text-sm">
@@ -338,17 +389,18 @@ export function ImportarAssociadosPage() {
             <table className="w-full text-sm">
               <thead className="sticky top-0 bg-muted">
                 <tr>
+                  <th className="p-2 text-left">Linha</th>
                   <th className="p-2 text-left">Nome</th>
                   <th className="p-2 text-left">CPF</th>
                   <th className="p-2 text-left">Categoria</th>
                   <th className="p-2 text-left">Entrada</th>
                   <th className="p-2 text-left">Situação</th>
-                  <th className="p-2 text-left">Ação</th>
                 </tr>
               </thead>
               <tbody>
-                {linhasRevisadas.map((l, i) => (
-                  <tr key={i} className="border-t border-border">
+                {linhasRevisadas.map((l) => (
+                  <tr key={l.numero} className="border-t border-border">
+                    <td className="p-2 text-muted-foreground">{l.numero}</td>
                     <td className="p-2">{l.nome_completo}</td>
                     <td className="p-2 font-mono">{l.cpf}</td>
                     <td className="p-2">{l.categoria}</td>
@@ -356,38 +408,7 @@ export function ImportarAssociadosPage() {
                       {dataDaPlanilha(l.data_admissao) || 'hoje'}
                     </td>
                     <td className="p-2">
-                      {l.erro ? (
-                        <span className="text-destructive">{l.erro}</span>
-                      ) : l.duplicidade === 'cpf_exato' ? (
-                        <span className="text-amber-700 dark:text-amber-400">
-                          CPF já cadastrado ({l.nomeEncontrado})
-                        </span>
-                      ) : l.duplicidade === 'nome_e_nascimento' ? (
-                        <span className="text-amber-700 dark:text-amber-400">
-                          Possível duplicata: {l.nomeEncontrado}
-                        </span>
-                      ) : (
-                        <span className="text-emerald-700 dark:text-emerald-400">
-                          OK
-                        </span>
-                      )}
-                    </td>
-                    <td className="p-2">
-                      {!l.erro && l.duplicidade && (
-                        <select
-                          value={l.resolucao}
-                          onChange={(e) =>
-                            alterarResolucao(
-                              i,
-                              e.target.value as 'nova' | 'ignorar',
-                            )
-                          }
-                          className="h-8 rounded-md border border-input bg-background px-2 text-xs"
-                        >
-                          <option value="ignorar">Ignorar esta linha</option>
-                          <option value="nova">Criar mesmo assim</option>
-                        </select>
-                      )}
+                      <SituacaoDaLinha linha={l} />
                     </td>
                   </tr>
                 ))}
@@ -398,7 +419,9 @@ export function ImportarAssociadosPage() {
             <Button variant="outline" onClick={() => setPasso(1)}>
               Voltar
             </Button>
-            <Button onClick={() => setPasso(3)}>Continuar</Button>
+            <Button onClick={() => setPasso(3)} disabled={prontas.length === 0}>
+              Continuar
+            </Button>
           </div>
         </section>
       )}
@@ -407,9 +430,9 @@ export function ImportarAssociadosPage() {
         <section className="rounded-xl border border-border bg-card p-6">
           <h2 className="font-semibold">Confirmar importação</h2>
           <p className="mt-2 text-sm text-muted-foreground">
-            <strong>{aSeremCriadas}</strong> associado(s) serão criados.{' '}
-            <strong>{aSeremIgnoradas}</strong> linha(s) serão ignoradas (erro de
-            validação ou duplicidade não resolvida para criação).
+            <strong>{prontas.length}</strong> pessoa(s) serão cadastradas.{' '}
+            <strong>{deFora}</strong> linha(s) ficam de fora, por erro ou porque
+            a pessoa já está no cadastro ou se repete na planilha.
           </p>
           <div className="mt-6 flex gap-3">
             <Button variant="outline" onClick={() => setPasso(2)}>
@@ -426,24 +449,25 @@ export function ImportarAssociadosPage() {
         <section className="rounded-xl border border-border bg-card p-6">
           <h2 className="font-semibold">Importação concluída</h2>
           <p className="mt-2 text-sm">
-            {resultado.criados} criado(s), {resultado.ignorados} ignorado(s),{' '}
-            {resultado.erros.length} erro(s).
+            {resultado.criados} criado(s),{' '}
+            {linhasRevisadas.length - resultado.criados} de fora.
           </p>
           {resultado.erros.length > 0 && (
             <ul className="mt-2 list-disc pl-5 text-sm text-destructive">
               {resultado.erros.map((e) => (
                 <li key={e.indice}>
-                  Linha {e.indice + 1}: {e.motivo}
+                  Linha {prontas[e.indice]?.numero}: {e.motivo}
                 </li>
               ))}
             </ul>
           )}
           <p className="mt-4 text-xs text-muted-foreground">
-            Lote nº {resultado.id_lote}
+            Importação nº {resultado.id_lote}
           </p>
           {desfeito ? (
             <p className="mt-2 text-sm text-emerald-700 dark:text-emerald-400">
-              Lote desfeito — os associados criados por ele foram removidos.
+              Importação desfeita: as pessoas cadastradas por ela foram
+              retiradas.
             </p>
           ) : (
             resultado.criados > 0 && (

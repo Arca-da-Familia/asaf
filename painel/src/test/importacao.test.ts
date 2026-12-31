@@ -5,6 +5,7 @@ import {
   COLUNAS_DA_PLANILHA_MODELO,
   aplicarMapeamento,
   dataParaOSistema,
+  apontarRepetidas,
   parseArquivoCsv,
   planilhaModeloCsv,
   conferirLinha,
@@ -52,6 +53,85 @@ describe('aplicarMapeamento', () => {
   })
 })
 
+describe('parseArquivoCsv', () => {
+  const ler = (conteudo: BlobPart) =>
+    parseArquivoCsv(new File([conteudo], 'associados.csv'))
+
+  it('lê os acentos da planilha salva no formato antigo do Windows (ANSI) e no UTF-8', async () => {
+    const texto = 'Nome;Situação\r\nJoão da Conceição;ok\r\n'
+    const ansi = Uint8Array.from(texto, (letra) => letra.charCodeAt(0))
+    for (const conteudo of [ansi, texto, `\uFEFF${texto}`]) {
+      const planilha = await ler(conteudo)
+      expect(planilha.cabecalhos).toEqual(['Nome', 'Situação'])
+      expect(planilha.linhas).toEqual([
+        { Nome: 'João da Conceição', Situação: 'ok' },
+      ])
+    }
+  })
+
+  it('pula a linha em branco, mas guarda o número que cada linha tem na planilha', async () => {
+    const planilha = await ler(
+      'Nome;CPF\r\nAna;1\r\n;\r\n\r\nBia;2\r\n;;;;\r\n',
+    )
+    expect(planilha.linhas.map((l) => l.Nome)).toEqual(['Ana', 'Bia'])
+    expect(planilha.numeros).toEqual([2, 5])
+  })
+
+  it('duas colunas com o mesmo nome continuam separadas, e a primeira é a que vale', async () => {
+    const planilha = await ler('Nome;Telefone;Telefone\r\nAna;91;92\r\n')
+    expect(planilha.cabecalhos).toEqual([
+      'Nome',
+      'Telefone',
+      'Telefone (coluna 3)',
+    ])
+    expect(planilha.linhas[0]!.Telefone).toBe('91')
+  })
+})
+
+describe('apontarRepetidas', () => {
+  const linha = (nome: string, cpf: string, nascimento = '') => ({
+    nome_completo: nome,
+    cpf,
+    data_nascimento: nascimento,
+  })
+
+  it('a mesma pessoa duas vezes: só a primeira entra', () => {
+    expect(
+      apontarRepetidas([
+        { ...linha('João de Teste', '529.982.247-25'), numero: 2 },
+        { ...linha('JOAO DE TESTE', '52998224725'), numero: 5 },
+        { ...linha('Outra de Teste', '11144477735'), numero: 6 },
+      ]),
+    ).toEqual([null, 'É a mesma pessoa da linha 2.', null])
+  })
+
+  it('o mesmo CPF em nomes diferentes: nenhuma das duas entra, porque uma está errada', () => {
+    expect(
+      apontarRepetidas([
+        { ...linha('João de Teste', '52998224725'), numero: 2 },
+        { ...linha('Bia de Teste', '52998224725'), numero: 3 },
+      ]),
+    ).toEqual([
+      'O mesmo CPF está na linha 3, com outro nome.',
+      'O mesmo CPF está na linha 2, com outro nome.',
+    ])
+  })
+
+  it('o mesmo nome e nascimento com CPF diferente: nenhuma das duas entra', () => {
+    expect(
+      apontarRepetidas([
+        { ...linha('Bia de Teste', '52998224725', '1980-01-02'), numero: 2 },
+        { ...linha('Bia de Teste', '11144477735', '1980-01-02'), numero: 9 },
+        { ...linha('Bia de Teste', '12345678909'), numero: 10 },
+      ]),
+    ).toEqual([
+      'A mesma pessoa está na linha 9, com outro CPF.',
+      'A mesma pessoa está na linha 2, com outro CPF.',
+      null,
+    ])
+  })
+})
+
 describe('conferirLinha', () => {
   const CATEGORIAS = ['Efetivo', 'Contribuinte', 'Fundador']
   const conferir = (trocas: Record<string, string>) =>
@@ -79,6 +159,17 @@ describe('conferirLinha', () => {
     expect(conferir({ categoria: 'Sócio' }).erro).toBe(
       'A categoria “Sócio” não existe. Use uma destas: Efetivo, Contribuinte, Fundador.',
     )
+  })
+
+  it('explica o CPF que o Excel estragou: sem o zero do começo ou abreviado', () => {
+    expect(conferir({ cpf: '1234567890' }).erro).toBe(
+      'CPF sem o zero do começo, que o Excel tira. Deixe a coluna do CPF como Texto e escreva 012.345.678-90.',
+    )
+    expect(conferir({ cpf: '5,29982E+10' }).erro).toBe(
+      'O Excel abreviou este CPF. Deixe a coluna do CPF como Texto e escreva o número inteiro.',
+    )
+    expect(conferir({ cpf: '1234567891' }).erro).toBe('CPF inválido.')
+    expect(conferir({ cpf: '' }).erro).toBe('Falta o CPF.')
   })
 
   it('aponta a data que não existe, a do futuro e a entrada antes do nascimento', () => {

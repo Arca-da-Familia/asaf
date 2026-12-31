@@ -61,9 +61,12 @@ export const AJUDA: Record<string, AjudaDaTela> = {
     passos: [
       '"Baixar planilha modelo" traz as colunas que o sistema reconhece. Preencha uma pessoa por linha.',
       'Quem já era associado antes do sistema: preencha a coluna "Data de entrada". Em branco, vale o dia da importação.',
-      'Em "Revisar", confira a categoria e a entrada de cada pessoa. A linha com erro diz o que corrigir e não é gravada.',
-      'Só "Confirmar importação" grava. Se algo saiu errado, "Desfazer esta importação" remove o lote.',
+      'Em "Revisar", confira cada pessoa. O número é o da linha na planilha; a linha com erro diz o que corrigir e fica de fora, e a pessoa repetida também.',
+      'E-mail ou telefone que não vale não impede o cadastro: a pessoa entra sem ele, com um aviso na linha. Complete depois, na ficha.',
+      'Só "Confirmar importação" grava. Se algo saiu errado, "Desfazer esta importação" retira as pessoas que ela cadastrou.',
     ],
+    atencao:
+      'O Excel tira o zero do começo do CPF. Antes de preencher, deixe a coluna do CPF como Texto.',
   },
   '/associados/credenciais': {
     paraQue:
@@ -208,10 +211,10 @@ export const AJUDA: Record<string, AjudaDaTela> = {
     paraQue:
       'Gerar de uma vez as contribuições de um mês, sempre com uma prévia antes de confirmar: quem paga mensal é cobrado todo mês; quem paga semestral, em janeiro (janeiro a junho) e em julho (julho a dezembro).',
     passos: [
-      'Preencha "Competência (AAAA-MM)", por exemplo 2026-10, e clique em "Ver prévia".',
+      'Escolha o "Mês da cobrança" e clique em "Ver prévia". A lista começa no primeiro mês cobrado pelo sistema, que a presidência define em "Regras do sistema".',
       'Confira quantas cobranças serão geradas, o total, as já existentes e os isentos; no semestral, a linha mostra o período cobrado. Se estiver certo, clique em "Confirmar geração".',
       'Se aparecer "Atenção: nem todos foram cobrados", leia o motivo (por exemplo, a categoria não tem o plano semestral) e veja em "Quem ficou sem cobrança".',
-      'Para quem paga vários meses adiantado com desconto, use "Gerar cobrança em bloco", com o associado, o plano e o mês-gatilho.',
+      'Para quem paga vários meses adiantado com desconto, use "Gerar cobrança em bloco", com o associado, o plano e o primeiro mês do bloco.',
     ],
     atencao:
       'Gerar o mesmo mês de novo não duplica: quem já tem cobrança naquela competência fica de fora. Quem passa a semestral no meio do semestre paga só o resto dele. Ninguém é cobrado por mês anterior à sua data de entrada.',
@@ -422,7 +425,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'Use "Procurar conta financeira" (código ou nome) para achar uma conta.',
       '"Nova conta financeira" liga uma conta do plano de contas (do tipo Ativo) a um caixa, conta corrente ou aplicação.',
       '"Lançar saldo inicial" registra, uma vez só, o dinheiro que a conta já tinha no dia em que os lançamentos começam. Ele não conta como receita nem como despesa.',
-      'Errou o saldo inicial? "Corrigir" pede o motivo, estorna o lançamento e libera um novo.',
+      'Errou o saldo inicial? "Corrigir" pede o motivo, estorna o lançamento e libera um novo. Só dá enquanto o primeiro mês da conta não foi fechado.',
     ],
     atencao:
       'Lance o saldo inicial antes de fechar o primeiro mês na Conciliação: com o mês fechado, a conta não aceita mais lançamento até ele.',

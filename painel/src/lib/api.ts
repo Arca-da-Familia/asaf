@@ -967,10 +967,14 @@ export type VeredictoDuplicidade = {
   tipo: 'cpf_exato' | 'nome_e_nascimento' | null
   id_associado: number | null
   nome_encontrado: string | null
+  /** O que a gravação recusaria nesta linha. */
+  erro: string | null
+  /** O contato que não vale: a pessoa entra sem ele. */
+  descartados: ('email_contato' | 'telefone_whatsapp')[]
 }
 
 export function verificarDuplicidade(
-  linhas: { nome_completo: string; cpf: string; data_nascimento?: string }[],
+  linhas: Omit<LinhaImportacao, 'categoria' | 'resolucao'>[],
 ): Promise<{ resultados: VeredictoDuplicidade[] }> {
   return apiFetch('/api/associados/verificar-duplicidade', {
     method: 'POST',
@@ -1365,8 +1369,8 @@ export type AssociadoDetalhe = {
   id_usuario: number | null
   nome_completo: string
   cpf_mascarado: string | null
-  email_contato: string
-  telefone_whatsapp: string
+  email_contato: string | null // quem veio da planilha pode não ter contato
+  telefone_whatsapp: string | null
   categoria: string
   status_arrolamento: string | null
   foto: string | null
@@ -1391,16 +1395,17 @@ export function obterAssociado(idAssociado: number): Promise<AssociadoDetalhe> {
 }
 
 export type AssociadoAdminUpdateInput = {
+  // contato e endereço: em branco, fica o que já está no cadastro
   nome_completo: string
-  email_contato: string
-  telefone_whatsapp: string
+  email_contato?: string
+  telefone_whatsapp?: string
   categoria: string
-  cep: string
-  logradouro: string
-  numero: string
-  bairro: string
-  cidade: string
-  estado: string
+  cep?: string
+  logradouro?: string
+  numero?: string
+  bairro?: string
+  cidade?: string
+  estado?: string
   data_nascimento?: string
   data_admissao?: string // a data de entrada; sem ela, fica a que está
   estado_civil?: string
@@ -3936,6 +3941,11 @@ export type PrevisaoCobranca = {
     valor: number
     id_lancamento: number
   }[]
+}
+
+/** Os meses (AAAA-MM) que dá para cobrar, do início da cobrança ao fim do ano que vem. */
+export function listarMesesDeCobranca(): Promise<{ meses: string[] }> {
+  return apiFetch('/api/contribuicoes/meses-de-cobranca')
 }
 
 export function gerarCobrancas(

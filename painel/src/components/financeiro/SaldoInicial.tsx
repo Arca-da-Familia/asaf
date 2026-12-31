@@ -281,7 +281,8 @@ function Corrigir({ conta, onFechar, devolverFoco }: DialogoProps) {
         <p>
           O lançamento de {formatarReais(conta.saldo_inicial!.valor)} é
           estornado e continua no Razão, com o motivo. Depois, lance o saldo
-          inicial certo nesta mesma tela.
+          inicial certo nesta mesma tela. Só dá enquanto o primeiro mês desta
+          conta não foi fechado na Conciliação.
         </p>
       }
       onFechar={onFechar}
