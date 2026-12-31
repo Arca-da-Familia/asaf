@@ -2,7 +2,9 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
+
+from app.models.motores import CANCELADO
 
 
 class RegistrarEntradaCriar(BaseModel):
@@ -29,6 +31,16 @@ class InscricaoCriar(BaseModel):
 class InscricaoAlterarStatus(BaseModel):
     status: str
     pela_asaf: bool = False  # ao cancelar: foi a ASAF que desistiu, e não a pessoa (devolve tudo)
+    motivo: Optional[str] = None  # obrigatório com `pela_asaf`; fica na Auditoria
+
+    @model_validator(mode="after")
+    def validar_pela_asaf(self):
+        self.motivo = (self.motivo or "").strip() or None
+        if self.pela_asaf and self.status != CANCELADO:
+            raise ValueError("Só o cancelamento pode ser pela ASAF.")
+        if self.pela_asaf and len(self.motivo or "") < 3:
+            raise ValueError("Diga o motivo de a ASAF cancelar esta inscrição.")
+        return self
 
 
 class InscricaoVincularCobranca(BaseModel):

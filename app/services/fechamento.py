@@ -14,12 +14,15 @@ from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.config_cache import obter_configuracao
 from app.models.financeiro import ContaFinanceira, Exercicio, LancamentoContabil, PartidaContabil
 from app.models.fechamento import FechamentoMensal
 from app.services.contabilidade import DEBITO, data_de_competencia
 from app.services.formato import reais
 
 TOLERANCIA_CENTAVOS = Decimal("0.01")
+CHAVE_DO_DIA = "DIA_PARA_FECHAR_O_MES"
+DIA_PADRAO = 15  # enquanto o Presidente não escolhe o critério: o fechamento não tem volta, e as notas do mês ainda chegam no seguinte
 
 
 def _saldo_sistema_ate_competencia(db: Session, *, id_conta: int, competencia: str) -> Decimal:
@@ -51,6 +54,17 @@ def _saldo_sistema_ate_competencia(db: Session, *, id_conta: int, competencia: s
     return saldo
 
 
+def ler_dia(texto: Optional[str]) -> Optional[int]:
+    """O dia escrito na configuração, de 1 a 28 (todo mês tem), ou `None` se não serve."""
+    texto = (texto or "").strip()
+    return int(texto) if texto.isascii() and texto.isdigit() and 1 <= int(texto) <= 28 else None
+
+
+def dia_para_fechar(db: Session) -> int:
+    """A partir de que dia do mês seguinte o mês pode ser fechado. Fechar não tem volta: o que não for um dia válido vale o padrão."""
+    return ler_dia(obter_configuracao(db, CHAVE_DO_DIA, str(DIA_PADRAO))) or DIA_PADRAO
+
+
 def fechar_mes(
     db: Session, *, competencia: str, id_conta_financeira: int, saldo_extrato_bancario: Decimal, id_usuario: Optional[int],
 ) -> FechamentoMensal:
@@ -61,6 +75,13 @@ def fechar_mes(
     hoje = data_de_competencia(db)
     if competencia >= f"{hoje.year:04d}-{hoje.month:02d}":
         raise HTTPException(status_code=400, detail=f"A competência {competencia} ainda não acabou: o mês só se fecha depois do último dia dele, com o extrato completo.")
+    ano, mes = divmod(int(competencia[:4]) * 12 + int(competencia[5:]), 12)  # o mês seguinte
+    pode_fechar_em = datetime(ano, mes + 1, dia_para_fechar(db))
+    if hoje < pode_fechar_em:
+        raise HTTPException(
+            status_code=400,
+            detail=f"A competência {competencia} só se fecha a partir de {pode_fechar_em:%d/%m/%Y}: até lá ainda podem chegar notas do mês, e o mês fechado não abre de novo.",
+        )
     # quem está lançando segura o exercício (contabilidade.criar_lancamento): esperar aqui garante que o saldo conferido abaixo já tem tudo
     db.query(Exercicio.id_exercicio).filter(Exercicio.status == "Aberto").order_by(Exercicio.id_exercicio).with_for_update(key_share=True).all()
 

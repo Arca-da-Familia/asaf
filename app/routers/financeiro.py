@@ -45,7 +45,7 @@ from app.schemas.financeiro import (
     TituloCriar, BaixarTitulo, SaidaRegistrar, TransferenciaCriar,
 )
 from app.security import exigir_alguma_permissao, exigir_permissao
-from app.services import armazenamento, auditoria_financeira, cpf_protegido, conciliacao, contabilidade, contribuicoes, divida_de_quem_saiu, estorno, lancamento_tardio, negociacao, pix as pix_service
+from app.services import armazenamento, auditoria_financeira, cpf_protegido, conciliacao, contabilidade, contribuicoes, divida_de_quem_saiu, estorno, lancamento_tardio, negociacao, pix as pix_service, reembolso_cancelamento
 from app.services.busca import numero_que_cabe_no_banco
 from app.services.categoria_associado import recalcular_categoria_associado
 from app.services.formato import reais
@@ -570,7 +570,7 @@ def lancar_titulo(dados: TituloCriar, request: Request, db: Session = Depends(ge
         raise HTTPException(status_code=404, detail="Fornecedor não encontrado.")
 
     if dados.id_associado and dados.tipo_titulo == "A Receber" and divida_de_quem_saiu.faleceu(db, dados.id_associado):
-        raise HTTPException(status_code=400, detail="Este associado faleceu: não se lança cobrança em nome dele.")
+        raise HTTPException(status_code=400, detail=divida_de_quem_saiu.RECUSA)
 
     novo_titulo = TituloFinanceiro(
         tipo_titulo=dados.tipo_titulo, id_conta_contabil=dados.id_conta_contabil,
@@ -835,6 +835,8 @@ def _dar_baixa(db: Session, dados: BaixarTitulo, usuario, ip_origem: Optional[st
     if not titulo:
         raise HTTPException(status_code=404, detail="Título não encontrado.")
     _exigir_titulo_em_aberto(titulo)
+    if titulo.id_titulo_reembolso_de is not None and reembolso_cancelamento.e_para_quem_opera(db, titulo, usuario):
+        raise HTTPException(status_code=403, detail="Esta devolução é para você: outra pessoa do Financeiro confere e registra o pagamento.")
     excedente = Decimal("0")
     conta_adiantamento = None
     if dados.valor_pago > titulo.saldo_devedor:

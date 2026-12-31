@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.models.associados import Associado
 from app.models.financeiro import NegociacaoDivida, TituloFinanceiro
+from app.services import divida_de_quem_saiu
 
 
 def _somar_meses_data(data: datetime, quantidade: int) -> datetime:
@@ -39,6 +40,8 @@ def negociar_divida(
     associado = db.query(Associado).filter(Associado.id_associado == id_associado).first()
     if not associado:
         raise HTTPException(status_code=404, detail="Associado não encontrado.")
+    if divida_de_quem_saiu.faleceu(db, id_associado):
+        raise HTTPException(status_code=400, detail=divida_de_quem_saiu.RECUSA)
 
     # as linhas ficam seguras até o fim: o pagamento que está entrando termina antes, e a negociação já vê o saldo que ele deixou
     titulos_originais = (

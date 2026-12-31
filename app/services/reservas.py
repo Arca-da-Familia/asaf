@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.models.associados import Associado
 from app.models.espacos import ChecklistDevolucaoEspaco, Espaco, Reserva
 from app.models.financeiro import TituloFinanceiro
-from app.services import agenda
+from app.services import agenda, divida_de_quem_saiu
 from app.services.espacos import RECURSO_ESPACO, obter_espaco
 
 SOLICITADA = "SOLICITADA"
@@ -66,6 +66,8 @@ def _gerar_cobranca_se_devido(db: Session, *, espaco: Espaco, associado: Associa
     valor_final = (espaco.valor_reserva * (Decimal("100") - percentual) / Decimal("100")).quantize(Decimal("0.01"))
     if valor_final <= 0:
         return
+    if divida_de_quem_saiu.faleceu(db, associado.id_associado):
+        raise HTTPException(status_code=400, detail=f"{divida_de_quem_saiu.RECUSA} Reserve no nome de quem vai usar o espaço.")
 
     from app.services.calendario import fuso_da_associacao, instante_local
 
@@ -199,12 +201,17 @@ def cancelar_reserva(
     reserva = obter_reserva(db, id_reserva)
     if reserva.status not in (SOLICITADA, CONFIRMADA):
         raise HTTPException(status_code=400, detail=f"Reserva '{reserva.status}' não pode ser cancelada.")
+    if pela_asaf and reserva.data_hora_fim < datetime.utcnow():
+        raise HTTPException(status_code=400, detail="Esta reserva já aconteceu: ela não pode mais ser cancelada pela ASAF.")
 
     espaco = obter_espaco(db, reserva.id_espaco)
     horas_ate_reserva = (reserva.data_hora_inicio - datetime.utcnow()).total_seconds() / 3600
     cancelamento_tardio = horas_ate_reserva < espaco.prazo_cancelamento_horas
     titulo_taxa = None
-    if not pela_asaf and cancelamento_tardio and espaco.taxa_cancelamento_tardio and espaco.taxa_cancelamento_tardio > 0:
+    if (
+        not pela_asaf and cancelamento_tardio and espaco.taxa_cancelamento_tardio and espaco.taxa_cancelamento_tardio > 0
+        and not divida_de_quem_saiu.faleceu(db, reserva.id_associado_solicitante)
+    ):
         titulo_taxa = TituloFinanceiro(
             tipo_titulo="A Receber", id_conta_contabil=espaco.id_conta_contabil_receita, id_associado=reserva.id_associado_solicitante,
             descricao=f"Taxa de cancelamento tardio - reserva de '{espaco.nome}'",

@@ -5,6 +5,7 @@ andando. Agora o status é um fato do evento, com motivo, e os outros módulos o
 promove ninguém da lista de espera; a portaria não faz check-in; o site mostra a situação e o motivo (e o Google recebe o `eventStatus` certo); quem estava inscrito recebe e-mail.
 
 Este módulo não importa `app.services.eventos` (que importa este): trabalha direto nos modelos."""
+import json
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -12,6 +13,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.config_cache import obter_configuracao
+from app.models.core import AuditLog
 from app.models.eventos import (
     STATUS_DO_EVENTO,
     STATUS_EVENTO_ADIADO,
@@ -84,6 +86,21 @@ def encerrado_para_o_inscrito(evento: Evento) -> bool:
     if evento.status == STATUS_EVENTO_CANCELADO:
         return False
     return evento.status == STATUS_EVENTO_REALIZADO or evento_ja_aconteceu(evento)
+
+
+def remarcado_em(db: Session, evento: Evento) -> Optional[datetime]:
+    """Quando a ASAF mudou a data do evento pela última vez, ou `None`. O evento só guarda a hora da última mudança de situação: se ele foi adiado depois de remarcado, a hora da
+    remarcação está na Auditoria."""
+    if evento.data_hora_inicio_anterior is None or evento.status == STATUS_EVENTO_PROGRAMADO:
+        return evento.status_alterado_em if evento.data_hora_inicio_anterior is not None else None
+    mudancas = db.query(AuditLog).filter(
+        AuditLog.tabela_afetada == "eventos", AuditLog.acao == "STATUS_ALTERADO", AuditLog.id_registro_afetado == evento.id_evento,
+    ).order_by(AuditLog.id_log.desc())
+    for mudanca in mudancas:
+        antes, depois = json.loads(mudanca.dados_antes or "{}"), json.loads(mudanca.dados_depois or "{}")
+        if antes.get("data_hora_inicio") != depois.get("data_hora_inicio"):
+            return datetime.fromisoformat(depois["status_alterado_em"]) if depois.get("status_alterado_em") else mudanca.timestamp
+    return evento.status_alterado_em
 
 
 def travar_evento(db: Session, contexto_tipo: str, id_contexto: int) -> Optional[Evento]:
@@ -327,7 +344,7 @@ def alterar_status(
     avisos = None
     if novo_status != STATUS_EVENTO_REALIZADO:
         avisos = _avisar_inscritos(db, evento, situacao_nova=novo_status, motivo=evento.motivo_status, inicio_anterior=inicio_anterior_para_o_aviso)
-    depois = {"status": evento.status, "motivo_status": evento.motivo_status, "data_hora_inicio": evento.data_hora_inicio}
+    depois = {"status": evento.status, "motivo_status": evento.motivo_status, "data_hora_inicio": evento.data_hora_inicio, "status_alterado_em": evento.status_alterado_em}
     return {
         "antes": antes, "depois": depois, "avisos": avisos, "sessoes_deslocadas": sessoes_deslocadas,
         "inscricoes_com_cobranca": _inscricoes_pagas(db, evento) if novo_status == STATUS_EVENTO_CANCELADO else 0,

@@ -259,6 +259,30 @@ def test_com_a_devolucao_ja_paga_o_estorno_e_recusado_ate_desfazer_o_pagamento_d
     assert contabilidade.saldo_conta(db, caixa) == 0
 
 
+@pytest.mark.parametrize("devolvido, resta", [(30, 20), (50, 0)])
+def test_o_que_saiu_ate_o_que_ainda_se_deve_devolver_nao_impede_o_estorno(client, auth_headers, db, devolvido, resta):
+    """De dois pagamentos de 50, um não valia: ainda se devem devolver 50. Se saiu até isso, o estorno vale, e a devolução passa a ser de 50."""
+    receita, caixa = _contas(client, auth_headers)
+    _ev, inscricao, (baixa, _outra) = _inscrito(client, auth_headers, db, receita, caixa, 50, 50)
+    _cancelar_pelo_link(client, inscricao.token)
+    ((id_devolucao, *_),) = _reembolsos_de(db, inscricao.id_titulo)
+    _baixar(client, auth_headers, id_devolucao, devolvido, caixa)
+    _estornar(client, auth_headers, baixa)
+    assert _situacao(db, id_devolucao) == ("Pendente" if resta else "Pago", 50, resta) and _situacao(db, inscricao.id_titulo) == ("Cancelado", 100, 0)
+    assert [contabilidade.saldo_conta(db, conta) for conta in (caixa, receita)] == [50 - devolvido, devolvido - 50]
+
+
+def test_se_saiu_mais_do_que_ainda_se_deve_devolver_o_estorno_e_recusado_com_os_valores(client, auth_headers, db):
+    receita, caixa = _contas(client, auth_headers)
+    _ev, inscricao, (baixa, _outra) = _inscrito(client, auth_headers, db, receita, caixa, 50, 50)
+    _cancelar_pelo_link(client, inscricao.token)
+    ((id_devolucao, *_),) = _reembolsos_de(db, inscricao.id_titulo)
+    _baixar(client, auth_headers, id_devolucao, 80, caixa)
+    recusa = _estornar(client, auth_headers, baixa, esperado=409)["detail"]
+    assert "saíram R$ 80,00" in recusa and "é de R$ 50,00" in recusa and "Nada foi estornado" in recusa
+    assert _situacao(db, id_devolucao) == ("Pendente", 100, 20)
+
+
 def test_devolucao_aprovada_pelo_conselho_fiscal_nao_muda_sem_ele_reabrir(client, auth_headers, db):
     receita, caixa = _contas(client, auth_headers)
     _ev, inscricao, (baixa,) = _inscrito(client, auth_headers, db, receita, caixa, 100)

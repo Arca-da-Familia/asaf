@@ -7,19 +7,19 @@ import pytest
 from app.models.associados import Associado
 from app.models.notificacoes_painel import NotificacaoPainel
 from app.services import encarregado, falha_de_rotina, notificacoes
-from tests.apoio_mandatos import DIRETORIA, dar_posse_direto, liberar_cargo, nova_pessoa
+from tests.apoio_pessoas import dar_posse_direto, liberar_cargo, nova_pessoa
 from tests.test_documentos_institucionais import _usuario
 
 
 @pytest.fixture()
 def presidente(client, auth_headers, db):
-    liberar_cargo(client, auth_headers, DIRETORIA, "PRESIDENTE")
+    liberar_cargo("PRESIDENTE")
     associado, _ = nova_pessoa(db, nome="Presidente")
     associado.pessoa.email_contato = "presidente@exemplo.org"
     db.commit()
     dar_posse_direto(db, associado.id_associado, "PRESIDENTE")
     yield associado
-    liberar_cargo(client, auth_headers, DIRETORIA, "PRESIDENTE")
+    liberar_cargo("PRESIDENTE")
 
 
 @pytest.fixture()

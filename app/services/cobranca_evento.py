@@ -17,6 +17,7 @@ from app.models.financeiro import TituloFinanceiro
 from app.models.financeiro_evento import IsencaoTaxaContexto
 from app.models.motores import AUSENTE, CONFIRMADO, PRE_INSCRITO, PRESENTE, Inscricao
 from app.services import cupons as servico_cupons
+from app.services import divida_de_quem_saiu
 from app.services import isencoes_taxa
 from app.services import precos_evento
 from app.services import reembolso_cancelamento
@@ -70,12 +71,16 @@ def cobrar_inscricao(db: Session, *, evento: Evento, inscricao: Inscricao, codig
     """A cobrança de quem passa a ocupar uma vaga, por qualquer caminho: a inscrição, a chamada da lista de espera, a espera confirmada pela secretaria e a inscrição cancelada que
     volta. Quem está na lista de espera não é cobrado (a vaga ainda não é dele); o preço é o do momento em que a vaga passa a ser dele. Quem já pagou por esta inscrição, e não
     recebeu a devolução, não é cobrado outra vez. Devolve a cobrança nova, ou `None`. O cupom é conferido também para quem vai para a fila (código errado é avisado na hora), mas
-    só gasta uso de quem é cobrado. O evento e as sessões dele cobram um valor só: quem já tem a cobrança em uma não é cobrado nas outras (decisão do Presidente, 30/12/2026)."""
+    só gasta uso de quem é cobrado. Do associado falecido nada é cobrado. O evento e as sessões dele cobram um valor só: quem já tem a cobrança em uma não é cobrado nas outras (decisão do Presidente, 30/12/2026)."""
     if evento.status == STATUS_EVENTO_CANCELADO:
         return None
     if inscricao.status not in (PRE_INSCRITO, CONFIRMADO):
         if evento.valor_base is not None and codigo_cupom:
             servico_cupons.obter_cupom_valido(db, contexto_tipo=CONTEXTO_EVENTO, id_contexto=evento.id_evento, codigo=codigo_cupom)
+        return None
+
+    associado = _associado_da_pessoa(db, inscricao.id_pessoa)
+    if associado is not None and divida_de_quem_saiu.faleceu(db, associado.id_associado):
         return None
 
     anterior = reembolso_cancelamento.travar_titulo(db, inscricao.id_titulo_cobranca)
@@ -173,18 +178,19 @@ def reabrir_cobranca_da_inscricao(db: Session, *, evento: Evento, inscricao: Ins
     titulo = reembolso_cancelamento.travar_titulo(db, inscricao.id_titulo_cobranca)
     if titulo is None or titulo.status != "Cancelado" or reembolso_cancelamento.devolucao_de(db, titulo) is not None:
         return
+    titulo.saldo_devedor = max(Decimal("0"), titulo.valor_original - reembolso_cancelamento.valor_pago(db, titulo))
     if titulo.id_associado and db.query(Associado.status_arrolamento).filter(Associado.id_associado == titulo.id_associado).scalar() == "Desligado":
         return
-    titulo.saldo_devedor = max(Decimal("0"), titulo.valor_original - reembolso_cancelamento.valor_pago(db, titulo))
     titulo.status = "Pendente" if titulo.saldo_devedor > 0 else "Pago"
     titulo.data_vencimento = evento.data_hora_inicio
 
 
 def _ainda_deve(db: Session, titulo: TituloFinanceiro) -> Decimal:
+    """A cobrança que a saída da associação encerrou guarda o que faltava pagar: ninguém a cobra mais, mas a inscrição não está paga. Quem cancela a inscrição zera o saldo."""
     if titulo.status == "Renegociado":  # a dívida continua nas parcelas do acordo, até a última
         parcelas = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_negociacao_parcela == titulo.id_negociacao_origem).all()
         return sum((_ainda_deve(db, p) for p in parcelas), Decimal("0"))
-    return titulo.saldo_devedor if titulo.status == "Pendente" else Decimal("0")
+    return titulo.saldo_devedor if titulo.status in ("Pendente", "Cancelado") else Decimal("0")
 
 
 def falta_pagar(db: Session, evento: Evento, id_pessoa: int) -> Decimal:

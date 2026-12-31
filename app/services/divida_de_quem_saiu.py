@@ -13,6 +13,7 @@ from app.models.situacao import DESLIGAMENTO, MudancaSituacao
 
 FALECIMENTO = "FALECIMENTO"  # código do catálogo `motivo_desligamento`
 ENCERRADO = "ENCERRADO_POR_FALECIMENTO"
+RECUSA = "Este associado faleceu: não se lança cobrança em nome dele."
 
 
 def faleceu(db: Session, id_associado: int) -> bool:
