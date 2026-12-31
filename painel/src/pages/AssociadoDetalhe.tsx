@@ -373,19 +373,19 @@ function DadosEFotoTab({
                   />
                 </div>
                 <div>
-                  <label htmlFor="entrada" className="text-sm font-medium">
+                  <label htmlFor="data-entrada" className="text-sm font-medium">
                     Data de entrada na associação
                   </label>
                   <input
-                    id="entrada"
+                    id="data-entrada"
                     type="date"
                     max={hojeParaCampoDeData()}
-                    aria-describedby="entrada-dica"
+                    aria-describedby="data-entrada-dica"
                     {...form.register('data_admissao')}
                     className="mt-1 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
                   />
                   <p
-                    id="entrada-dica"
+                    id="data-entrada-dica"
                     className="mt-1 text-xs text-muted-foreground"
                   >
                     A contribuição é cobrada a partir do mês da entrada. A

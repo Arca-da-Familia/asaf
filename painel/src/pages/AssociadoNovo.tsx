@@ -297,19 +297,19 @@ export function AssociadoNovoPage() {
                   />
                 </div>
                 <div>
-                  <label htmlFor="entrada" className="text-sm font-medium">
+                  <label htmlFor="data-entrada" className="text-sm font-medium">
                     Data de entrada na associação
                   </label>
                   <input
-                    id="entrada"
+                    id="data-entrada"
                     type="date"
                     max={hojeParaCampoDeData()}
-                    aria-describedby="entrada-dica"
+                    aria-describedby="data-entrada-dica"
                     {...form.register('data_admissao')}
                     className={classeCampo}
                   />
                   <p
-                    id="entrada-dica"
+                    id="data-entrada-dica"
                     className="mt-1 text-xs text-muted-foreground"
                   >
                     Quem já era associado antes: a data em que entrou. Em
