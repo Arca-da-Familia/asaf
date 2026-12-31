@@ -5,6 +5,7 @@
 - APLICACAO_CREDITO: devolve a dívida ao título e o crédito à pessoa;
 - RECONHECIMENTO_RECEITA_DIFERIDA: é um acerto entre contas, não mexe na dívida; o mês volta a poder ser reconhecido;
 - DOACAO: o título é cancelado (não vira dívida de quem doou), o recibo deixa de valer e o pedido do site volta para "não localizado";
+- SALDO_INICIAL: só o razão, e na data do próprio saldo inicial (com a data de hoje, os meses até aqui ficariam com o valor errado e não fechariam);
 - TRANSFERENCIA e as demais: só o razão.
 
 Quando desfazer cobraria a pessoa duas vezes ou deixaria dinheiro que não existe, recusa (409) dizendo o que fazer antes. As linhas são travadas sempre na
@@ -20,7 +21,7 @@ from sqlalchemy.orm import Session
 from app.models.doacoes import Doacao
 from app.models.financeiro import CreditoAssociado, LancamentoContabil, ReconhecimentoReceitaDiferida, TituloFinanceiro
 from app.models.intencoes_de_doacao import NAO_LOCALIZADA, IntencaoDeDoacao
-from app.services import auditoria_financeira, contabilidade, reembolso_cancelamento
+from app.services import auditoria_financeira, contabilidade, reembolso_cancelamento, saldo_inicial
 from app.services.formato import reais
 
 _MAIOR_NUMERO = 2**31 - 1  # o maior número de lançamento que o banco guarda
@@ -142,4 +143,5 @@ def estornar(db: Session, *, id_lancamento: int, motivo: str, id_usuario: Option
     elif original.tipo_origem == "DOACAO":
         desfeito.update(_desfazer_doacao(db, titulo, motivo, id_usuario))
 
-    return original, contabilidade.estornar_lancamento(db, original=original, motivo=motivo, id_usuario=id_usuario), desfeito
+    na_data = original.data_competencia if original.tipo_origem == saldo_inicial.TIPO_ORIGEM else None
+    return original, contabilidade.estornar_lancamento(db, original=original, motivo=motivo, id_usuario=id_usuario, data_competencia=na_data), desfeito

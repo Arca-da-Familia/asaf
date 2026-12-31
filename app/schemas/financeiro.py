@@ -1,10 +1,10 @@
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 import re
 
-from app.validadores import validar_cnpj
+from app.validadores import nao_no_futuro, validar_cnpj
 
 class PlanoContaCriar(BaseModel):
     codigo_contabil: str
@@ -138,6 +138,32 @@ class AplicarCreditoRequest(BaseModel):
     id_credito: int
     id_titulo: int
     id_conta_contabil_adiantamento: int
+
+
+class SaldoInicialCriar(BaseModel):
+    valor: Decimal = Field(max_digits=14, decimal_places=2)
+    data: date
+    id_conta_patrimonio: int
+    origem: str = Field(max_length=200)  # de onde vem o valor (o relatório aprovado, o extrato): vai para o histórico do lançamento e a Auditoria
+
+    @field_validator("valor")
+    @classmethod
+    def validar_valor(cls, v):
+        if v <= 0:
+            raise ValueError("O saldo inicial deve ser maior que zero.")
+        return v
+
+    @field_validator("data")
+    @classmethod
+    def validar_data(cls, v):
+        return nao_no_futuro(v, "A data de início dos lançamentos")
+
+    @field_validator("origem")
+    @classmethod
+    def validar_origem(cls, v):
+        if len(v.strip()) < 3:
+            raise ValueError("Informe de onde vem o valor.")
+        return v.strip()
 
 
 class TransferenciaCriar(BaseModel):

@@ -5,6 +5,8 @@ import re
 from datetime import date, datetime
 from typing import Optional
 
+from app.services.fuso import hoje_em_belem
+
 
 def somente_digitos(valor: str) -> str:
     return re.sub(r"\D", "", valor or "")
@@ -53,6 +55,22 @@ def validar_telefone_br(telefone: str) -> bool:
     if len(digitos) == 11 and digitos[2] != "9":
         return False
     return True
+
+
+def nao_no_futuro(dia: Optional[date], nome: str) -> Optional[date]:
+    """`nome` abre a frase: "A data de entrada". Hoje é o dia em Belém."""
+    if dia is not None and dia > hoje_em_belem():
+        raise ValueError(f"{nome} não pode estar no futuro.")
+    return dia
+
+
+def validar_data_de_entrada(entrada: Optional[date], nascimento: Optional[date]) -> None:
+    """A entrada na associação: nunca no futuro, antes de 1900 nem antes do nascimento."""
+    nao_no_futuro(entrada, "A data de entrada")
+    if entrada is not None and entrada.year < 1900:
+        raise ValueError("A data de entrada é antiga demais: confira o ano.")
+    if entrada is not None and nascimento is not None and entrada < nascimento:
+        raise ValueError("A data de entrada não pode ser antes do nascimento.")
 
 
 def validar_data_nascimento_coerente(data_nascimento: Optional[date], idade_maxima: int = 130) -> bool:
