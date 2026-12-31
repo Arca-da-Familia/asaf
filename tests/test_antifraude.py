@@ -8,7 +8,6 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from app.services.contabilidade import data_de_competencia
 from tests.test_compras import (
     _criar_alcada,
     _criar_conta as _criar_conta_compras,
@@ -130,7 +129,7 @@ def test_padroes_suspeitos_detecta_sequencia_de_estornos_do_mesmo_usuario(client
     assert encontrado[0]["quantidade"] >= 3
 
 
-def test_fechar_mes_bloqueia_com_divergencia_e_fecha_sem_divergencia(client, auth_headers, db, exercicio_financeiro_aberto):
+def test_fechar_mes_bloqueia_com_divergencia_e_fecha_sem_divergencia(client, auth_headers, exercicio_financeiro_aberto):
     conta_receita = _criar_conta(client, auth_headers, "Receita")
     conta_ativo = _criar_conta(client, auth_headers, "Ativo")
     r = client.post("/api/contas-financeiras/", json={"id_conta": conta_ativo, "tipo_conta_financeira": "Caixa"}, headers=auth_headers)
@@ -145,11 +144,11 @@ def test_fechar_mes_bloqueia_com_divergencia_e_fecha_sem_divergencia(client, aut
     id_titulo = r.json()["id_titulo"]
     r = client.post("/baixar-titulo/", json={
         "id_titulo": id_titulo, "valor_pago": 500, "forma_pagamento": "Pix",
-        "id_conta_contabil_contrapartida": conta_ativo,
+        "id_conta_contabil_contrapartida": conta_ativo, "data_competencia": f"{exercicio_financeiro_aberto - 1}-11-15T00:00:00",
     }, headers=auth_headers)
     assert r.status_code == 200, r.text
 
-    competencia = data_de_competencia(db).strftime("%Y-%m")  # o mês em Belém: o que ainda não começou não se fecha
+    competencia = f"{exercicio_financeiro_aberto - 1}-11"  # um mês que já acabou: só ele se fecha
     r = client.post("/api/fechamentos-mensais/", json={
         "competencia": competencia, "id_conta_financeira": id_conta_financeira, "saldo_extrato_bancario": 499,
     }, headers=auth_headers)

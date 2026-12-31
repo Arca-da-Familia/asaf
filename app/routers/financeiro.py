@@ -103,6 +103,8 @@ def fechar_exercicio(id_exercicio: int, request: Request, db: Session = Depends(
         raise HTTPException(status_code=404, detail="Exercício não encontrado.")
     if exercicio.status != "Aberto":
         raise HTTPException(status_code=400, detail="Este exercício já está fechado.")
+    if exercicio.ano >= contabilidade.data_de_competencia(db).year:
+        raise HTTPException(status_code=400, detail=f"O ano de {exercicio.ano} ainda não acabou: o exercício só se fecha depois de 31/12/{exercicio.ano}.")
     from datetime import datetime
     exercicio.status = "Fechado"
     exercicio.data_fechamento = datetime.utcnow()

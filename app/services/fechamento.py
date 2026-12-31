@@ -59,8 +59,8 @@ def fechar_mes(
         raise HTTPException(status_code=404, detail="Conta financeira não encontrada.")
 
     hoje = data_de_competencia(db)
-    if competencia > f"{hoje.year:04d}-{hoje.month:02d}":
-        raise HTTPException(status_code=400, detail=f"A competência {competencia} ainda não começou: só se fecha o mês que já tem extrato.")
+    if competencia >= f"{hoje.year:04d}-{hoje.month:02d}":
+        raise HTTPException(status_code=400, detail=f"A competência {competencia} ainda não acabou: o mês só se fecha depois do último dia dele, com o extrato completo.")
     # quem está lançando segura o exercício (contabilidade.criar_lancamento): esperar aqui garante que o saldo conferido abaixo já tem tudo
     db.query(Exercicio.id_exercicio).filter(Exercicio.status == "Aberto").order_by(Exercicio.id_exercicio).with_for_update(key_share=True).all()
 

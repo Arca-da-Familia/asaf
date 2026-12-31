@@ -2,6 +2,10 @@
 
 Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão está no `PLANO_PROJETO.md`.
 
+## Regras de dinheiro e de eventos, a publicar (respostas do Presidente de 30/12/2026)
+
+- O mês e o ano só se fecham depois de acabar. No ano que ainda corre, a tela de Exercícios diz a partir de quando ele fecha.
+
 ## v9.6t, 31/12/2026: cargos e mandatos
 
 - Só o Presidente e o 1º Secretário em exercício registram e encerram mandatos (o 2º Secretário, quando não há 1º), e ninguém registra o próprio.

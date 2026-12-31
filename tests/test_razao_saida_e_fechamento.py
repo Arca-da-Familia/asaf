@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from app.auditoria import registrar_auditoria as auditoria_de_verdade
 from app.models.financeiro import CreditoAssociado, LancamentoContabil, TituloFinanceiro
 from app.routers import financeiro
-from app.services import contabilidade
+from app.services import contabilidade, fechamento
 from tests.test_antifraude import _criar_conta
 from tests.test_registrar_saida import _ROTA, _pedido, _preparo
 from tests.test_situacao import _criar_associado
@@ -74,10 +74,15 @@ def test_o_estorno_de_lancamento_do_mes_fechado_entra_hoje_e_o_mes_fica_como_foi
     assert banco["fechar"](f"{banco['ano']}-07", 100).status_code == 200, "junho e julho continuam com os 100 do extrato"
 
 
-def test_mes_que_ainda_nao_comecou_nao_se_fecha(db, banco):
-    hoje = contabilidade.data_de_competencia(db)
-    r = banco["fechar"](f"{hoje.year + (hoje.month == 12)}-{hoje.month % 12 + 1:02d}", 100)
-    assert r.status_code == 400 and "ainda não começou" in r.json()["detail"]
+def test_mes_so_se_fecha_depois_de_acabar(db, banco, monkeypatch):
+    """Decisão do Presidente (30/12/2026): nem o mês que não começou nem o que está correndo; no dia 1 do mês seguinte, fecha."""
+    ano = banco["ano"]
+    for hoje, competencia in ((datetime(ano, 8, 31, 23, 59), f"{ano}-08"), (datetime(ano, 8, 31, 23, 59), f"{ano}-09"), (datetime(ano, 12, 31, 12), f"{ano}-12")):
+        monkeypatch.setattr(fechamento, "data_de_competencia", lambda _db, hoje=hoje: hoje)
+        r = banco["fechar"](competencia, 100)
+        assert r.status_code == 400 and "ainda não acabou" in r.json()["detail"], (hoje, competencia, r.text)
+    monkeypatch.setattr(fechamento, "data_de_competencia", lambda _db: datetime(ano, 9, 1, 0, 0))
+    assert banco["fechar"](f"{ano}-08", 100).status_code == 200
 
 
 # ------------------------------------------------------------------ a saída registrada
