@@ -305,6 +305,7 @@ def alternar_centro_custo(id_centro_custo: int, ativo: bool, request: Request, d
 def listar_contas_financeiras(db: Session = Depends(get_db), _usuario=Depends(_permissao_leitura_financeira)):
     contas_financeiras = db.query(ContaFinanceira).order_by(ContaFinanceira.id_conta_financeira).all()
     planos = {c.id_conta: c for c in db.query(PlanoDeContas).all()}
+    saldos = contabilidade.saldos_das_contas(db, [cf.id_conta for cf in contas_financeiras])
     resultado = []
     for cf in contas_financeiras:
         plano = planos.get(cf.id_conta)
@@ -316,7 +317,7 @@ def listar_contas_financeiras(db: Session = Depends(get_db), _usuario=Depends(_p
             "tipo_conta_financeira": cf.tipo_conta_financeira,
             "banco": cf.banco, "agencia": cf.agencia, "numero_conta": cf.numero_conta,
             "ativo": cf.ativo,
-            "saldo": contabilidade.saldo_conta(db, cf.id_conta),
+            "saldo": saldos[cf.id_conta],
         })
     return resultado
 
@@ -1426,7 +1427,10 @@ def pendencias_do_financeiro(db: Session = Depends(get_db), usuario=Depends(_per
     ) if ids_fornecedores else {}
     ids_usuarios = {p["solicitacao"].id_usuario_solicitante for p in mostradas if p["solicitacao"].id_usuario_solicitante}
     ids_usuarios |= {a.id_usuario_aprovador for p in mostradas for a in p["assinaturas"] if a.id_usuario_aprovador}
-    nomes = {a.id_usuario: a.nome_completo for a in db.query(Associado).filter(Associado.id_usuario.in_(ids_usuarios)).all()} if ids_usuarios else {}
+    nomes = dict(
+        db.query(Associado.id_usuario, Pessoa.nome_completo).join(Pessoa, Pessoa.id_pessoa == Associado.id_pessoa)
+        .filter(Associado.id_usuario.in_(ids_usuarios)).all()
+    ) if ids_usuarios else {}
     emails = {u.id_usuario: u.email for u in db.query(Usuario).filter(Usuario.id_usuario.in_(ids_usuarios)).all()} if ids_usuarios else {}
 
     # a mesma regra da trilha de aprovação em Compras (GET /api/solicitacoes-compra/{id}/aprovacoes): o nome do associado e, sem associado,

@@ -154,7 +154,9 @@ O que cada passo vermelho da **Tarefa Diária** pede:
 
 - **Enviar os lembretes**, com `parou: login`: o servidor de e-mail recusou a senha (ou houve tentativas demais): confira o segredo `SMTP-SENHA` no cofre;
   `parou: configuracao`: falta a chave Pix em Instituição; `parou: conexao`, `limite` ou `remetente`: o servidor de e-mail; "JWT-SECRET não veio do cofre": o
-  segredo que assina o link de descadastro. Nada se perde se for resolvido em até 2 dias: a rodada seguinte manda o que faltou.
+  segredo que assina o link de descadastro; "a API não reconhece o link de descadastro": a chave do cofre é diferente da que está no Container App: ponha
+  no cofre a chave que a API já usa, sem gerar uma nova (gerar outra, seção 7, tira todos do sistema); "não consegui perguntar à API" ou "a API respondeu"
+  com um número: a API estava fora do ar ou com erro. Em todos esses casos nenhum e-mail saiu; vale também para o passo dos e-mails do mural na Tarefa Periódica. Nada se perde se for resolvido em até 2 dias: a rodada seguinte manda o que faltou.
 - **Conferir se a cobrança do mês saiu**: a rotina do dia 1 não rodou, ou deixou alguém de fora e o cadastro já foi acertado. Rode a **Tarefa Mensal** à mão (Run workflow) ou gere a cobrança
   pela tela do Financeiro; repetir não cobra em dobro. O passo fica vermelho todo dia até a cobrança sair.
 

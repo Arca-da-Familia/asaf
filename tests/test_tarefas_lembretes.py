@@ -5,6 +5,7 @@ import io
 import json
 import smtplib
 from datetime import date, datetime, timedelta
+from unittest import mock
 
 import pytest
 
@@ -70,8 +71,9 @@ def _tipos(resultado, id_titulo) -> list[str]:
 
 
 def _rodar(roteiro) -> tuple[int, str]:
+    """Sem a pergunta à API no ar, que tem os próprios testes em test_tarefas_segredos_dos_pipelines.py."""
     saida = io.StringIO()
-    with contextlib.redirect_stdout(saida):
+    with contextlib.redirect_stdout(saida), mock.patch("scripts.conferir_link_de_descadastro.motivo_para_nao_enviar", return_value=None):
         codigo = roteiro.main()
     return codigo, saida.getvalue()
 

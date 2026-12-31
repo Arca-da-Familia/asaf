@@ -2679,6 +2679,19 @@ Antes de seguir adiante: aplicar o checklist padrão da seção 4.1 e conferir e
       **Segunda passada do portão (31/12/2026)**: o título aprovado pelo Conselho Fiscal só recebe a nota depois de reaberto, como no estorno; o
       comprovante é conferido pelo conteúdo, e não só pelo nome (o vazio e o de outro tipo são recusados).
       **Homologação**: pendente. **Produção**: pendente (depois de dinheiro e cobrança, rotinas, eventos e v9.6t).
+- [x] v9.6u — COMPONENTES NA ÚLTIMA VERSÃO ESTÁVEL E "SUBSTITUÍDO" NO HISTÓRICO DO ENCARREGADO **[FEITO (2026-12-30)]**
+      **O que muda**: pacotes do servidor, do painel e do site e ações do GitHub na última estável; o ato do encarregado trocado por outro
+      aparece como "Substituído" (migração `d8f0b2c4e6a1`, só dados).
+      **Homologação**: `a9a707d`, 28 dos 29 roteiros verdes; os roteiros v5.4e-02 e v5.4h-12 estavam atrás da tela e foram corrigidos.
+      **Exceção registrada à regra do robô verde**: o v9.2b-01 (tempo de resposta) segue vermelho em duas rotas do Financeiro, as pendências e
+      as contas financeiras, que fazem uma consulta por linha e cresceram com o volume de teste acumulado na homologação. O código delas é o
+      mesmo que já está em produção e o número de consultas é igual com os pacotes antigos e os novos; as outras 22 leituras ficam abaixo de
+      250 ms. A correção é a v9.6w. Em produção não há esse volume.
+      **Adiado, com motivo**: o TypeScript 7 segue lado a lado com o 6, porque `typescript-eslint` e `astro check` ainda não aceitam o 7; cinco
+      avisos do `npm audit` do site vêm pelo Astro e não têm correção sem rebaixá-lo.
+      **Produção**: `9873e92` (PR 6) — Deploy API, Painel e Site verdes, com o login no Azure pela ação nova nos três e na sincronização do
+      site; `version.json` do painel e do site = `9873e92`; `GET` e `HEAD /api/publico/eventos` = 200; `openapi.json` = 200; `/auth/me` sem
+      login = 401. Só leitura. Falta o Presidente entrar com o código do aplicativo.
 - [ ] Etapa 3 · módulo a módulo: cada módulo numa rodada própria de escolha, com todas as telas dele. As escolhas da rodada 2 estão guardadas
       no artefato para quando cada módulo chegar: Financeiro (notebook "saldo em destaque e botões de ação", celular "saldo verde e atalhos"),
       Associados (tabela com abas; cartões no celular), Ficha (cabeçalho, abas e três colunas; abas no alto no celular), Formulário (passo a

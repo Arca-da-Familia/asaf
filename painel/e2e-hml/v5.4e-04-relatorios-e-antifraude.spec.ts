@@ -1129,7 +1129,9 @@ async function definirPeriodo(
     await fim.inputValue(),
   ]
   if (deAtual === de && ateAtual === ate) {
-    throw new Error(`o período ${de} a ${ate} é o que a tela já tinha`)
+    // em 31/12 o período padrão (1º de janeiro até hoje) já é o ano inteiro: passa por outra data, para a tela consultar
+    await fim.fill(de)
+    await expect(fim).toHaveValue(de)
   }
   // a ordem dos dois campos evita um período invertido no meio do caminho (o painel consulta a cada mudança)
   const ordem: [Locator, string][] =

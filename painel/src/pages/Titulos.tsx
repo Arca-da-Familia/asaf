@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUpFromLine, ChevronDown, Plus, QrCode } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 
 import { SeletorDoMes } from '@/components/data/SeletorDoMes'
 import { PageHeader } from '@/components/layout/PageHeader'
@@ -23,6 +23,7 @@ import {
 } from '@/lib/api'
 import { porPaginaNaTela } from '@/lib/celular'
 import { formatarData } from '@/lib/datas'
+import { useFiltrosDoEndereco } from '@/lib/filtros-do-endereco'
 import { formatarReais, plural } from '@/lib/lugares-da-visao-geral'
 import { useMenuDoModuloRecolhido } from '@/lib/menu-do-modulo'
 import { mesDeHoje, mesValido } from '@/lib/meses'
@@ -68,7 +69,7 @@ const botaoPequeno = 'min-h-11 px-3 sm:min-h-8'
 // a tela própria). Os filtros ficam no endereço (`?mes=2026-10&status=Pendente&pagina=2`). A Visão geral abre esta tela com `?vencidos=1` (só o que venceu e
 // não foi pago, de qualquer mês), `?baixar=<título>` (a janela da baixa já aberta) e `?novo=1` (vai para a página do novo título).
 export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
-  const [filtros, setFiltros] = useSearchParams()
+  const [filtros, mudarFiltros] = useFiltrosDoEndereco()
   const navegar = useNavigate()
   const celular = useEhCelular()
   const recolhido = useMenuDoModuloRecolhido()
@@ -98,13 +99,7 @@ export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
   const abaDaBaixa = (filtros.get('aba') as AbaDaBaixa | null) ?? 'baixa'
 
   function mudar(novos: Record<string, string | null>, manterPagina = false) {
-    const proximo = new URLSearchParams(filtros)
-    for (const [chave, valor] of Object.entries(novos)) {
-      if (valor === null || valor === '') proximo.delete(chave)
-      else proximo.set(chave, valor)
-    }
-    if (!('pagina' in novos) && !manterPagina) proximo.delete('pagina')
-    setFiltros(proximo, { replace: true })
+    mudarFiltros(manterPagina ? novos : { pagina: null, ...novos })
   }
 
   // "Novo título" da Visão geral (`?novo=1`): a página própria do título novo

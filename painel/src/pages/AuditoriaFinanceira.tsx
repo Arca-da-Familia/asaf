@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router'
 
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
@@ -16,6 +15,7 @@ import {
   urlArquivo,
 } from '@/lib/api'
 import { formatarData } from '@/lib/datas'
+import { useFiltrosDoEndereco } from '@/lib/filtros-do-endereco'
 import { useMe } from '@/lib/use-me'
 
 const POR_PAGINA = 25
@@ -409,7 +409,7 @@ function textoDoResultado(r: ResultadoDoLote): string {
 // e reprovação exigem explicação, viram pergunta para a tesouraria e suspendem o título até a resposta. Quem lança só acompanha.
 export function AuditoriaFinanceiraPage() {
   const queryClient = useQueryClient()
-  const [filtros, setFiltros] = useSearchParams()
+  const [filtros, mudarFiltros] = useFiltrosDoEndereco()
   const mes = filtros.get('mes') ?? mesAtual()
   const tipo = filtros.get('tipo') ?? ''
   const categoria = filtros.get('categoria') ?? ''
@@ -420,13 +420,7 @@ export function AuditoriaFinanceiraPage() {
   const [resultadoDoLote, setResultadoDoLote] = useState<string | null>(null)
 
   function mudar(novos: Record<string, string | null>) {
-    const proximo = new URLSearchParams(filtros)
-    for (const [chave, valor] of Object.entries(novos)) {
-      if (valor === null || valor === '') proximo.delete(chave)
-      else proximo.set(chave, valor)
-    }
-    if (!('pagina' in novos)) proximo.delete('pagina')
-    setFiltros(proximo, { replace: true })
+    mudarFiltros({ pagina: null, ...novos })
     setConfirmandoLote(false)
     setResultadoDoLote(null)
   }
