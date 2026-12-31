@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.config_cache import obter_configuracao
 from app.models.associados import Associado
 from app.models.compras import AlcadaAprovacao, AprovacaoCompra, CotacaoCompra, DelegacaoAprovacao, SolicitacaoCompra
-from app.models.core import Catalogo, OpcaoCatalogo, Usuario
+from app.models.core import Catalogo, OpcaoCatalogo
 from app.models.financeiro import CentroDeCusto, Fornecedor, LancamentoContabil, TituloFinanceiro
 from app.models.mandatos import DeclaracaoConflitoInteresse, Mandato
 from app.models.pessoas import Pessoa
@@ -73,15 +73,15 @@ def _cargos_vigentes(db: Session, id_associado: int) -> set[str]:
 class Aprovador:
     """v9.6f - o que decide se uma pessoa pode assinar uma compra, lido UMA vez (a lista do quadro de Compras pergunta "posso aprovar?" para cada pedido do
     mês): o associado dela, os cargos em mandato vigente, as delegações que valem AGORA (só dentro do período: `data_inicio <= agora <= data_fim`) com os
-    cargos de quem delegou, e as declarações de conflito de interesse ativas. A regra em si continua uma só, em `_pode_aprovar`."""
+    cargos de quem delegou, e as declarações de conflito de interesse ativas, dela e de quem lhe delegou. A regra em si continua uma só, em `_pode_aprovar`."""
     id_usuario: int
     id_associado: Optional[int] = None
     cargos: set[str] = field(default_factory=set)
     delegacoes: list[tuple[int, int, set[str]]] = field(default_factory=list)  # (delegação, quem delegou, os cargos de quem delegou)
-    conflitos: list[Optional[int]] = field(default_factory=list)  # o fornecedor de cada declaração ativa (None = qualquer fornecedor)
+    conflitos: dict[int, set[Optional[int]]] = field(default_factory=dict)  # de cada pessoa, os fornecedores que declarou (None = qualquer fornecedor)
 
-    def tem_conflito(self, id_fornecedor: Optional[int]) -> bool:
-        return any(c is None or c == id_fornecedor for c in self.conflitos)
+    def ha_conflito(self, id_associado: int, id_fornecedor: Optional[int]) -> bool:
+        return not self.conflitos.get(id_associado, set()).isdisjoint({None, id_fornecedor})
 
 
 def ler_aprovador(db: Session, id_usuario: int) -> Aprovador:
@@ -98,11 +98,12 @@ def ler_aprovador(db: Session, id_usuario: int) -> Aprovador:
         .order_by(DelegacaoAprovacao.id_delegacao.desc())  # com mais de uma que sirva, a assinatura usa a mais recente
         .all()
     )
-    conflitos = [
-        d.id_fornecedor for d in db.query(DeclaracaoConflitoInteresse).filter(
-            DeclaracaoConflitoInteresse.id_associado == associado.id_associado, DeclaracaoConflitoInteresse.ativa.is_(True),
-        ).all()
-    ]
+    conflitos: dict[int, set[Optional[int]]] = {}
+    for d in db.query(DeclaracaoConflitoInteresse).filter(
+        DeclaracaoConflitoInteresse.id_associado.in_({associado.id_associado, *(d.id_associado_delegante for d in delegacoes)}),
+        DeclaracaoConflitoInteresse.ativa.is_(True),
+    ):
+        conflitos.setdefault(d.id_associado, set()).add(d.id_fornecedor)
     return Aprovador(
         id_usuario=id_usuario, id_associado=associado.id_associado, cargos=_cargos_vigentes(db, associado.id_associado),
         delegacoes=[(d.id_delegacao, d.id_associado_delegante, _cargos_vigentes(db, d.id_associado_delegante)) for d in delegacoes], conflitos=conflitos,
@@ -202,7 +203,7 @@ def _pode_aprovar(
         return Decisao(False, "Quem solicitou a compra não pode aprová-la (segregação de funções).")
     if aprovador.id_associado is None:
         return Decisao(False, "Aprovador não está vinculado a um associado com mandato.")
-    if aprovador.tem_conflito(solicitacao.id_fornecedor):
+    if aprovador.ha_conflito(aprovador.id_associado, solicitacao.id_fornecedor):
         return Decisao(False, "Aprovador tem declaração de conflito de interesse ativa envolvendo este fornecedor - use outro aprovador.")
 
     # os poderes que a pessoa tem para esta faixa, cada um com o titular e a delegação: primeiro o do próprio cargo; depois os recebidos por delegação
@@ -216,6 +217,13 @@ def _pode_aprovar(
     poderes = [p for p in poderes if p[0] != assinaturas.id_associado_de_quem_pediu]
     if not poderes:
         return Decisao(False, "Quem lhe delegou a aprovação foi quem pediu esta compra, e quem pede não aprova, nem por delegação.")
+    # nem o poder de quem tem conflito de interesse com o fornecedor
+    poderes = [p for p in poderes if not aprovador.ha_conflito(p[0], solicitacao.id_fornecedor)]
+    if not poderes:
+        return Decisao(
+            False, "Quem lhe delegou a aprovação declarou conflito de interesse com este fornecedor, e o conflito vale também para quem recebeu a "
+            "delegação - use outro aprovador.",
+        )
 
     ja_assinou = any(a.id_usuario_aprovador == aprovador.id_usuario for a in assinaturas.dadas)
     livres = [p for p in poderes if p[0] not in assinaturas.titulares]
@@ -229,6 +237,27 @@ def _pode_aprovar(
     return Decisao(
         False, "As duas assinaturas precisam vir de pessoas diferentes: quem delega a aprovação e quem a recebe contam como uma só, e esta compra já tem essa.",
     )
+
+
+def quem_tem_cada_cargo(db: Session) -> dict[str, set[int]]:
+    """Os associados em exercício agora, por cargo."""
+    agora = datetime.utcnow()
+    quem: dict[str, set[int]] = {}
+    for m in db.query(Mandato).filter(Mandato.data_inicio <= agora, Mandato.data_fim_previsto >= agora):
+        if m.vigente(agora):
+            quem.setdefault(m.cargo_codigo, set()).add(m.id_associado)
+    return quem
+
+
+def falta_quem_assine(
+    alcada: AlcadaAprovacao, id_associado_de_quem_pede: Optional[int], em_exercicio: dict[str, set[int]], titulares: Iterable[int] = (),
+) -> bool:
+    """v9.6f - só para AVISAR (a regra é a de `_pode_aprovar`): na faixa de dupla assinatura, quem pede é uma das pessoas que assinam e, sem ela, as que
+    restam (com as que já assinaram) não chegam a duas. A conta é por pessoa: há cargo com mais de uma."""
+    podem_assinar = set().union(*(em_exercicio.get(c, set()) for c in alcada.cargos_autorizados.split(",")))
+    if not alcada.exige_dupla_assinatura or id_associado_de_quem_pede not in podem_assinar:
+        return False
+    return len((podem_assinar | set(titulares)) - {id_associado_de_quem_pede}) < _exigidas(alcada)
 
 
 def _travar_solicitacao(db: Session, id_solicitacao: int) -> SolicitacaoCompra:
@@ -295,7 +324,11 @@ def aprovar_solicitacao(db: Session, *, id_solicitacao: int, id_usuario_aprovado
     # conseguir completar a solicitação depois que o remanejamento acontecer. Import local pra
     # evitar dependência circular entre os módulos de serviço.
     if solicitacao.id_centro_custo:
-        centro_custo = db.query(CentroDeCusto).filter(CentroDeCusto.id_centro_custo == solicitacao.id_centro_custo).first()
+        # travado até o fim da transação, e sempre DEPOIS do pedido: duas compras do mesmo centro passam uma de cada vez, e a segunda já lê o saldo
+        # sem o valor da primeira
+        centro_custo = (
+            db.query(CentroDeCusto).filter(CentroDeCusto.id_centro_custo == solicitacao.id_centro_custo).with_for_update().populate_existing().first()
+        )
         if centro_custo and centro_custo.saldo_restrito:
             from app.services.doacoes import saldo_disponivel_centro_custo
 
@@ -409,11 +442,14 @@ def _limites_do_mes(db: Session, mes: str) -> tuple[datetime, datetime]:
     return inicio, fim
 
 
-def _nomes_dos_usuarios(db: Session, ids: set[int]) -> dict[int, str]:
-    """O nome do associado e, sem associado, o e-mail de acesso (a mesma regra da trilha de aprovações)."""
+SEM_NOME_CADASTRADO = "Usuário sem nome cadastrado"
+
+
+def nomes_dos_usuarios(db: Session, ids: set[int]) -> dict[int, str]:
+    """O nome do associado; a conta de acesso sem associado não tem nome, e a tela diz isso (nunca o e-mail)."""
     if not ids:
         return {}
-    nomes = {u.id_usuario: u.email for u in db.query(Usuario).filter(Usuario.id_usuario.in_(ids)).all()}
+    nomes = dict.fromkeys(ids, SEM_NOME_CADASTRADO)
     nomes.update({a.id_usuario: a.nome_completo for a in db.query(Associado).filter(Associado.id_usuario.in_(ids)).all() if a.nome_completo})
     return nomes
 
@@ -453,11 +489,11 @@ def _montar_pedidos(db: Session, solicitacoes: list[SolicitacaoCompra], id_usuar
     fornecedores = dict(
         db.query(Fornecedor.id_fornecedor, Fornecedor.razao_social).filter(Fornecedor.id_fornecedor.in_(ids_fornecedores)).all()
     ) if ids_fornecedores else {}
-    nomes = _nomes_dos_usuarios(
+    nomes = nomes_dos_usuarios(
         db, {s.id_usuario_solicitante for s in solicitacoes if s.id_usuario_solicitante} | {a.id_usuario_aprovador for l in assinaturas.values() for a in l.dadas},
     )
     minimo_para_cotar = _valor_minimo_cotacao(db)
-    aprovador, ativas, opcoes = ler_aprovador(db, id_usuario), _alcadas_ativas(db), _opcoes_de_cargo(db)
+    aprovador, ativas, opcoes, em_exercicio = ler_aprovador(db, id_usuario), _alcadas_ativas(db), _opcoes_de_cargo(db), quem_tem_cada_cargo(db)
     cargo = leitor_de_cargos(
         db, [i for l in assinaturas.values() for i in (l.id_associado_de_quem_pediu, *(a.id_associado_creditado for a in l.dadas))], opcoes,
     )
@@ -466,9 +502,10 @@ def _montar_pedidos(db: Session, solicitacoes: list[SolicitacaoCompra], id_usuar
     for s in solicitacoes:
         titulo = titulos.get(s.id_titulo_gerado)
         etapa = _etapa(s, titulo)
-        ja_assinaram = assinaturas[s.id_solicitacao].dadas
+        do_pedido = assinaturas[s.id_solicitacao]
+        ja_assinaram = do_pedido.dadas
         as_cotacoes = cotacoes.get(s.id_solicitacao, [])
-        alcada, exigidas, posso, faltam = None, None, False, 0
+        alcada, exigidas, posso, faltam, sem_quem_assine = None, None, False, 0, False
         if etapa == "esperando":
             alcada = _alcada_entre(ativas, s.valor_estimado)
             if s.valor_estimado >= minimo_para_cotar:
@@ -476,8 +513,9 @@ def _montar_pedidos(db: Session, solicitacoes: list[SolicitacaoCompra], id_usuar
             if alcada is not None:
                 exigidas = _exigidas(alcada)
                 posso = s.status == "Aguardando Aprovação" and _pode_aprovar(
-                    db, aprovador=aprovador, solicitacao=s, alcada=alcada, assinaturas=assinaturas[s.id_solicitacao], opcoes_de_cargo=opcoes,
+                    db, aprovador=aprovador, solicitacao=s, alcada=alcada, assinaturas=do_pedido, opcoes_de_cargo=opcoes,
                 ).pode
+                sem_quem_assine = falta_quem_assine(alcada, do_pedido.id_associado_de_quem_pediu, em_exercicio, do_pedido.titulares)
         elif etapa != "reprovada":
             exigidas = len(ja_assinaram)  # já decidida: valem as assinaturas que teve, mesmo que a faixa tenha mudado depois
         pedidos.append({
@@ -486,7 +524,7 @@ def _montar_pedidos(db: Session, solicitacoes: list[SolicitacaoCompra], id_usuar
             "id_centro_custo": s.id_centro_custo, "status": s.status, "id_usuario_solicitante": s.id_usuario_solicitante,
             "motivo_reprovacao": s.motivo_reprovacao, "id_titulo_gerado": s.id_titulo_gerado, "data_solicitacao": s.data_solicitacao,
             "nome_solicitante": nomes.get(s.id_usuario_solicitante),
-            "cargo_solicitante": cargo(assinaturas[s.id_solicitacao].id_associado_de_quem_pediu, s.data_solicitacao), "fornecedor": fornecedores.get(s.id_fornecedor), "etapa": etapa,
+            "cargo_solicitante": cargo(do_pedido.id_associado_de_quem_pediu, s.data_solicitacao), "fornecedor": fornecedores.get(s.id_fornecedor), "etapa": etapa,
             "aprovacoes": [
                 {
                     "nome": nomes.get(a.id_usuario_aprovador), "cargo": cargo(a.id_associado_creditado, a.data_aprovacao), "data": a.data_aprovacao,
@@ -499,7 +537,7 @@ def _montar_pedidos(db: Session, solicitacoes: list[SolicitacaoCompra], id_usuar
                 "valor_minimo": alcada.valor_minimo, "valor_maximo": alcada.valor_maximo, "exige_dupla_assinatura": alcada.exige_dupla_assinatura,
                 "cargos": _lista_dos_cargos(db, set(alcada.cargos_autorizados.split(",")), opcoes),
             } if alcada is not None else None,
-            "posso_aprovar": posso, "faltam_cotacoes": faltam,
+            "posso_aprovar": posso, "falta_quem_assine": sem_quem_assine, "faltam_cotacoes": faltam,
             "cotacoes": [{"id_cotacao": c.id_cotacao, "fornecedor": fornecedores.get(c.id_fornecedor), "valor": c.valor} for c in as_cotacoes],
             "titulo": {
                 "id_titulo": titulo.id_titulo, "situacao": titulo.status, "vencimento": titulo.data_vencimento,
@@ -564,7 +602,7 @@ def quadro_de_compras(
         "itens": montar(consulta.filter(*no_mes).order_by(*da_mais_nova).all()),
         "de_outros_meses": montar(consulta.filter(*esquecidas).order_by(SolicitacaoCompra.data_solicitacao, SolicitacaoCompra.id_solicitacao).all()),
         "solicitantes": sorted(
-            ({"id_usuario": i, "nome": n} for i, n in _nomes_dos_usuarios(db, ids_de_quem_pediu).items()), key=lambda x: x["nome"].casefold(),
+            ({"id_usuario": i, "nome": n} for i, n in nomes_dos_usuarios(db, ids_de_quem_pediu).items()), key=lambda x: x["nome"].casefold(),
         ),
         "meses": [{"mes": m, "total": n} for m, n in sorted(por_mes.items(), reverse=True)],
     }

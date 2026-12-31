@@ -1357,7 +1357,6 @@ def pendencias_do_financeiro(db: Session = Depends(get_db), usuario=Depends(_per
     continua passando por `POST /solicitacoes-compra/{id}/aprovar`, que revalida tudo. O "em atraso" é contado no dia de Belém."""
     from app.models.compras import ReembolsoDespesa
     from app.models.conselho_fiscal import ABERTO, AuditoriaDeTitulo, QuestionamentoLancamento
-    from app.models.core import Usuario
     from app.models.fechamento import FechamentoMensal
     from app.services import compras as compras_service, doacao_online
 
@@ -1374,13 +1373,7 @@ def pendencias_do_financeiro(db: Session = Depends(get_db), usuario=Depends(_per
     ) if ids_fornecedores else {}
     ids_usuarios = {p["solicitacao"].id_usuario_solicitante for p in mostradas if p["solicitacao"].id_usuario_solicitante}
     ids_usuarios |= {a.id_usuario_aprovador for p in mostradas for a in p["assinaturas"] if a.id_usuario_aprovador}
-    nomes = {a.id_usuario: a.nome_completo for a in db.query(Associado).filter(Associado.id_usuario.in_(ids_usuarios)).all()} if ids_usuarios else {}
-    emails = {u.id_usuario: u.email for u in db.query(Usuario).filter(Usuario.id_usuario.in_(ids_usuarios)).all()} if ids_usuarios else {}
-
-    # a mesma regra da trilha de aprovação em Compras ("aprovacoes" em GET /api/solicitacoes-compra/): o nome do associado e, sem associado,
-    # o e-mail de acesso; a rota exige `financeiro`, que já vê esse e-mail em Compras (conferido na revisão de 23/11/2026)
-    def _nome(id_do_usuario: Optional[int]) -> Optional[str]:
-        return (nomes.get(id_do_usuario) or emails.get(id_do_usuario)) if id_do_usuario else None
+    nomes = compras_service.nomes_dos_usuarios(db, ids_usuarios)  # a mesma regra de Compras
 
     cargo = compras_service.leitor_de_cargos(
         db, [i for p in mostradas for i in (p["id_associado_de_quem_pediu"], *(a.id_associado_creditado for a in p["assinaturas"]))],
@@ -1391,13 +1384,13 @@ def pendencias_do_financeiro(db: Session = Depends(get_db), usuario=Depends(_per
             {
                 "id_solicitacao": p["solicitacao"].id_solicitacao, "descricao": p["solicitacao"].descricao, "valor": p["solicitacao"].valor_estimado,
                 "fornecedor": fornecedores.get(p["solicitacao"].id_fornecedor), "data_solicitacao": p["solicitacao"].data_solicitacao,
-                "solicitante": _nome(p["solicitacao"].id_usuario_solicitante),
+                "solicitante": nomes.get(p["solicitacao"].id_usuario_solicitante),
                 "cargo_solicitante": cargo(p["id_associado_de_quem_pediu"], p["solicitacao"].data_solicitacao),
                 "alcada": {
                     "valor_minimo": p["alcada"].valor_minimo, "valor_maximo": p["alcada"].valor_maximo, "cargos": p["cargos"], "exigidas": p["exigidas"],
                 },
                 "assinaturas": [
-                    {"nome": _nome(a.id_usuario_aprovador), "cargo": cargo(a.id_associado_creditado, a.data_aprovacao), "data": a.data_aprovacao}
+                    {"nome": nomes.get(a.id_usuario_aprovador), "cargo": cargo(a.id_associado_creditado, a.data_aprovacao), "data": a.data_aprovacao}
                     for a in p["assinaturas"]
                 ],
                 "faltam_cotacoes": p["faltam_cotacoes"],

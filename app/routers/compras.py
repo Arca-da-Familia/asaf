@@ -97,13 +97,15 @@ def rejeitar_dados_bancarios_endpoint(id_dados_bancarios: int, dados: RejeitarDa
 # ALÇADAS DE APROVAÇÃO
 # ==========================================
 @router.get("/api/alcadas-aprovacao/", summary="Listar Alçadas de Aprovação")
-def listar_alcadas(db: Session = Depends(get_db), _usuario=Depends(_permissao_financeiro)):
+def listar_alcadas(db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
     alcadas = db.query(AlcadaAprovacao).order_by(AlcadaAprovacao.valor_minimo).all()
+    meu_associado = db.query(Associado.id_associado).filter(Associado.id_usuario == usuario.id_usuario).scalar()
+    em_exercicio = compras.quem_tem_cada_cargo(db)
     return [
         {
             "id_alcada": a.id_alcada, "valor_minimo": a.valor_minimo, "valor_maximo": a.valor_maximo,
             "cargos_autorizados": a.cargos_autorizados.split(","), "exige_dupla_assinatura": a.exige_dupla_assinatura,
-            "ativo": a.ativo,
+            "ativo": a.ativo, "falta_quem_assine_se_eu_pedir": compras.falta_quem_assine(a, meu_associado, em_exercicio),
         }
         for a in alcadas
     ]
