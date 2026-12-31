@@ -266,7 +266,7 @@ def registrar_consentimento(
                                                     "se há curatela).")
     anterior = consentimentos.vigente(db, consentimentos.BENEFICIARIO, beneficiario.id_beneficiario)
     if anterior is not None:
-        consentimentos.encerrar(db, usuario, origem=consentimentos.BENEFICIARIO, id_origem=beneficiario.id_beneficiario, como=consentimentos.SUBSTITUIDO,
+        consentimentos.encerrar(db, usuario, origem=consentimentos.BENEFICIARIO, id_origem=beneficiario.id_beneficiario, como=consentimentos.CONSENTIMENTO_SUBSTITUIDO,
                                 motivo="Substituído por um termo registrado depois.")
         db.flush()
     novo = consentimentos.registrar(

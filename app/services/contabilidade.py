@@ -120,20 +120,25 @@ def exigir_conta_analitica(db: Session, id_conta: int) -> PlanoDeContas:
     return conta
 
 
-def saldo_conta(db: Session, id_conta: int) -> Decimal:
-    """Saldo de uma conta contábil, sempre calculado somando `PartidaContabil` daquela conta
-    (débito soma, crédito subtrai) - nunca um campo de saldo editável. Mesma mecânica que já
-    existia desde a v3.0 para o indicador "saldo em contas Ativo" do livro-caixa (ver
-    app/routers/financeiro.py::listar_livro_caixa), generalizada aqui pra qualquer conta -
-    usada formalmente pela v3.1 em `ContaFinanceira`."""
-    # v9.2b: a soma é feita pelo banco, numa consulta só (com o índice ix_partidas_contabeis_id_conta); antes, cada partida da conta vinha para o Python, e a
-    # tela de contas financeiras chegou a 0,8 s no p95 na homologação. O resultado é o mesmo, em Decimal.
-    debitos, creditos = db.query(
+def saldos_das_contas(db: Session, ids_contas: Sequence[int]) -> dict[int, Decimal]:
+    """O saldo de cada conta contábil pedida, sempre calculado somando `PartidaContabil` (débito soma, crédito subtrai) - nunca um campo de saldo editável.
+    v9.6w: todas numa consulta só (a tela de Contas financeiras fazia uma por conta e passava de 0,6 s na homologação). Conta sem movimento vale zero."""
+    # v9.2b: a soma é feita pelo banco (com o índice ix_partidas_contabeis_id_conta), nunca trazendo as partidas para o Python
+    somas = db.query(
+        PartidaContabil.id_conta,
         func.coalesce(func.sum(case((PartidaContabil.tipo_partida == DEBITO, PartidaContabil.valor), else_=0)), 0),
         func.coalesce(func.sum(case((PartidaContabil.tipo_partida != DEBITO, PartidaContabil.valor), else_=0)), 0),
-    ).filter(PartidaContabil.id_conta == id_conta).one()
-    # centavos exatos: no SQLite (testes) a soma volta como número de ponto flutuante; no Postgres já é Decimal
-    return (Decimal(str(debitos)) - Decimal(str(creditos))).quantize(Decimal("0.01"))
+    ).filter(PartidaContabil.id_conta.in_(ids_contas)).group_by(PartidaContabil.id_conta)
+    saldos = {id_conta: Decimal("0.00") for id_conta in ids_contas}
+    for id_conta, debitos, creditos in somas:
+        # centavos exatos: no SQLite (testes) a soma volta como número de ponto flutuante; no Postgres já é Decimal
+        saldos[id_conta] = (Decimal(str(debitos)) - Decimal(str(creditos))).quantize(Decimal("0.01"))
+    return saldos
+
+
+def saldo_conta(db: Session, id_conta: int) -> Decimal:
+    """O saldo de uma conta só (ver `saldos_das_contas`; para uma lista de contas, use aquela)."""
+    return saldos_das_contas(db, [id_conta])[id_conta]
 
 
 def criar_lancamento(

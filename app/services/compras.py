@@ -47,7 +47,7 @@ def _alcadas_ativas(db: Session) -> list[AlcadaAprovacao]:
 
 def _alcada_entre(alcadas_ativas: list[AlcadaAprovacao], valor: Decimal) -> Optional[AlcadaAprovacao]:
     """A faixa que vale para o valor, entre as ativas já em ordem (`_alcadas_ativas`): a de valor mínimo MAIOR que cobre o valor (quando duas faixas se
-    sobrepõem, vale a que começa mais alto; a régua da tela de Alçadas mostra a sobreposição)."""
+    sobrepõem, vale a que começa mais alto; se começam no mesmo valor, a cadastrada primeiro; a régua da tela de Alçadas mostra a sobreposição)."""
     for alcada in alcadas_ativas:
         if alcada.valor_minimo <= valor and (alcada.valor_maximo is None or alcada.valor_maximo >= valor):
             return alcada
@@ -396,9 +396,10 @@ def solicitacoes_que_aguardam_a_assinatura(db: Session, id_usuario: int) -> list
         .filter(CotacaoCompra.id_solicitacao.in_(ids)).group_by(CotacaoCompra.id_solicitacao).all()
     )
     minimo_para_cotar = _valor_minimo_cotacao(db)
-    # v9.6f: a pessoa e as faixas lidas uma vez só (a regra continua a de `_pode_aprovar` e `alcada_aplicavel`)
+    # v9.6w: a pessoa, as faixas e os nomes dos cargos lidos uma vez só (a regra continua a de `_pode_aprovar` e `alcada_aplicavel`)
     aprovador = ler_aprovador(db, id_usuario)
     ativas = _alcadas_ativas(db)
+    opcoes = _opcoes_de_cargo(db)
 
     resultado = []
     for solicitacao in pendentes:
@@ -406,7 +407,9 @@ def solicitacoes_que_aguardam_a_assinatura(db: Session, id_usuario: int) -> list
         alcada = _alcada_entre(ativas, solicitacao.valor_estimado)
         if alcada is None:
             continue
-        if not _pode_aprovar(db, aprovador=aprovador, solicitacao=solicitacao, alcada=alcada, assinaturas=ja_assinaram).pode:
+        if not _pode_aprovar(
+            db, aprovador=aprovador, solicitacao=solicitacao, alcada=alcada, assinaturas=ja_assinaram, opcoes_de_cargo=opcoes,
+        ).pode:
             continue
         tem_cotacoes = cotacoes.get(solicitacao.id_solicitacao, 0)
         faltam_cotacoes = (
@@ -415,7 +418,7 @@ def solicitacoes_que_aguardam_a_assinatura(db: Session, id_usuario: int) -> list
         resultado.append({
             "solicitacao": solicitacao,
             "alcada": alcada,
-            "cargos": _nomes_dos_cargos(db, set(alcada.cargos_autorizados.split(","))),
+            "cargos": _nomes_dos_cargos(db, set(alcada.cargos_autorizados.split(",")), opcoes),
             "exigidas": _exigidas(alcada),
             "assinaturas": ja_assinaram.dadas,
             "id_associado_de_quem_pediu": ja_assinaram.id_associado_de_quem_pediu,
@@ -451,7 +454,10 @@ def nomes_dos_usuarios(db: Session, ids: set[int]) -> dict[int, str]:
     if not ids:
         return {}
     nomes = dict.fromkeys(ids, SEM_NOME_CADASTRADO)
-    nomes.update({a.id_usuario: a.nome_completo for a in db.query(Associado).filter(Associado.id_usuario.in_(ids)).all() if a.nome_completo})
+    nomes.update({
+        id_usuario: nome for id_usuario, nome in db.query(Associado.id_usuario, Pessoa.nome_completo)
+        .join(Pessoa, Pessoa.id_pessoa == Associado.id_pessoa).filter(Associado.id_usuario.in_(ids)) if nome
+    })
     return nomes
 
 

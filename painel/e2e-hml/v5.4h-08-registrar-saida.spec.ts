@@ -8,6 +8,7 @@ import {
   RODADA,
   sair,
   ver,
+  tituloNaLista,
   vigiar,
   abrirNoMenuDoModulo,
 } from './apoio'
@@ -211,14 +212,15 @@ test('a saída que já aconteceu entra paga, com a nota fiscal, e aparece em Sa�
 
   // o atalho leva para Saídas já filtrada: o título está Pago e tem o link da nota fiscal
   await resultado(page).getByRole('link', { name: 'Ver em Saídas' }).click()
-  const cartao = page
-    .locator('div.rounded-md.border')
-    .filter({ hasText: DESCRICAO_EM_DIA })
-  await expect(cartao).toHaveCount(1)
-  await expect(cartao).toContainText('A Pagar')
-  await expect(cartao).toContainText('Pago')
-  await expect(cartao).toContainText('R$ 123,45')
-  const nota = cartao.getByRole('link', { name: 'Ver nota fiscal' })
+  await expect(
+    page.getByRole('heading', { name: 'Saídas', level: 1 }),
+  ).toBeVisible()
+  const linha = tituloNaLista(page, DESCRICAO_EM_DIA)
+  await expect(linha).toHaveCount(1)
+  await expect(linha).toContainText('Pago')
+  // v9.6d: na lista, a pagar é o valor com o sinal de menos ("sai", para o leitor de tela)
+  await expect(linha).toContainText(/sai R\$\s123,45/)
+  const nota = linha.getByRole('link', { name: 'Ver nota fiscal' })
   await expect(nota).toBeVisible()
   // a nota abre e é o arquivo enviado
   const href = (await nota.getAttribute('href')) ?? ''
@@ -227,6 +229,14 @@ test('a saída que já aconteceu entra paga, com a nota fiscal, e aparece em Sa�
   expect(arquivo.status()).toBe(200)
   expect((await arquivo.body()).toString()).toBe(NOTA)
   await ver(page, info, 'saidas-com-a-saida-registrada-e-a-nota')
+  // e a página do título diz o tipo por extenso
+  await linha.getByRole('link', { name: DESCRICAO_EM_DIA }).click()
+  await expect(
+    page
+      .locator('article')
+      .filter({ has: page.getByRole('heading', { name: DESCRICAO_EM_DIA }) }),
+  ).toContainText('A pagar')
+  await ver(page, info, 'pagina-do-titulo-da-saida-registrada')
   expect(vigia.problemas()).toEqual([])
 })
 
@@ -263,11 +273,10 @@ test('saída lançada muito depois do pagamento avisa o lançamento tardio; o re
     `Saída registrada: “${DESCRICAO_REEMBOLSO}”`,
   )
   await resultado(page).getByRole('link', { name: 'Ver em Saídas' }).click()
-  const cartao = page
-    .locator('div.rounded-md.border')
-    .filter({ hasText: DESCRICAO_REEMBOLSO })
-  await expect(cartao).toContainText(REEMBOLSADO)
-  await expect(cartao).toContainText('Pago')
+  const linha = tituloNaLista(page, DESCRICAO_REEMBOLSO)
+  await expect(linha).toHaveCount(1)
+  await expect(linha).toContainText(REEMBOLSADO)
+  await expect(linha).toContainText('Pago')
   await ver(page, info, 'saidas-com-o-reembolso')
   expect(vigia.problemas()).toEqual([])
 })

@@ -250,7 +250,7 @@ class SaidaRegistrar(BaseModel):
     @field_validator("data_despesa", "data_pagamento")
     @classmethod
     def validar_que_ja_aconteceu(cls, v):
-        # a saída "já aconteceu": data no futuro é engano (um dia de folga para o fuso do servidor)
+        # a saída "já aconteceu": data no futuro é engano (um dia de folga para o fuso do servidor; a rota confere pelo dia de Belém)
         if v > date.today() + timedelta(days=1):
             raise ValueError("A data não pode estar no futuro: o sistema só registra o que já aconteceu.")
         return v

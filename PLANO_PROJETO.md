@@ -2664,6 +2664,21 @@ Antes de seguir adiante: aplicar o checklist padrão da seção 4.1 e conferir e
       escolhida ainda não tem acesso, com a ordem certa; o RUNBOOK (seção 12) traz o passo a passo da primeira carga; no último dia do mandato, a
       recusa do interino sem data diz o que informar; o robô v9.6t-01 repõe a foto da Presidente de teste.
       **Homologação**: pendente. **Produção**: pendente (antes, ler os mandatos e as contas com cargo que já existem e seguir a seção 12 do RUNBOOK).
+- [ ] v9.6d — TÍTULOS DO FINANCEIRO **[CONSTRUÍDA, falta a homologação e a produção — Entradas, Saídas e Todos na mesma tela, por mês; o título,
+      o novo título e, no celular, a baixa em páginas próprias; no computador, a baixa numa janela com Pix e crédito. Criar e dar baixa é uma
+      operação só, com uma chave por envio: o mesmo pedido repetido não lança duas vezes. Título pago, renegociado ou cancelado não aceita
+      baixa, também no servidor. Escolhas da rodada 7. Sem migração.]**
+      **Correções do portão (23 e 30/12/2026)**: no celular, os cartões vêm logo depois do mês, e "Procurar e filtrar" fica recolhido no começo;
+      no tema escuro, o anexo e o calendário seguem o tema; os robôs que passam pela tela antiga de Títulos foram adaptados.
+      No celular, o "Continuar" do novo título só anda um passo (há um teste em navegador de verdade em `painel/e2e`); a baixa, a entrada e a
+      saída não aceitam data depois de hoje, pelo dia de Belém; o botão de confirmar espera o anexo subir, e o anexo mostra o nome e pode ser
+      tirado; trocar de aba na janela da baixa não apaga o que já foi escrito.
+      **Respostas do Presidente (30/12/2026)**: os três passos do celular ficam, e o último vem sem resposta marcada; a pessoa escolhe sempre a
+      forma de pagamento; o título aberto tem a nota fiscal (anexada uma vez, também depois de lançado) e o "Histórico deste título"; "Lançado
+      por" mostra o nome e o cargo que a pessoa tinha no dia, nunca o e-mail.
+      **Segunda passada do portão (31/12/2026)**: o título aprovado pelo Conselho Fiscal só recebe a nota depois de reaberto, como no estorno; o
+      comprovante é conferido pelo conteúdo, e não só pelo nome (o vazio e o de outro tipo são recusados).
+      **Homologação**: pendente. **Produção**: pendente (depois de dinheiro e cobrança, rotinas, eventos e v9.6t).
 - [ ] v9.6f — COMPRAS E ALÇADAS **[CONSTRUÍDA, falta a homologação e a produção — Compras virou o quadro do mês (esperando assinatura,
       aprovadas e reprovadas), com os filtros no alto, os meses anteriores em "Arquivadas" e a faixa amarela do pedido de outro mês que ainda
       espera assinatura; a coluna do módulo recolhe ao entrar e volta ao sair, sem mudar a escolha guardada. No celular, só o que espera a
@@ -2677,6 +2692,19 @@ Antes de seguir adiante: aplicar o checklist padrão da seção 4.1 e conferir e
       faixa de alçada, o pedido até a segunda assinatura e a delegação que termina hoje no celular; a Auditoria em cada história). Falta rodá-lo na
       homologação.
       **Homologação**: pendente. **Produção**: pendente.
+- [x] v9.6u — COMPONENTES NA ÚLTIMA VERSÃO ESTÁVEL E "SUBSTITUÍDO" NO HISTÓRICO DO ENCARREGADO **[FEITO (2026-12-30)]**
+      **O que muda**: pacotes do servidor, do painel e do site e ações do GitHub na última estável; o ato do encarregado trocado por outro
+      aparece como "Substituído" (migração `d8f0b2c4e6a1`, só dados).
+      **Homologação**: `a9a707d`, 28 dos 29 roteiros verdes; os roteiros v5.4e-02 e v5.4h-12 estavam atrás da tela e foram corrigidos.
+      **Exceção registrada à regra do robô verde**: o v9.2b-01 (tempo de resposta) segue vermelho em duas rotas do Financeiro, as pendências e
+      as contas financeiras, que fazem uma consulta por linha e cresceram com o volume de teste acumulado na homologação. O código delas é o
+      mesmo que já está em produção e o número de consultas é igual com os pacotes antigos e os novos; as outras 22 leituras ficam abaixo de
+      250 ms. A correção é a v9.6w. Em produção não há esse volume.
+      **Adiado, com motivo**: o TypeScript 7 segue lado a lado com o 6, porque `typescript-eslint` e `astro check` ainda não aceitam o 7; cinco
+      avisos do `npm audit` do site vêm pelo Astro e não têm correção sem rebaixá-lo.
+      **Produção**: `9873e92` (PR 6) — Deploy API, Painel e Site verdes, com o login no Azure pela ação nova nos três e na sincronização do
+      site; `version.json` do painel e do site = `9873e92`; `GET` e `HEAD /api/publico/eventos` = 200; `openapi.json` = 200; `/auth/me` sem
+      login = 401. Só leitura. Falta o Presidente entrar com o código do aplicativo.
 - [ ] Etapa 3 · módulo a módulo: cada módulo numa rodada própria de escolha, com todas as telas dele. As escolhas da rodada 2 estão guardadas
       no artefato para quando cada módulo chegar: Financeiro (notebook "saldo em destaque e botões de ação", celular "saldo verde e atalhos"),
       Associados (tabela com abas; cartões no celular), Ficha (cabeçalho, abas e três colunas; abas no alto no celular), Formulário (passo a

@@ -419,7 +419,7 @@ def test_centro_de_custo_opcional_e_registrado_na_partida(client, auth_headers, 
         "data_vencimento": (datetime.utcnow() + timedelta(days=5)).strftime(_ISO),
     }, headers=auth_headers).json()
     comprovante = client.post(
-        "/api/comprovantes/", files={"arquivo": ("nota.jpg", b"conteudo", "image/jpeg")}, headers=auth_headers,
+        "/api/comprovantes/", files={"arquivo": ("nota.jpg", b"\xff\xd8\xff conteudo", "image/jpeg")}, headers=auth_headers,
     ).json()["comprovante"]
 
     r = client.post("/baixar-titulo/", json={

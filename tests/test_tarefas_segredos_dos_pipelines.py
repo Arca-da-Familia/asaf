@@ -1,15 +1,21 @@
 """Frente tarefas: cada roteiro agendado recebe do pipeline as variáveis que o código dele exige. O link "não quero mais receber" dos e-mails é assinado com o
 JWT_SECRET: ele é lido do cofre só dentro do passo que envia, mascarado, e sem ele nada é enviado. Os passos rodam de verdade aqui, com `az` e `python` de mentira."""
+import importlib
 import os
 import re
 import shutil
 import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from app import security
 from app.services import envio_de_avisos, lembretes
+from scripts import conferir_link_de_descadastro
 from tests.test_registro_seguro import _bloco_run
 
 RAIZ = Path(__file__).resolve().parent.parent
@@ -118,8 +124,6 @@ def test_o_trabalho_que_le_o_segredo_so_roda_na_main(arquivo):
     ("enviar_emails_de_avisos", envio_de_avisos, "enviar_pendentes"),
 ])
 def test_sem_o_segredo_o_roteiro_falha_antes_de_comecar_a_enviar(monkeypatch, capsys, nome, modulo, funcao):
-    import importlib
-
     roteiro = importlib.import_module(f"scripts.{nome}")
 
     def nao_era_para_enviar(*_a, **_k):
@@ -129,3 +133,90 @@ def test_sem_o_segredo_o_roteiro_falha_antes_de_comecar_a_enviar(monkeypatch, ca
     monkeypatch.setattr(security, "JWT_SECRET", None)
     assert roteiro.main() == 1
     assert "JWT_SECRET" in capsys.readouterr().out
+
+
+# ---- a chave da rotina tem de ser a mesma da API: conferido antes do primeiro e-mail ----
+ROTEIROS = [("enviar_lembretes_de_mensalidade", lembretes, "rodada_de_lembretes"), ("enviar_emails_de_avisos", envio_de_avisos, "enviar_pendentes")]
+
+
+@pytest.fixture
+def api_no_ar(client, monkeypatch):
+    """A conferência fala com a API de verdade dos testes, e a chave que a ROTINA usa para assinar pode ser outra."""
+    pedidos = []
+
+    def get(url, params, timeout):
+        assinado_por = security.JWT_SECRET
+        monkeypatch.setattr(security, "JWT_SECRET", api_no_ar_chave)
+        try:
+            pedidos.append(url)
+            return client.get(url.removeprefix(conferir_link_de_descadastro.API), params=params)
+        finally:
+            monkeypatch.setattr(security, "JWT_SECRET", assinado_por)
+
+    api_no_ar_chave = security.JWT_SECRET
+    monkeypatch.setattr(conferir_link_de_descadastro.httpx2, "get", get)
+    monkeypatch.setattr(conferir_link_de_descadastro, "ESPERA_SEGUNDOS", 0)
+    return pedidos
+
+
+def test_com_a_mesma_chave_a_rotina_pode_enviar(api_no_ar):
+    assert conferir_link_de_descadastro.motivo_para_nao_enviar() is None
+    assert api_no_ar == ["https://api.asaf.org.br/api/publico/descadastro"]
+
+
+@pytest.mark.parametrize("nome, modulo, funcao", ROTEIROS)
+def test_com_outra_chave_nada_e_enviado_e_o_registro_nao_mostra_a_chave(api_no_ar, monkeypatch, capsys, nome, modulo, funcao):
+    outra = "outra-chave-de-mentira-com-tamanho-suficiente"
+    monkeypatch.setattr(security, "JWT_SECRET", outra)
+    comecou = []
+    monkeypatch.setattr(modulo, funcao, lambda *_a, **_k: comecou.append(1))
+    assert importlib.import_module(f"scripts.{nome}").main() == 1
+    saida = capsys.readouterr().out
+    assert comecou == [] and "::error::" in saida and "nenhum e-mail foi enviado" in saida
+    assert outra not in saida and "token" not in saida
+
+
+@pytest.mark.parametrize("respostas, pode", [([503, 200], True), ([503, 503, 503], False), (["queda", 200], True), (["queda"] * 3, False), ([404, 200], False)])
+def test_api_que_demora_a_responder_ganha_nova_tentativa_e_sem_resposta_nada_sai(monkeypatch, respostas, pode):
+    fila = list(respostas)
+
+    def get(*_a, **_k):
+        r = fila.pop(0)
+        if r == "queda":
+            raise conferir_link_de_descadastro.httpx2.ConnectError("mensagem que não pode aparecer")
+        return SimpleNamespace(status_code=r)
+
+    monkeypatch.setattr(conferir_link_de_descadastro.httpx2, "get", get)
+    monkeypatch.setattr(conferir_link_de_descadastro, "ESPERA_SEGUNDOS", 0)
+    motivo = conferir_link_de_descadastro.motivo_para_nao_enviar()
+    assert (motivo is None) is pode
+    assert "não pode aparecer" not in (motivo or "")
+
+
+def test_o_registro_publico_nao_traz_o_endereco_dos_pedidos():
+    """O roteiro inteiro, com o registro seguro ligado como no pipeline, contra um servidor local que não reconhece a chave."""
+    pedidos = []
+
+    class Servidor(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - nome do http.server
+            pedidos.append(self.path)
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, *_a):
+            pass
+
+    servidor = HTTPServer(("127.0.0.1", 0), Servidor)
+    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    env = {**os.environ, "DATABASE_URL": "sqlite://", "PYTHONPATH": str(RAIZ), "PYTHONIOENCODING": "utf-8", "ASAF_REGISTRO_SEGURO": "1", "JWT_SECRET": SEGREDO * 2,
+           "API_PUBLICA_URL": f"http://127.0.0.1:{servidor.server_port}"}
+    try:
+        r = subprocess.run([sys.executable, "scripts/enviar_lembretes_de_mensalidade.py"], cwd=RAIZ, env=env, capture_output=True, text=True, encoding="utf-8",
+                           timeout=120)
+    finally:
+        servidor.shutdown()
+        servidor.server_close()
+    assert r.returncode == 1 and "::error::" in r.stdout
+    assert len(pedidos) == 1 and "token=" in pedidos[0]
+    saida = r.stdout + r.stderr
+    assert pedidos[0].split("token=")[1] not in saida and "token=" not in saida and "127.0.0.1" not in saida

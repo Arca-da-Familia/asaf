@@ -170,6 +170,9 @@ def test_o_ciclo_do_ato_do_encarregado(db, sem_atos):
         encarregado.registrar_assinatura(db, usuario, vigente.id_ato, "de-novo.pdf", _PDF, _FUTURO)
     assert getattr(recusa.value, "status_code", None) == 409, "o ato vigente não recebe outra cópia"
 
+    # o que a tela espera, escrito por extenso (comparar com a constante não pega a troca do valor dela)
+    assert (RASCUNHO, VIGENTE, SUBSTITUIDO, DESCARTADO) == ("Aguardando assinatura", "Vigente", "Substituído", "Descartado")
+
     # todos os mandatos venceram: o aviso não diz que o ato "designa só pelo cargo" (ele nomeia alguém que não tem mais o cargo)
     sem_ninguem = [a["texto"] for a in encarregado.situacao(db, _FUTURO + timedelta(days=370))["avisos"] if a["codigo"] == "SEM_SUBSTITUTO"]
     assert sem_ninguem and vice1.nome_completo in sem_ninguem[0] and "não tem mais o cargo" in sem_ninguem[0]
