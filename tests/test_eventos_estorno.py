@@ -333,6 +333,28 @@ def test_19_a_perda_e_so_o_que_saiu_a_mais(client, auth_headers, db, presidente,
     assert saldos == [50 - devolvido, 0, devolvido - 50]
 
 
+@pytest.mark.parametrize("pagamentos, percentual, perdas, receita_final", [
+    ((50, 50), None, ["50.00", "50.00"], "0"),
+    (("33.33", "33.33", "33.34"), 50, ["16.66", "16.67"], "16.67"),
+    (("33.33", "33.33", "33.34"), 50, ["16.66", "16.67", "16.67"], "0"),
+], ids=["dois de 50", "com centavos", "tres seguidos"])
+def test_19_o_segundo_estorno_so_registra_a_perda_que_ainda_nao_foi_registrada(client, auth_headers, db, presidente, pagamentos, percentual, perdas, receita_final):
+    """A devolução já saiu inteira e mais de um pagamento não valia: cada estorno registra só a sua parte, e a soma das perdas é o que saiu a mais."""
+    receita, caixa = _contas(client, auth_headers)
+    perda = _criar_conta(client, auth_headers, f"4.8.{uuid.uuid4().hex[:6]}", "Perdas", "Despesa")
+    _ev, inscricao, baixas = _inscrito(client, auth_headers, db, receita, caixa, *pagamentos, percentual=percentual)
+    _cancelar_pelo_link(client, inscricao.token)
+    ((id_devolucao, _tipo, _status, devolvido),) = _reembolsos_de(db, inscricao.id_titulo)
+    _baixar(client, auth_headers, id_devolucao, str(devolvido), caixa)
+    for baixa in baixas[:len(perdas)]:
+        _estornar(client, presidente, baixa, id_conta_perda=perda)
+    assert sorted(depois["valor"] for _quem, _antes, depois in _na_auditoria(db, id_devolucao, "PERDA")) == sorted(perdas)
+    entrou = sum(Decimal(str(p)) for p in pagamentos[len(perdas):])
+    saldos = [contabilidade.saldo_conta(db, conta) for conta in (caixa, receita, perda)]
+    assert saldos == [entrou - Decimal(devolvido), -Decimal(receita_final), sum(map(Decimal, perdas))]
+    assert _situacao(db, id_devolucao) == ("Pago", Decimal(devolvido), 0)
+
+
 def test_19_sem_devolucao_paga_nao_ha_perda_a_registrar(client, auth_headers, db, presidente):
     receita, caixa = _contas(client, auth_headers)
     perda = _criar_conta(client, auth_headers, f"4.8.{uuid.uuid4().hex[:6]}", "Perdas", "Despesa")

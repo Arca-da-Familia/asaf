@@ -135,6 +135,14 @@ def e_para_quem_opera(db: Session, devolucao: TituloFinanceiro, usuario: Usuario
     ).first() is not None
 
 
+def _perda_ja_registrada(db: Session, devolucao: TituloFinanceiro) -> Decimal:
+    """O que os estornos anteriores já lançaram como perda desta devolução (a perda não se estorna)."""
+    valores = db.query(PartidaContabil.valor).join(LancamentoContabil, LancamentoContabil.id_lancamento == PartidaContabil.id_lancamento).filter(
+        LancamentoContabil.id_titulo == devolucao.id_titulo, LancamentoContabil.tipo_origem == PERDA_DE_DEVOLUCAO, PartidaContabil.tipo_partida == DEBITO,
+    )
+    return sum((valor for (valor,) in valores), Decimal("0"))
+
+
 def _parte(pago: Decimal, percentual: Decimal) -> Decimal:
     return (pago * percentual / Decimal("100")).quantize(Decimal("0.01"))
 
@@ -205,7 +213,7 @@ def acompanhar_estorno(
             raise HTTPException(status_code=409, detail="Não foi possível achar o percentual da devolução deste pagamento. Nada foi estornado: avise o suporte do sistema.")
         ja_saiu = devolucao.valor_original - devolucao.saldo_devedor
         a_devolver = _parte(pago, Decimal(percentual.group(1)))
-        perda = max(Decimal("0"), ja_saiu - a_devolver)
+        perda = max(Decimal("0"), ja_saiu - a_devolver - _perda_ja_registrada(db, devolucao))
         if perda > 0 and id_conta_perda is None:
             raise HTTPException(
                 status_code=409,
