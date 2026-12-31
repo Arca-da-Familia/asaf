@@ -2,6 +2,13 @@
 
 Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão está no `PLANO_PROJETO.md`.
 
+## v9.6x: entrada em uso
+
+- Cada conta financeira recebe, uma vez só, o saldo inicial: o dinheiro que ela já tinha quando os lançamentos começaram. Ele não conta como receita nem despesa, e o saldo e o fechamento do mês passam a bater com o extrato do banco.
+- O cadastro, a ficha e a planilha de importação aceitam a data de entrada de quem já era associado; a correção fica na Auditoria.
+- Ninguém é cobrado por mês anterior à sua entrada, mesmo quando a cobrança de um mês passado é gerada.
+- Na importação, a categoria que não existe e a data errada aparecem na linha antes de gravar; "EFETIVO" e "efetivo" são aceitos.
+
 ## Correção do dinheiro e da cobrança, 31/12/2026
 
 - Cada lançamento entra no exercício do ano da data dele. Na virada do ano, o que termina e o seguinte ficam abertos juntos.

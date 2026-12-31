@@ -239,6 +239,12 @@ export function GerarCobrancasPage() {
                 {previa.total_cobertos_por_bloco} já coberto(s) por título-bloco
                 (semestre ou pagamento antecipado)
               </li>
+              {previa.total_antes_da_entrada > 0 && (
+                <li>
+                  {previa.total_antes_da_entrada} fora desta cobrança: a data de
+                  entrada é depois deste mês
+                </li>
+              )}
             </ul>
             <AvisosDaCobranca resultado={previa} />
             {previa.detalhes.length > 0 && (

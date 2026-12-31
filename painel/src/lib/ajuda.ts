@@ -37,6 +37,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'Cadastro completo de um novo associado: dados pessoais e endereço.',
     passos: [
       'Preencha os campos com asterisco: "Nome completo", "CPF", "E-mail", "Telefone (WhatsApp)" e "Categoria".',
+      'Quem já era associado antes do sistema: informe a "Data de entrada na associação". Em branco, vale o dia do cadastro.',
       'Em "Endereço", preencha "CEP", "Logradouro", "Número", "Bairro", "Cidade" e "Estado (UF)".',
       'Clique em "Cadastrar associado"; a tela volta para a lista.',
     ],
@@ -53,6 +54,16 @@ export const AJUDA: Record<string, AjudaDaTela> = {
     ],
     atencao:
       'Se perder o cartão, peça à secretaria para emitir outro: o QR do antigo deixa de valer na hora.',
+  },
+  '/associados/importar': {
+    paraQue:
+      'Cadastrar várias pessoas de uma vez, a partir de uma planilha salva como CSV.',
+    passos: [
+      '"Baixar planilha modelo" traz as colunas que o sistema reconhece. Preencha uma pessoa por linha.',
+      'Quem já era associado antes do sistema: preencha a coluna "Data de entrada". Em branco, vale o dia da importação.',
+      'Em "Revisar", confira a categoria e a entrada de cada pessoa. A linha com erro diz o que corrigir e não é gravada.',
+      'Só "Confirmar importação" grava. Se algo saiu errado, "Desfazer esta importação" remove o lote.',
+    ],
   },
   '/associados/credenciais': {
     paraQue:
@@ -203,7 +214,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'Para quem paga vários meses adiantado com desconto, use "Gerar cobrança em bloco", com o associado, o plano e o mês-gatilho.',
     ],
     atencao:
-      'Gerar o mesmo mês de novo não duplica: quem já tem cobrança naquela competência fica de fora. Quem passa a semestral no meio do semestre paga só o resto dele.',
+      'Gerar o mesmo mês de novo não duplica: quem já tem cobrança naquela competência fica de fora. Quem passa a semestral no meio do semestre paga só o resto dele. Ninguém é cobrado por mês anterior à sua data de entrada.',
   },
   '/financeiro/compras': {
     paraQue:
@@ -410,7 +421,11 @@ export const AJUDA: Record<string, AjudaDaTela> = {
     passos: [
       'Use "Procurar conta financeira" (código ou nome) para achar uma conta.',
       '"Nova conta financeira" liga uma conta do plano de contas (do tipo Ativo) a um caixa, conta corrente ou aplicação.',
+      '"Lançar saldo inicial" registra, uma vez só, o dinheiro que a conta já tinha no dia em que os lançamentos começam. Ele não conta como receita nem como despesa.',
+      'Errou o saldo inicial? "Corrigir" pede o motivo, estorna o lançamento e libera um novo.',
     ],
+    atencao:
+      'Lance o saldo inicial antes de fechar o primeiro mês na Conciliação: com o mês fechado, a conta não aceita mais lançamento até ele.',
   },
   '/documentos': {
     paraQue:

@@ -37,6 +37,7 @@ import {
   removerDependente,
   urlArquivo,
 } from '@/lib/api'
+import { hojeParaCampoDeData } from '@/lib/atendimentos'
 import { PERMISSAO_VER_CPF_COMPLETO } from '@/lib/cpf-protegido'
 import { formatarData } from '@/lib/datas'
 import { useMenuDoModuloRecolhido } from '@/lib/menu-do-modulo'
@@ -213,6 +214,7 @@ function DadosEFotoTab({
       editarAssociado(idAssociado, {
         ...v,
         data_nascimento: v.data_nascimento || undefined,
+        data_admissao: v.data_admissao || undefined,
         estado_civil: v.estado_civil || undefined,
         profissao: v.profissao || undefined,
         naturalidade: v.naturalidade || undefined,
@@ -302,6 +304,7 @@ function DadosEFotoTab({
             cidade: associado.endereco.cidade,
             estado: associado.endereco.estado,
             data_nascimento: associado.data_nascimento ?? '',
+            data_admissao: associado.data_admissao ?? '',
             estado_civil: associado.estado_civil ?? '',
             profissao: associado.profissao ?? '',
             naturalidade: associado.naturalidade ?? '',
@@ -367,6 +370,29 @@ function DadosEFotoTab({
                     type="date"
                     {...form.register('data_nascimento')}
                     className="mt-1 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="entrada" className="text-sm font-medium">
+                    Data de entrada na associação
+                  </label>
+                  <input
+                    id="entrada"
+                    type="date"
+                    max={hojeParaCampoDeData()}
+                    aria-describedby="entrada-dica"
+                    {...form.register('data_admissao')}
+                    className="mt-1 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
+                  />
+                  <p
+                    id="entrada-dica"
+                    className="mt-1 text-xs text-muted-foreground"
+                  >
+                    A contribuição é cobrada a partir do mês da entrada. A
+                    mudança fica na Auditoria.
+                  </p>
+                  <ErroCampo
+                    mensagem={form.formState.errors.data_admissao?.message}
                   />
                 </div>
                 <div>

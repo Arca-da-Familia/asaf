@@ -40,7 +40,7 @@ test('importar em lote: CSV com uma linha boa, uma com CPF inválido e uma repet
   expect(baixado.suggestedFilename()).toBe('planilha-modelo-associados.csv')
   const modelo = fs.readFileSync((await baixado.path())!, 'utf-8')
   expect(modelo.replace(/^\u{FEFF}/u, '').trim()).toBe(
-    'Nome completo;CPF;E-mail;Telefone;Data de nascimento;Categoria',
+    'Nome completo;CPF;E-mail;Telefone;Data de nascimento;Categoria;Data de entrada',
   )
   await ver(page, info, 'importacao: planilha modelo baixada')
   const csv =

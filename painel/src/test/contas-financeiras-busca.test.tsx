@@ -31,6 +31,7 @@ function conta(id: number, codigo: string, descricao: string): ContaFinanceira {
     numero_conta: null,
     ativo: true,
     saldo: 0,
+    saldo_inicial: null,
   }
 }
 

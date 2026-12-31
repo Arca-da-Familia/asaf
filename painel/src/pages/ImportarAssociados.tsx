@@ -2,16 +2,21 @@ import { Download } from 'lucide-react'
 import { useState } from 'react'
 
 import {
+  ApiError,
   desfazerLote,
   importarLote,
+  listarOpcoesLegado,
   verificarDuplicidade,
   type LinhaImportacao,
   type ResultadoImportacao,
 } from '@/lib/api'
-import { validarCpf } from '@/lib/cpf'
+import { hojeParaCampoDeData } from '@/lib/atendimentos'
+import { formatarData } from '@/lib/datas'
 import {
   CAMPOS_SISTEMA,
   aplicarMapeamento,
+  conferirLinha,
+  dataDaPlanilha,
   planilhaModeloCsv,
   parseArquivoCsv,
   sugerirMapeamento,
@@ -94,12 +99,12 @@ export function ImportarAssociadosPage() {
     setCarregando(true)
     try {
       const linhasMapeadas = aplicarMapeamento(planilha.linhas, mapeamento)
-      const comValidacaoLocal = linhasMapeadas.map((linha) => {
-        if (!linha.nome_completo || linha.nome_completo.length < 3)
-          return { linha, erro: 'Nome incompleto.' }
-        if (!validarCpf(linha.cpf)) return { linha, erro: 'CPF inválido.' }
-        return { linha, erro: null as string | null }
-      })
+      const categorias = (await listarOpcoesLegado('categoria_associado'))
+        .filter((o) => o.ativo)
+        .map((o) => o.valor)
+      const comValidacaoLocal = linhasMapeadas.map((linha) =>
+        conferirLinha(linha, categorias, hojeParaCampoDeData()),
+      )
 
       const linhasParaChecar = comValidacaoLocal
         .map((r, i) => ({ ...r.linha, indice: i, erro: r.erro }))
@@ -129,6 +134,10 @@ export function ImportarAssociadosPage() {
       })
       setLinhasRevisadas(revisadas)
       setPasso(2)
+    } catch (e) {
+      setErroGeral(
+        `Não foi possível conferir as linhas. Nada foi gravado. ${e instanceof ApiError ? e.message : 'Tente de novo.'}`,
+      )
     } finally {
       setCarregando(false)
     }
@@ -152,7 +161,8 @@ export function ImportarAssociadosPage() {
           email_contato: l.email_contato || undefined,
           telefone_whatsapp: l.telefone_whatsapp || undefined,
           data_nascimento: l.data_nascimento || undefined,
-          categoria: l.categoria || 'Efetivo',
+          data_admissao: l.data_admissao || undefined,
+          categoria: l.categoria,
           resolucao: l.resolucao,
         }))
       const resposta = await importarLote(linhas)
@@ -185,6 +195,9 @@ export function ImportarAssociadosPage() {
     (l) => l.resolucao === 'nova',
   ).length
   const aSeremIgnoradas = linhasRevisadas.length - aSeremCriadas
+  const semEntrada = linhasValidas.filter(
+    (l) => l.resolucao === 'nova' && !l.data_admissao,
+  ).length
 
   return (
     <>
@@ -234,8 +247,10 @@ export function ImportarAssociadosPage() {
               <p className="mt-1 text-foreground">
                 Ela já vem com as colunas que o sistema reconhece: Nome
                 completo, CPF, E-mail, Telefone, Data de nascimento (como
-                22/07/1975) e Categoria (Efetivo, Contribuinte ou Fundador).
-                Preencha uma pessoa por linha e salve como CSV.
+                22/07/1975), Categoria (Efetivo, Contribuinte ou Fundador) e
+                Data de entrada (o dia em que a pessoa entrou na associação; em
+                branco, vale hoje). Preencha uma pessoa por linha e salve como
+                CSV.
               </p>
             </div>
             <Button type="button" variant="outline" onClick={baixarModelo}>
@@ -311,12 +326,22 @@ export function ImportarAssociadosPage() {
             na validação básica. Linhas com possível duplicidade precisam de uma
             decisão antes de continuar.
           </p>
+          {semEntrada > 0 && (
+            <p className="mb-4 rounded-md border border-border bg-azul-tinta px-3 py-2 text-sm">
+              {semEntrada} pessoa(s) sem a data de entrada: ficará a de hoje (
+              {formatarData(hojeParaCampoDeData())}), e a contribuição só é
+              cobrada a partir deste mês. Quem já era associado antes precisa da
+              data certa na planilha.
+            </p>
+          )}
           <div className="relative max-h-[28rem] overflow-auto rounded-md border border-border">
             <table className="w-full text-sm">
               <thead className="sticky top-0 bg-muted">
                 <tr>
                   <th className="p-2 text-left">Nome</th>
                   <th className="p-2 text-left">CPF</th>
+                  <th className="p-2 text-left">Categoria</th>
+                  <th className="p-2 text-left">Entrada</th>
                   <th className="p-2 text-left">Situação</th>
                   <th className="p-2 text-left">Ação</th>
                 </tr>
@@ -326,6 +351,10 @@ export function ImportarAssociadosPage() {
                   <tr key={i} className="border-t border-border">
                     <td className="p-2">{l.nome_completo}</td>
                     <td className="p-2 font-mono">{l.cpf}</td>
+                    <td className="p-2">{l.categoria}</td>
+                    <td className="p-2">
+                      {dataDaPlanilha(l.data_admissao) || 'hoje'}
+                    </td>
                     <td className="p-2">
                       {l.erro ? (
                         <span className="text-destructive">{l.erro}</span>
