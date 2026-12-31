@@ -2084,7 +2084,7 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
   let avisoDaBaixaMaior = ''
   let auditoriaDosCreditosAntes = 0
 
-  test('lançar títulos pela tela: campos vazios e conta do tipo errado são recusados; o devedor com título vencido há mais de 30 dias vira Inadimplente', async ({
+  test('lançar títulos pela tela: campos vazios e conta do tipo errado são recusados; a conta avulsa vencida há mais de 30 dias não deixa ninguém inadimplente (só a mensalidade)', async ({
     page,
   }, info) => {
     test.setTimeout(480_000)
@@ -2202,14 +2202,15 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
       cartaoDeTitulo(page, D.t4),
     )
 
-    // inadimplência: o título vencido há mais de 30 dias muda a situação do devedor; o pagador (títulos a vencer) continua em dia
+    // inadimplência: só a mensalidade em atraso muda a situação (decisão do Presidente, 30/12/2026); a conta avulsa vencida há mais de 30 dias se
+    // cobra, mas o devedor continua em dia, como o pagador (títulos a vencer)
     await page.goto('/associados')
     await page.getByLabel('Filtrar').fill(a.devedor.nome)
     const linhaDoDevedor = page
       .getByRole('row')
       .filter({ hasText: a.devedor.nome })
-    await expect(linhaDoDevedor).toContainText('Ativo - Inadimplente')
-    await ver(page, info, 'devedor com titulo vencido: Ativo - Inadimplente')
+    await expect(linhaDoDevedor).toContainText('Ativo - Em Dia')
+    await ver(page, info, 'devedor com conta avulsa vencida: Ativo - Em Dia')
     await page.getByLabel('Filtrar').fill(a.pagador.nome)
     await expect(
       page.getByRole('row').filter({ hasText: a.pagador.nome }),
@@ -2603,7 +2604,7 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
     expect(vigia.problemas()).toEqual([])
   })
 
-  test('negociação de dívida: seleção e total ao centavo, recusas, 3 parcelas de R$ 50,17 / 50,17 / 50,16, refazer o que já foi renegociado é recusado, o devedor volta a Em Dia e a Auditoria registra tudo', async ({
+  test('negociação de dívida: seleção e total ao centavo, recusas, 3 parcelas de R$ 50,17 / 50,17 / 50,16, refazer o que já foi renegociado é recusado, o devedor segue Em Dia e a Auditoria registra tudo', async ({
     page,
   }, info) => {
     test.setTimeout(480_000)
@@ -2785,7 +2786,7 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
       ),
     )
 
-    // sem título vencido pendente, o devedor volta a Em Dia
+    // sem título vencido pendente, o devedor segue Em Dia
     await page.goto('/associados')
     await page.getByLabel('Filtrar').fill(a.devedor.nome)
     await expect(

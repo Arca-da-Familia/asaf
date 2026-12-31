@@ -14,6 +14,7 @@ from app.models.motores import CANCELADO, CONFIRMADO, LISTA_DE_ESPERA, PRE_INSCR
 from app.models.pessoas import Pessoa
 from app.services.categoria_associado import calcular_categoria, calcular_categorias
 from app.textos_de_privacidade import versao_atual
+from tests.apoio_mensalidade import id_de_um_plano
 from tests.test_catalogos_permissao import _criar_usuario_com_permissao, _headers
 from tests.test_espacos import _criar_espaco
 from tests.test_eventos import _criar_associado_com_acesso, _criar_evento
@@ -458,9 +459,9 @@ def test_e05d_devolucao_que_a_asaf_demora_a_pagar_nao_torna_o_associado_inadimpl
         return calcular_categoria(db, id_associado), calcular_categorias(db, [db.get(Associado, id_associado)])[id_associado]  # uma a uma e em lote (os avisos do mural)
 
     assert situacoes() == (EM_DIA, EM_DIA), "quem deve é a ASAF (título A Pagar): o associado não pode virar inadimplente"
-    db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == id_devolucao).update({TituloFinanceiro.tipo_titulo: "A Receber"})
+    db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == id_devolucao).update({TituloFinanceiro.tipo_titulo: "A Receber", TituloFinanceiro.id_plano_contribuicao: id_de_um_plano(db)})
     db.commit()
-    assert situacoes() == ("Ativo - Inadimplente",) * 2, "o mesmo título, se fosse uma dívida dele, contaria"
+    assert situacoes() == ("Ativo - Inadimplente",) * 2, "o mesmo título, se fosse uma mensalidade dele, contaria"
 
 
 def test_e06a_evento_cancelado_nao_manda_usar_um_link_que_a_pessoa_nao_tem(client, auth_headers, db, monkeypatch, exercicio_financeiro_aberto):

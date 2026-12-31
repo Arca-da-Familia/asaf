@@ -8,6 +8,7 @@ from app.models.credencial import JUNCAO, PERDA_OU_TROCA, Credencial
 from app.models.pessoas import Papel, Pessoa
 from app.services import carteirinha
 from app.services import credencial as credenciais
+from tests.apoio_mensalidade import id_de_um_plano
 from tests.test_catalogos_permissao import _headers
 from tests.test_pessoas import _cpf_unico
 
@@ -51,7 +52,7 @@ def _mensalidade_vencida(db, associado, dias=60):
     from app.models.financeiro import TituloFinanceiro
 
     db.add(TituloFinanceiro(
-        id_associado=associado.id_associado, tipo_titulo="A Receber", descricao="teste da credencial", valor_original=50, saldo_devedor=50,
+        id_associado=associado.id_associado, tipo_titulo="A Receber", descricao="teste da credencial", id_plano_contribuicao=id_de_um_plano(db), valor_original=50, saldo_devedor=50,
         status="Pendente", data_vencimento=datetime.utcnow() - timedelta(days=dias),
     ))
     db.commit()

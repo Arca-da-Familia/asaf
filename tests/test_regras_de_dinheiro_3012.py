@@ -5,9 +5,11 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from app.models.associados import Associado
 from app.models.financeiro import TituloFinanceiro
 
 from tests.apoio_mandatos import DIRETORIA, dar_posse_direto, liberar_cargo, nova_pessoa
+from tests.apoio_mensalidade import id_de_um_plano
 from tests.test_antifraude import _criar_conta
 from tests.test_auditoria_financeira import _conselho, _decidir
 from tests.test_espacos import _criar_espaco
@@ -155,6 +157,40 @@ def test_11_reserva_negociada_junto_com_outra_divida_avisa_e_nao_mexe_no_acordo(
     resposta = _cancelar_reserva(client, auth_headers, reserva)
     assert "junto com outras dívidas" in resposta["aviso"] and resposta["reembolso"] is None
     assert [_titulo(db, p)[0] for p in parcelas] == ["Pendente", "Pendente"]
+
+
+# ------------------------------------------------------------------ 44: só a mensalidade torna inadimplente
+def _calculada(client, auth_headers, db, id_associado):
+    """A situação de um e a do lote (a dos avisos do mural): têm de dar o mesmo."""
+    from app.services.categoria_associado import calcular_categorias
+
+    r = client.get(f"/api/associados/{id_associado}/categoria-calculada", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    em_lote = calcular_categorias(db, db.query(Associado).filter(Associado.id_associado == id_associado).all())[id_associado]
+    db.rollback()
+    assert em_lote == r.json()["categoria_calculada_agora"]
+    return em_lote
+
+
+def test_44_so_a_mensalidade_e_o_acordo_dela_tornam_inadimplente(client, auth_headers, db):
+    receita = _criar_conta(client, auth_headers, "Receita")
+    do_evento, da_mensalidade = (_criar_associado(client)["id_associado"] for _ in range(2))
+    ha_90_dias = datetime.utcnow() - timedelta(days=90)
+    inscricao = _a_receber(client, auth_headers, receita, 100, _dia(-90), id_associado=do_evento)
+    mensalidade = _a_receber(client, auth_headers, receita, 100, _dia(-90), id_associado=da_mensalidade)
+    db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == mensalidade).update({"id_plano_contribuicao": id_de_um_plano(db)})
+    db.commit()
+    assert _calculada(client, auth_headers, db, do_evento) == "Ativo - Em Dia", "deve, mas não a mensalidade: continua com voto"
+    assert _calculada(client, auth_headers, db, da_mensalidade) == "Ativo - Inadimplente"
+
+    # o acordo segue a dívida que lhe deu origem, também quando a parcela é negociada de novo
+    for id_associado, titulo, situacao in ((do_evento, inscricao, "Ativo - Em Dia"), (da_mensalidade, mensalidade, "Ativo - Inadimplente")):
+        for _ in range(2):
+            [titulo] = _negociar(client, auth_headers, db, id_associado, [titulo], parcelas=1)
+            assert _calculada(client, auth_headers, db, id_associado) == "Ativo - Em Dia"
+            db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == titulo).update({"data_vencimento": ha_90_dias})
+            db.commit()
+            assert _calculada(client, auth_headers, db, id_associado) == situacao
 
 
 # ------------------------------------------------------------------ 14: quem saiu deve só o que já devia; o falecido nunca é cobrado

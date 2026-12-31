@@ -6,6 +6,7 @@ from app.models.associados import Associado
 from app.models.core import NivelAcesso, Usuario
 from app.models.financeiro import TituloFinanceiro
 from app.models.pessoas import Pessoa
+from tests.apoio_mensalidade import id_de_um_plano
 
 _ISO = "%Y-%m-%dT%H:%M:%S"
 
@@ -24,7 +25,7 @@ def _criar_associado(db, nome, inadimplente=False) -> Associado:
     db.refresh(associado)
     if inadimplente:
         db.add(TituloFinanceiro(
-            id_associado=associado.id_associado, tipo_titulo="A Receber", descricao="teste",
+            id_associado=associado.id_associado, tipo_titulo="A Receber", descricao="teste", id_plano_contribuicao=id_de_um_plano(db),
             valor_original=50, saldo_devedor=50, status="Pendente", data_vencimento=datetime.utcnow() - timedelta(days=60),
         ))
         db.commit()
