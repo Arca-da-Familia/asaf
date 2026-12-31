@@ -6,6 +6,7 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 
 - O mês e o ano só se fecham depois de acabar. No ano que ainda corre, a tela de Exercícios diz a partir de quando ele fecha.
 - Reserva paga em parte e cancelada: volta o que foi pago, pela regra do prazo, e o que faltava deixa de ser cobrado, também nas parcelas de um acordo. Se foi a ASAF que cancelou, volta tudo e não há taxa.
+- Mensalidade ou semestre gerado depois do dia de vencimento do plano vence 10 dias depois de gerado, e a prévia já mostra a data: ninguém nasce em atraso por causa da rotina.
 
 ## v9.6t, 31/12/2026: cargos e mandatos
 

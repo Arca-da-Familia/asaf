@@ -3901,6 +3901,7 @@ export type PrevisaoCobranca = {
     periodo: string
     meses: number
     meses_do_periodo: number
+    data_vencimento: string
   }[]
   // v9.6a - o que não pôde ser cobrado (sem nome: quem são vai em `associados_sem_plano`)
   avisos: string[]
