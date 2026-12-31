@@ -565,7 +565,11 @@ export function RequireAnyPermission({
   return <>{children}</>
 }
 
-// v9.6t - o 2º Secretário, sem 1º Secretário em exercício, registra mandatos sem ter `governanca`: de toda a Governança, ele só abre "Mandatos".
+// O 2º Secretário, sem 1º Secretário em exercício, registra mandatos e faz as atas sem ter `governanca` (Estatuto, art. 22): de toda a Governança, ele só
+// abre estas telas (e, sem `redigir_atas`, só "Mandatos").
+const TELAS_DE_QUEM_FAZ_A_ATA =
+  /^\/governanca(\/(atas|deliberacoes|\d+\/ata))?\/?$/
+
 export function GovernancaOuSoMandatos() {
   const { data, isLoading } = useMe()
   const { pathname } = useLocation()
@@ -573,7 +577,11 @@ export function GovernancaOuSoMandatos() {
   if (
     !data?.permissoes.includes('governanca') &&
     data?.permissoes.includes('registrar_mandatos') &&
-    pathname !== '/governanca/mandatos'
+    pathname !== '/governanca/mandatos' &&
+    !(
+      data.permissoes.includes('redigir_atas') &&
+      TELAS_DE_QUEM_FAZ_A_ATA.test(pathname)
+    )
   ) {
     return <Navigate to="/governanca/mandatos" replace />
   }

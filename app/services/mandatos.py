@@ -19,6 +19,7 @@ VICE_PRESIDENTES = ("VICE_PRESIDENTE", "VICE_PRESIDENTE_2")
 PRIMEIRO_SECRETARIO, SEGUNDO_SECRETARIO = "SECRETARIO", "VICE_SECRETARIO"
 REGISTRADORES = (PRESIDENTE, PRIMEIRO_SECRETARIO, SEGUNDO_SECRETARIO)
 REGISTRAR_MANDATOS = "registrar_mandatos"  # calculada (ver `pode_registrar_mandatos`): não existe na tabela de permissões
+REDIGIR_ATAS = "redigir_atas"  # calculada também (ver `redige_atas_no_lugar_do_1o`)
 
 
 def em_exercicio_na_diretoria(db: Session, *cargos: str, em: Optional[datetime] = None) -> list[Mandato]:
@@ -69,6 +70,17 @@ def pode_registrar_mandatos(db: Session, usuario: Usuario) -> bool:
         return primeira_carga(db) and usuario_tem_permissao(db, usuario, "gerenciar_acesso")
     return db.query(Associado.id_associado).filter(
         Associado.id_usuario == usuario.id_usuario, Associado.id_associado.in_({m.id_associado for m in em_exercicio}),
+    ).first() is not None
+
+
+def redige_atas_no_lugar_do_1o(db: Session, usuario: Usuario) -> bool:
+    """A Ata é tarefa do 1º Secretário (Estatuto, art. 22); sem 1º em exercício, o 2º a faz no lugar dele (resposta do Presidente, 30/12/2026). Quem tem
+    `governanca` a abre como sempre."""
+    if getattr(usuario, "id_nivel_impersonado", None):
+        return False  # "ver como" só lê
+    substitutos = {m.id_associado for m in quem_registra_mandatos(db) if m.cargo_codigo == SEGUNDO_SECRETARIO}
+    return bool(substitutos) and db.query(Associado.id_associado).filter(
+        Associado.id_usuario == usuario.id_usuario, Associado.id_associado.in_(substitutos),
     ).first() is not None
 
 

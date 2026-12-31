@@ -1,7 +1,7 @@
 """v2.5 (FASE 2) - ata, deliberações e efeitos. Ata nunca é editada depois de assinada - a única
 correção possível é uma ata de retificação nova (`POST /api/atas/{id}/retificar`), vinculada à
-original. Permissão `governanca` para tudo que escreve; leitura liberada a qualquer usuário
-autenticado."""
+original. Escreve quem tem `governanca` e o 2º Secretário no lugar do 1º (`_quem_faz_a_ata`); leitura
+liberada a qualquer usuário autenticado."""
 import os
 import re
 from datetime import datetime
@@ -16,14 +16,19 @@ from app.models.ata import APROVACAO_CONTAS, ASSINADA, CONCLUIDA, ELEICAO, PENDE
 from app.models.governanca import Assembleia
 from app.routers.mandatos import RECUSA_DO_PROPRIO_MANDATO, auditar_posse, dar_posse, exigir_quem_registra_mandatos, exigir_quem_registre_com_acesso
 from app.schemas.ata import AtaRelatoSecretariaAtualizar, AtaRetificar, DeliberacaoConcluir, DeliberacaoCriar, DeliberacaoRevogar
-from app.security import exigir_permissao, get_current_user
+from app.security import exigir_permissao, get_current_user, usuario_tem_permissao
 from app.services import documentos_institucionais
 from app.services.ata import aplicar_efeitos_deliberacao, gerar_corpo_ata, proximo_numero_ata, proximo_numero_certidao
 from app.services.conselho_fiscal import parecer_existe_para_ano
-from app.services.mandatos import e_a_propria_pessoa
+from app.services.mandatos import e_a_propria_pessoa, redige_atas_no_lugar_do_1o
 
 router = APIRouter()
-_permissao_governanca = exigir_permissao("governanca")
+
+
+def _quem_faz_a_ata(usuario=Depends(get_current_user), db: Session = Depends(get_db)):
+    if not usuario_tem_permissao(db, usuario, "governanca") and not redige_atas_no_lugar_do_1o(db, usuario):
+        raise HTTPException(status_code=403, detail="Sem permissão 'governanca'.")
+    return usuario
 
 EXTENSOES_DOCUMENTO_PERMITIDAS = {".pdf", ".jpg", ".jpeg", ".png"}
 TAMANHO_MAXIMO_DOCUMENTO = 15 * 1024 * 1024
@@ -60,7 +65,7 @@ def listar_atas(db: Session = Depends(get_db), _usuario=Depends(get_current_user
 
 
 @router.post("/api/assembleias/{id_assembleia}/ata", summary="Gerar rascunho de ata a partir do registro da sessão")
-def gerar_ata(id_assembleia: int, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_governanca)):
+def gerar_ata(id_assembleia: int, request: Request, db: Session = Depends(get_db), usuario=Depends(_quem_faz_a_ata)):
     assembleia = db.query(Assembleia).filter(Assembleia.id_assembleia == id_assembleia).first()
     if not assembleia:
         raise HTTPException(status_code=404, detail="Assembleia não encontrada.")
@@ -100,7 +105,7 @@ def detalhar_ata(id_ata: int, db: Session = Depends(get_db), _usuario=Depends(ge
 
 
 @router.post("/api/atas/{id_ata}/regerar-corpo", summary="Refazer o corpo da ata em RASCUNHO com os dados atuais da sessão (presença corrigida depois, por exemplo)")
-def regerar_corpo_da_ata(id_ata: int, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_governanca)):
+def regerar_corpo_da_ata(id_ata: int, request: Request, db: Session = Depends(get_db), usuario=Depends(_quem_faz_a_ata)):
     ata = _buscar_ata_ou_404(db, id_ata)
     if ata.status != RASCUNHO:
         raise HTTPException(status_code=400, detail="Ata já travada não muda de texto - corrija por retificação.")
@@ -115,7 +120,7 @@ def regerar_corpo_da_ata(id_ata: int, request: Request, db: Session = Depends(ge
 
 
 @router.put("/api/atas/{id_ata}/relato-secretaria", summary="Atualizar o relato da secretaria (único texto livre da ata, só antes de assinar)")
-def atualizar_relato_secretaria(id_ata: int, dados: AtaRelatoSecretariaAtualizar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_governanca)):
+def atualizar_relato_secretaria(id_ata: int, dados: AtaRelatoSecretariaAtualizar, request: Request, db: Session = Depends(get_db), usuario=Depends(_quem_faz_a_ata)):
     ata = _buscar_ata_ou_404(db, id_ata)
     if ata.status != RASCUNHO:
         raise HTTPException(status_code=400, detail=f"Ata está '{ata.status}' - o relato só pode ser alterado enquanto a ata está em rascunho (depois de assinada, ata nunca é editada).")
@@ -127,7 +132,7 @@ def atualizar_relato_secretaria(id_ata: int, dados: AtaRelatoSecretariaAtualizar
 
 
 @router.post("/api/atas/{id_ata}/assinar", summary="Assinar a ata (imutável a partir daqui)")
-def assinar_ata(id_ata: int, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_governanca)):
+def assinar_ata(id_ata: int, request: Request, db: Session = Depends(get_db), usuario=Depends(_quem_faz_a_ata)):
     ata = _buscar_ata_ou_404(db, id_ata)
     if ata.status != RASCUNHO:
         raise HTTPException(status_code=400, detail=f"Ata está '{ata.status}', só se assina a partir de '{RASCUNHO}'.")
@@ -157,7 +162,7 @@ def preparar_ata_para_o_site(id_ata: int, request: Request, db: Session = Depend
 async def anexar_documento_assinado(
     id_ata: int, request: Request, documento: UploadFile = File(...),
     numero_protocolo_cartorio: str | None = Form(None), data_protocolo_cartorio: str | None = Form(None),
-    db: Session = Depends(get_db), usuario=Depends(_permissao_governanca),
+    db: Session = Depends(get_db), usuario=Depends(_quem_faz_a_ata),
 ):
     """v2.5.4b (achado do usuário 2026-09-16) - o `corpo_texto`/"assinar" do sistema não tem
     valor cartorial (não é assinatura ICP-Brasil) - o documento de verdade é assinado fora do
@@ -196,7 +201,7 @@ async def anexar_documento_assinado(
 
 
 @router.post("/api/atas/{id_ata}/retificar", summary="Criar ata de retificação (correção nunca edita a original)")
-def retificar_ata(id_ata: int, dados: AtaRetificar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_governanca)):
+def retificar_ata(id_ata: int, dados: AtaRetificar, request: Request, db: Session = Depends(get_db), usuario=Depends(_quem_faz_a_ata)):
     original = _buscar_ata_ou_404(db, id_ata)
     if original.status != ASSINADA:
         raise HTTPException(status_code=400, detail="Só se retifica ata já assinada - ata em rascunho ainda pode ser atualizada (\"Atualizar o texto\").")
@@ -229,7 +234,7 @@ def _serializar_deliberacao(d: Deliberacao) -> dict:
 
 
 @router.post("/api/atas/{id_ata}/deliberacoes", summary="Registrar deliberação vinculada à ata")
-def criar_deliberacao(id_ata: int, dados: DeliberacaoCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_governanca)):
+def criar_deliberacao(id_ata: int, dados: DeliberacaoCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_quem_faz_a_ata)):
     _buscar_ata_ou_404(db, id_ata)
     if dados.tipo == APROVACAO_CONTAS and not parecer_existe_para_ano(db, dados.ano_exercicio):
         raise HTTPException(
@@ -256,7 +261,7 @@ def listar_deliberacoes_da_ata(id_ata: int, db: Session = Depends(get_db), _usua
 
 
 @router.get("/api/deliberacoes/pendentes", summary="Painel da diretoria - deliberações pendentes de execução, cross-assembleia")
-def listar_deliberacoes_pendentes(db: Session = Depends(get_db), _usuario=Depends(_permissao_governanca)):
+def listar_deliberacoes_pendentes(db: Session = Depends(get_db), _usuario=Depends(_quem_faz_a_ata)):
     pendentes = db.query(Deliberacao).filter(Deliberacao.status_execucao == PENDENTE).order_by(Deliberacao.criado_em).all()
     return [_serializar_deliberacao(d) for d in pendentes]
 
@@ -275,7 +280,7 @@ def _buscar_deliberacao_ou_404(db: Session, id_deliberacao: int) -> Deliberacao:
 
 
 @router.post("/api/deliberacoes/{id_deliberacao}/concluir", summary="Concluir deliberação (aplica efeitos automáticos conforme o tipo)")
-def concluir_deliberacao(id_deliberacao: int, dados: DeliberacaoConcluir, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_governanca)):
+def concluir_deliberacao(id_deliberacao: int, dados: DeliberacaoConcluir, request: Request, db: Session = Depends(get_db), usuario=Depends(_quem_faz_a_ata)):
     deliberacao = _buscar_deliberacao_ou_404(db, id_deliberacao)
     # v9.6t: a eleição dá posse, então segue a regra dos mandatos (quem registra, a fila e "ninguém registra o próprio")
     da_posse = dados.mandatos_criar if deliberacao.tipo == ELEICAO else []
@@ -331,7 +336,7 @@ def concluir_deliberacao(id_deliberacao: int, dados: DeliberacaoConcluir, reques
 
 
 @router.post("/api/deliberacoes/{id_deliberacao}/revogar", summary="Revogar formalmente uma deliberação pendente")
-def revogar_deliberacao(id_deliberacao: int, dados: DeliberacaoRevogar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_governanca)):
+def revogar_deliberacao(id_deliberacao: int, dados: DeliberacaoRevogar, request: Request, db: Session = Depends(get_db), usuario=Depends(_quem_faz_a_ata)):
     deliberacao = _buscar_deliberacao_ou_404(db, id_deliberacao)
     if deliberacao.status_execucao != PENDENTE:
         raise HTTPException(status_code=400, detail=f"Deliberação está '{deliberacao.status_execucao}', só se revoga a partir de '{PENDENTE}'.")
@@ -343,7 +348,7 @@ def revogar_deliberacao(id_deliberacao: int, dados: DeliberacaoRevogar, request:
 
 
 @router.post("/api/deliberacoes/{id_deliberacao}/certidao", summary="Emitir certidão de deliberação (extrato numerado)")
-def emitir_certidao(id_deliberacao: int, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_governanca)):
+def emitir_certidao(id_deliberacao: int, request: Request, db: Session = Depends(get_db), usuario=Depends(_quem_faz_a_ata)):
     deliberacao = _buscar_deliberacao_ou_404(db, id_deliberacao)
     if deliberacao.status_execucao != CONCLUIDA:
         raise HTTPException(status_code=400, detail=f"Só se emite certidão de deliberação concluída - esta está '{deliberacao.status_execucao}'.")

@@ -11,6 +11,7 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - O mandato vale do começo do primeiro dia até o fim do último, no horário de Belém. O mandato antigo termina no dia da posse do novo: nesse dia, só o novo vale.
 - O sistema recusa a posse ou o encerramento que deixaria para registrar mandatos só quem não tem acesso, e diz o que fazer antes.
 - A tela da Ata ganhou a ajuda "Como usar esta tela", que diz quem pode concluir uma eleição.
+- Sem 1º Secretário em exercício, o 2º Secretário faz a ata: abre as assembleias, as atas e as deliberações.
 - Cinco tentativas erradas de entrar bloqueiam a conta por 15 minutos.
 
 ## Correção do dinheiro e da cobrança, 31/12/2026

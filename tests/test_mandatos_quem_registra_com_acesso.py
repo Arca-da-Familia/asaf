@@ -7,7 +7,6 @@ import pytest
 from app.models.associados import Associado
 from app.models.core import Usuario
 from app.models.mandatos import Mandato
-from tests.apoio_auth import usuario_com_permissoes
 from tests.apoio_mandatos import DIRETORIA, dar_posse_direto, nova_pessoa
 from tests.test_cargos_v96t import HOJE, _concluir, _eleicao, _encerrar, _encerrar_direto, _registrar, _vigentes, cargos, sem_cargos  # noqa: F401
 
@@ -122,10 +121,6 @@ def test_a_eleicao_na_ata_segue_a_mesma_regra_e_olha_a_chapa_inteira(client, aut
     id_deliberacao = _eleicao(client, auth_headers, db)
     _encerrar_direto(db, cargos["SECRETARIO"][2])
     _encerrar_direto(db, cargos["PRESIDENTE"][2])
-    # o cargo de 2º Secretário não traz `governanca`, que a tela da Ata pede: aqui ela vem do nível de acesso dele
-    _, id_com_governanca = usuario_com_permissoes(db, "governanca")
-    db.get(Usuario, cargos["VICE_SECRETARIO"][0].id_usuario).id_nivel = db.get(Usuario, id_com_governanca).id_nivel
-    db.commit()
     quantos, cabecalho = db.query(Mandato).count(), cargos["VICE_SECRETARIO"][1]
     secretario, presidente = _sem_conta(db), _desativada(db)
     _recusou(_concluir(client, cabecalho, id_deliberacao, (secretario, "SECRETARIO"), (presidente, "PRESIDENTE")), db, quantos)

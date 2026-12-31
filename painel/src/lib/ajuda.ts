@@ -281,7 +281,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'Em "Documento oficial", escolha o arquivo assinado e clique em "Anexar documento".',
     ],
     atencao:
-      'Só o Presidente ou o 1º Secretário em exercício conclui uma eleição, e ninguém a conclui com o próprio mandato: na reeleição de um deles, quem conclui é o outro. Sem 1º Secretário em exercício, conclui o Presidente, ou o 2º Secretário registra a posse em "Mandatos".',
+      'Só o Presidente ou o 1º Secretário em exercício conclui uma eleição, e ninguém a conclui com o próprio mandato: na reeleição de um deles, quem conclui é o outro. Sem 1º Secretário em exercício, o 2º Secretário faz a ata e conclui a eleição no lugar dele.',
   },
   '/governanca/mandatos': {
     paraQue:

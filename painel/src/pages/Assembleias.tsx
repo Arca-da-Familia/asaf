@@ -9,6 +9,7 @@ import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
 import { listarAssembleias, type Assembleia } from '@/lib/api'
 import { formatarData } from '@/lib/datas'
+import { useMe } from '@/lib/use-me'
 
 // v2.5.2 (FASE 2.5 - Painel) - primeira tela de Governança: até aqui `/governanca` era
 // `<EmConstrucao>`, apesar de o backend (FASE 2, v2.2/v2.3) já ter convocação, habilitação e
@@ -22,18 +23,29 @@ const CORES_STATUS: Record<string, string> = {
   Cancelada: 'text-destructive',
 }
 
+/** Quem conduz assembleias abre a tela dela; o 2º Secretário no lugar do 1º, que só faz a ata, vai direto à ata. */
+function LinkDaAssembleia({ assembleia }: { assembleia: Assembleia }) {
+  const { data: eu } = useMe()
+  const caminho = `/governanca/${assembleia.id_assembleia}`
+  return (
+    <Link
+      to={
+        eu?.permissoes.includes('governanca') === false
+          ? `${caminho}/ata`
+          : caminho
+      }
+      className="font-medium hover:underline"
+    >
+      {assembleia.tipo}
+    </Link>
+  )
+}
+
 const colunas: ColunaTabela<Assembleia>[] = [
   {
     accessorKey: 'tipo',
     header: 'Tipo',
-    cell: ({ row }) => (
-      <Link
-        to={`/governanca/${row.original.id_assembleia}`}
-        className="font-medium hover:underline"
-      >
-        {row.original.tipo}
-      </Link>
-    ),
+    cell: ({ row }) => <LinkDaAssembleia assembleia={row.original} />,
   },
   {
     accessorKey: 'pauta',
@@ -67,6 +79,9 @@ export function AssembleiasPage() {
     queryFn: () => listarAssembleias(),
   })
 
+  const { data: eu } = useMe()
+  const convoca = !!eu?.permissoes.includes('governanca')
+
   const dados = useMemo(() => assembleias ?? [], [assembleias])
 
   return (
@@ -75,17 +90,19 @@ export function AssembleiasPage() {
         titulo="Assembleias"
         descricao="Convocação, condução de sessão e habilitação de associados."
         acoes={
-          <>
-            <Button asChild variant="outline">
-              <Link to="/governanca/peticoes">Petições de convocação</Link>
-            </Button>
-            <Button asChild>
-              <Link to="/governanca/nova">
-                <Plus className="mr-2 h-4 w-4" />
-                Nova assembleia
-              </Link>
-            </Button>
-          </>
+          convoca && (
+            <>
+              <Button asChild variant="outline">
+                <Link to="/governanca/peticoes">Petições de convocação</Link>
+              </Button>
+              <Button asChild>
+                <Link to="/governanca/nova">
+                  <Plus className="mr-2 h-4 w-4" />
+                  Nova assembleia
+                </Link>
+              </Button>
+            </>
+          )
         }
       />
 
@@ -97,9 +114,11 @@ export function AssembleiasPage() {
           titulo="Nenhuma assembleia cadastrada ainda"
           descricao="Convoque a primeira assembleia para começar."
           acao={
-            <Button asChild>
-              <Link to="/governanca/nova">Nova assembleia</Link>
-            </Button>
+            convoca && (
+              <Button asChild>
+                <Link to="/governanca/nova">Nova assembleia</Link>
+              </Button>
+            )
           }
         />
       ) : (

@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -7,6 +13,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { GovernancaOuSoMandatos } from '@/App'
 import * as api from '@/lib/api'
 import { itensVisiveis, moduloVisivel, modulos } from '@/lib/modulos'
+import { AssembleiasPage } from '@/pages/Assembleias'
 import { MandatosPage } from '@/pages/Mandatos'
 
 // v9.6t (decisões do Presidente, 25/11/2026): quem registra e encerra mandato é quem está no cargo (o servidor diz, em `registrar_mandatos`), e a
@@ -14,6 +21,7 @@ import { MandatosPage } from '@/pages/Mandatos'
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   me: vi.fn(),
+  listarAssembleias: vi.fn(),
   listarAssociados: vi.fn(),
   listarOpcoesCatalogo: vi.fn(),
   listarMandatos: vi.fn(),
@@ -65,6 +73,10 @@ function abrir(caminho = '/governanca/mandatos') {
           <Route path="/governanca" element={<GovernancaOuSoMandatos />}>
             <Route path="mandatos" element={<MandatosPage />} />
             <Route path="atas" element={<p>Tela das atas</p>} />
+            <Route index element={<AssembleiasPage />} />
+            <Route path=":id" element={<p>Tela da assembleia</p>} />
+            <Route path=":id/sessao" element={<p>Tela da sessão</p>} />
+            <Route path=":id/ata" element={<p>Tela da ata</p>} />
           </Route>
           <Route path="/403" element={<p>Acesso negado</p>} />
         </Routes>
@@ -164,6 +176,60 @@ describe('quem registra e encerra', () => {
     expect(itensVisiveis(governanca, ['governanca'])).toHaveLength(
       governanca.itens!.length,
     )
+  })
+
+  it('sem 1º Secretário, o 2º abre também as assembleias, as atas e as deliberações, e mais nada', async () => {
+    const permissoes = ['associados', 'redigir_atas', 'registrar_mandatos']
+    const governanca = modulos.find((m) => m.rota === '/governanca')!
+    expect(itensVisiveis(governanca, permissoes).map((i) => i.rotulo)).toEqual([
+      'Assembleias',
+      'Atas',
+      'Deliberações pendentes',
+      'Mandatos',
+    ])
+    comPermissoes(permissoes)
+    abrir('/governanca/12/ata')
+    expect(await screen.findByText('Tela da ata')).toBeInTheDocument()
+    cleanup()
+    for (const caminho of ['/governanca/12', '/governanca/12/sessao']) {
+      abrir(caminho)
+      expect(
+        await screen.findByRole('button', { name: 'Registrar mandato' }),
+      ).toBeInTheDocument()
+      cleanup()
+    }
+  })
+
+  it('na lista de assembleias, ele vai direto à ata e não vê "Nova assembleia"; quem tem `governanca`, como antes', async () => {
+    vi.mocked(api.listarAssembleias).mockResolvedValue([
+      {
+        id_assembleia: 12,
+        tipo: 'Ordinária',
+        pauta: 'Pauta de teste',
+        status: 'Realizada',
+        primeira_convocacao: '2026-03-01T19:00:00',
+      },
+    ] as Awaited<ReturnType<typeof api.listarAssembleias>>)
+    comPermissoes(['redigir_atas', 'registrar_mandatos'])
+    abrir('/governanca')
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('link', { name: 'Ordinária' })[0],
+      ).toHaveAttribute('href', '/governanca/12/ata'),
+    )
+    expect(screen.queryByRole('link', { name: 'Nova assembleia' })).toBeNull()
+    expect(
+      screen.queryByRole('link', { name: 'Petições de convocação' }),
+    ).toBeNull()
+    cleanup()
+    comPermissoes(['governanca'])
+    abrir('/governanca')
+    expect(
+      await screen.findByRole('link', { name: 'Nova assembleia' }),
+    ).toBeInTheDocument()
+    expect(
+      (await screen.findAllByRole('link', { name: 'Ordinária' }))[0],
+    ).toHaveAttribute('href', '/governanca/12')
   })
 
   it('sem nenhuma das duas, acesso negado', async () => {

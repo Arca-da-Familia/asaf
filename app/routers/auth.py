@@ -22,7 +22,7 @@ from app.models.associados import Associado, DocumentoAnexo, Endereco
 from app.models.core import CredencialWebAuthn, NivelAcesso, PermissaoSistema, TokenAcesso, Usuario, perfil_permissao
 from app.models.pessoas import Papel
 from app.services.ficha_360 import montar_ficha_360
-from app.services.mandatos import REGISTRAR_MANDATOS, pode_registrar_mandatos
+from app.services.mandatos import REDIGIR_ATAS, REGISTRAR_MANDATOS, pode_registrar_mandatos, redige_atas_no_lugar_do_1o
 from app.services.matricula import proximo_numero_matricula
 from app.schemas.auth import (
     AlterarSenhaRequest,
@@ -274,6 +274,8 @@ def me(usuario: Usuario = Depends(usuario_mesmo_com_pendencias), db: Session = D
     # v9.6t: não é permissão que se atribua a um nível; o servidor a calcula pelo cargo em exercício, e o painel mostra (ou não) os botões de mandato
     if pode_registrar_mandatos(db, usuario):
         codigos_de_permissao.add(REGISTRAR_MANDATOS)
+    if redige_atas_no_lugar_do_1o(db, usuario):
+        codigos_de_permissao.add(REDIGIR_ATAS)
     mfa_obrigatorio = segundo_passo_obrigatorio(db, usuario)  # v9.6s: a mesma regra que o servidor cobra em toda rota (nível REAL ou cargo)
 
     impersonando = None

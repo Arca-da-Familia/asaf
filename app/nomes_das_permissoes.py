@@ -10,6 +10,7 @@ NOME_DA_PERMISSAO: dict[str, str] = {
     "financeiro_auditar": "Financeiro (auditar, sem operar)",
     "governanca": "Assembleias e votações",
     "registrar_mandatos": "Registrar e encerrar mandatos (Presidente e 1º Secretário em exercício)",
+    "redigir_atas": "Fazer as atas (2º Secretário, sem 1º Secretário em exercício)",
     "projetos": "Projetos, eventos e voluntariado",
     "auditoria": "Consultar a Auditoria",
     "ver_cpf_completo": "Ver o CPF completo",
