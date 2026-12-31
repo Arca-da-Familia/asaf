@@ -1,13 +1,16 @@
 // v9.6d - os campos dos formulários de Títulos (a baixa e o novo título): rótulo de verdade ligado ao campo, a altura de toque (44 px no celular, 36 no
 // computador), letra de 16 px no celular (o navegador não aproxima a tela ao tocar) e o anexo enviado na hora.
+import { Upload } from 'lucide-react'
 import { useId, useRef, useState, type ReactNode } from 'react'
 
 import { ErroCampo } from '@/components/forms/FormShell'
+import { buttonVariants } from '@/components/ui/button'
 import { enviarComprovante } from '@/lib/api'
+import { useEhCelular } from '@/lib/titulos'
 import { cn } from '@/lib/utils'
 
 export const CAMPO =
-  'min-h-11 w-full rounded-md border border-input bg-background px-3 text-base sm:min-h-9 sm:text-sm dark:scheme-dark'
+  'min-h-11 w-full rounded-md border border-input bg-background px-3 text-base sm:min-h-9 sm:text-sm'
 
 export function Campo({
   id,
@@ -73,16 +76,19 @@ export function Anexo({
   const nomeDoCampo = rotulo.replace(/\s*\*$|\s*\(opcional\)$/, '')
   const [enviando, setEnviando] = useState(false)
   const [erroDoEnvio, setErroDoEnvio] = useState<string | null>(null)
+  const celular = useEhCelular()
   return (
-    <div className={className}>
+    <div className={cn('relative', className)}>
       <label htmlFor={id} className="mb-1 block text-sm font-medium">
         {rotulo}
       </label>
+      {/* o campo do navegador fica só para o teclado e o leitor de tela; quem aparece é o segundo rótulo, com a cara dos botões do sistema.
+          O tipo da imagem (e não só a extensão) é o que faz o celular oferecer a câmera */}
       <input
         id={id}
         ref={campo}
         type="file"
-        accept=".pdf,.jpg,.jpeg,.png"
+        accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
         disabled={enviando}
         onChange={async (e) => {
           const seletor = e.target
@@ -104,8 +110,22 @@ export function Anexo({
             aoSubir(false)
           }
         }}
-        className={cn(CAMPO, 'py-2 file:mr-3 file:text-sm')}
+        className="peer sr-only"
       />
+      <label
+        htmlFor={id}
+        className={cn(
+          buttonVariants({ variant: 'outline' }),
+          'min-h-11 w-full cursor-pointer peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-disabled:pointer-events-none peer-disabled:opacity-50 sm:min-h-9',
+        )}
+      >
+        <Upload aria-hidden="true" />
+        {valor
+          ? 'Trocar o arquivo'
+          : celular
+            ? 'Tirar foto ou escolher arquivo'
+            : 'Anexar PDF ou foto'}
+      </label>
       {enviando && (
         <p role="status" className="mt-1 text-xs text-muted-foreground">
           Enviando o arquivo… O botão de confirmar espera ele terminar.
