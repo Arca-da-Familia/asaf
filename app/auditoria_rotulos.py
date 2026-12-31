@@ -237,6 +237,7 @@ ROTULO_DA_ACAO: dict[str, str] = {
     "ENCERRAMENTO": "Encerramento",
     "ENVIADO_REVISAO": "Enviado para revisão",
     "ESTORNO": "Estorno",
+    "PERDA": "Perda registrada (devolução já paga)",
     "ETAPA_APAGADA": "Etapa apagada",
     "ETAPA_CRIADA": "Etapa criada",
     "ETAPA_EDITADA": "Etapa alterada",

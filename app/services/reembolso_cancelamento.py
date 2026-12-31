@@ -4,7 +4,7 @@ paga). Nunca estorna o título original (o dinheiro realmente entrou - ver o com
 novo, devolvendo o percentual aplicável, pago pelo mesmo `POST /baixar-titulo/` de sempre - nunca
 uma devolução "por fora". Devolve só o que de fato entrou (o título pago em parte devolve a parte);
 o que faltava pagar é encerrado por quem cancela (app/services/cobranca_evento.py). Se depois o
-pagamento é estornado (não era dali, não caiu no banco), a devolução acompanha: `acompanhar_estorno`."""
+pagamento é estornado (não era dali, não caiu no banco), a devolução acompanha: `acompanhar_estorno`. Se ela já tinha sido paga, o que saiu é perda, e só o Presidente registra."""
 import re
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -21,8 +21,9 @@ from app.models.eventos import STATUS_EVENTO_CANCELADO
 from app.models.financeiro import LancamentoContabil, PartidaContabil, TituloFinanceiro
 from app.models.motores import CANCELADO, LISTA_DE_ESPERA, Inscricao
 from app.services import auditoria_financeira
-from app.services.contabilidade import CREDITO
+from app.services.contabilidade import CREDITO, DEBITO, criar_lancamento
 
+PERDA_DE_DEVOLUCAO = "PERDA_DE_DEVOLUCAO"
 CHAVE_PERCENTUAL_PADRAO = "PERCENTUAL_REEMBOLSO_CANCELAMENTO_PADRAO"
 _PERCENTUAL_NA_DESCRICAO = re.compile(r"^Reembolso \((\d+(?:\.\d+)?(?:E\+\d+)?)%\) - ")  # como `gerar_reembolso` escreve (e como já escreveu: "1E+2")
 
@@ -162,9 +163,11 @@ def _foi_cancelado(db: Session, id_titulo: int) -> bool:
 
 def acompanhar_estorno(
     db: Session, *, cobranca: TituloFinanceiro, lancamento: LancamentoContabil, valor: Decimal, motivo: str, id_usuario: Optional[int], ip_origem: Optional[str] = None,
+    id_conta_perda: Optional[int] = None,
 ) -> dict:
     """O pagamento (`lancamento`, que quitou `valor`) de uma inscrição ou reserva já cancelada vai ser estornado: ninguém volta a dever por ela, e a devolução passa a ser só do que
-    ficou pago, com o percentual que valeu no cancelamento (zero = devolução cancelada). Devolução já paga recusa o estorno. Quem chama já travou a cobrança; a devolução é travada
+    ficou pago, com o percentual que valeu no cancelamento (zero = devolução cancelada). Devolução já paga recusa o estorno, a não ser com `id_conta_perda` (quem chama confere que é
+    o Presidente): o que saiu a mais vira perda nessa conta, e o que faltava devolver não sai mais. Quem chama já travou a cobrança; a devolução é travada
     depois dela, sempre nesta ordem. Devolve o que mudou, ou vazio se nada foi cancelado (aí o estorno segue a regra de todo título). Não confirma a transação.
     O pagamento de uma parcela segue a cobrança que foi negociada."""
     da_inscricao = _cobranca_negociada(db, cobranca)
@@ -181,11 +184,12 @@ def acompanhar_estorno(
 
     if devolucao is not None:
         devolucao = travar_titulo(db, devolucao.id_titulo)
-        if devolucao.saldo_devedor < devolucao.valor_original:
+        ja_saiu = devolucao.valor_original - devolucao.saldo_devedor
+        if ja_saiu > 0 and id_conta_perda is None:
             raise HTTPException(
                 status_code=409,
                 detail=f"A devolução deste pagamento (título nº {devolucao.id_titulo}) já foi paga. Se o dinheiro dela não saiu do banco, estorne antes o pagamento dela e depois "
-                       "este lançamento. Nada foi estornado.",
+                       "este lançamento. Se saiu, só o Presidente registra a perda. Nada foi estornado.",
             )
         auditoria_financeira.exigir_titulo_destravado(db, devolucao.id_titulo, f"mudar a devolução (título nº {devolucao.id_titulo}) que nasceu deste pagamento")
         percentual = _PERCENTUAL_NA_DESCRICAO.match(devolucao.descricao or "")
@@ -193,9 +197,10 @@ def acompanhar_estorno(
             raise HTTPException(status_code=409, detail="Não foi possível achar o percentual da devolução deste pagamento. Nada foi estornado: avise o suporte do sistema.")
         antes = {"status": devolucao.status, "valor": str(devolucao.valor_original)}
         a_devolver = _parte(pago, Decimal(percentual.group(1)))
-        devolucao.saldo_devedor = a_devolver
-        if a_devolver > 0:
-            devolucao.valor_original = a_devolver
+        devolucao.saldo_devedor = max(Decimal("0"), a_devolver - ja_saiu)
+        if a_devolver > 0 or ja_saiu > 0:
+            devolucao.valor_original = max(a_devolver, ja_saiu)
+            devolucao.status = "Pendente" if devolucao.saldo_devedor > 0 else "Pago"
         else:
             devolucao.status = "Cancelado"
         registrar_auditoria(
@@ -203,6 +208,19 @@ def acompanhar_estorno(
             dados_antes=antes, dados_depois={"status": devolucao.status, "valor": str(a_devolver), **origem}, ip_origem=ip_origem, confirmar=False,
         )
         mudou["devolucao_ajustada"] = {"id_titulo": devolucao.id_titulo, "valor": str(a_devolver)}
+        if ja_saiu > a_devolver:
+            perda = ja_saiu - a_devolver
+            centro = next((p.id_centro_custo for p in lancamento.partidas if p.id_conta == cobranca.id_conta_contabil), None)
+            registrado = criar_lancamento(
+                db, historico=f"Perda: a devolução (título nº {devolucao.id_titulo}) já tinha sido paga, e o pagamento que ela devolvia não valia: {motivo}",
+                tipo_origem=PERDA_DE_DEVOLUCAO, id_titulo=devolucao.id_titulo, id_usuario=id_usuario,
+                partidas=[(id_conta_perda, DEBITO, perda, centro), (devolucao.id_conta_contabil, CREDITO, perda, centro)],
+            )
+            mudou["perda"] = {"id_lancamento": registrado.id_lancamento, "valor": str(perda)}
+            registrar_auditoria(
+                db, usuario, "titulos_financeiros", "PERDA", id_registro_afetado=devolucao.id_titulo, dados_antes=antes,
+                dados_depois={**mudou["perda"], **origem}, ip_origem=ip_origem, confirmar=False,
+            )
 
     antes = {"status": cobranca.status, "valor_pago": str(pago_antes)}
     cobranca.status, cobranca.saldo_devedor = "Cancelado", Decimal("0")

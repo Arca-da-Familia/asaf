@@ -170,6 +170,8 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       '"Novo título" lança uma conta a pagar; quando pagar, use "Baixar" e "Confirmar baixa".',
       '"Ver nota fiscal" abre a nota anexada ao título.',
     ],
+    atencao:
+      'Devolução já paga de um pagamento que não valia: no Razão, só o Presidente estorna esse pagamento, e o que saiu fica registrado como perda, com o motivo.',
   },
   '/financeiro/registrar-saida': {
     paraQue:

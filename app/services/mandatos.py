@@ -27,6 +27,13 @@ def em_exercicio_na_diretoria(db: Session, *cargos: str) -> list[Mandato]:
     return [m for m in db.query(Mandato).filter(Mandato.orgao_codigo == ORGAO_DIRETORIA, Mandato.cargo_codigo.in_(cargos)).all() if m.vigente()]
 
 
+def e_o_presidente(db: Session, usuario: Usuario) -> bool:
+    """Quem está operando é o Presidente em exercício?"""
+    return db.query(Associado.id_associado).filter(
+        Associado.id_usuario == usuario.id_usuario, Associado.id_associado.in_({m.id_associado for m in em_exercicio_na_diretoria(db, PRESIDENTE)}),
+    ).first() is not None
+
+
 def primeira_carga(db: Session) -> bool:
     """Ainda não houve Presidente nem Secretário em exercício desde que o sistema existe? O mandato antigo, já vencido quando foi cadastrado
     (histórico), e o que ainda vai começar não contam."""

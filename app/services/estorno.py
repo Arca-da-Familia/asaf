@@ -2,6 +2,7 @@
 
 - BAIXA_TITULO: devolve ao título só o que a baixa quitou (não o que virou crédito) e zera o crédito do pagamento a maior;
 - BAIXA_TITULO e APLICACAO_CREDITO de inscrição, evento ou reserva já cancelados: a dívida não volta e a devolução acompanha (reembolso_cancelamento.py);
+- o mesmo, com a devolução já paga: só o Presidente, e o que saiu vira perda (o lançamento PERDA_DE_DEVOLUCAO, que não se estorna);
 - BAIXA_TITULO e APLICACAO_CREDITO de dívida já renegociada: o valor volta como mais uma parcela do acordo;
 - APLICACAO_CREDITO: devolve a dívida ao título e o crédito à pessoa;
 - RECONHECIMENTO_RECEITA_DIFERIDA: é um acerto entre contas, não mexe na dívida; o mês volta a poder ser reconhecido;
@@ -109,8 +110,17 @@ def _desfazer_doacao(db: Session, titulo: Optional[TituloFinanceiro], motivo: st
     return {"id_doacao": doacao.id_doacao, "recibo_anulado": doacao.numero_recibo, "pedidos_do_site": [p.protocolo for p in pedidos]}
 
 
-def estornar(db: Session, *, id_lancamento: int, motivo: str, id_usuario: Optional[int], ip_origem: Optional[str] = None) -> tuple[LancamentoContabil, LancamentoContabil, dict]:
-    """Devolve (original, estorno, o que mais foi desfeito, para a Auditoria). Não confirma a transação."""
+def _recusar_se_ja_e_perda(db: Session, id_titulo: Optional[int]) -> None:
+    if id_titulo and db.query(LancamentoContabil.id_lancamento).filter(
+        LancamentoContabil.id_titulo == id_titulo, LancamentoContabil.tipo_origem == reembolso_cancelamento.PERDA_DE_DEVOLUCAO,
+    ).first():
+        raise HTTPException(status_code=409, detail="Esta devolução foi registrada como perda. Se o dinheiro voltou, registre a entrada dele como uma receita nova.")
+
+
+def estornar(
+    db: Session, *, id_lancamento: int, motivo: str, id_usuario: Optional[int], ip_origem: Optional[str] = None, id_conta_perda: Optional[int] = None,
+) -> tuple[LancamentoContabil, LancamentoContabil, dict]:
+    """Devolve (original, estorno, o que mais foi desfeito, para a Auditoria). Não confirma a transação. `id_conta_perda`: só com o Presidente, ver `acompanhar_estorno`."""
     if abs(id_lancamento) > _MAIOR_NUMERO:
         raise HTTPException(status_code=404, detail="Lançamento não encontrado.")
     id_titulo = db.query(LancamentoContabil.id_titulo).filter(LancamentoContabil.id_lancamento == id_lancamento).scalar()
@@ -124,6 +134,7 @@ def estornar(db: Session, *, id_lancamento: int, motivo: str, id_usuario: Option
         raise HTTPException(status_code=400, detail="Este lançamento já foi estornado.")
     # v5.4h: título aprovado pelo Conselho Fiscal está travado (só se estorna depois que um conselheiro reabrir a auditoria dele)
     auditoria_financeira.exigir_titulo_destravado(db, id_titulo, "estornar o lançamento dele")
+    _recusar_se_ja_e_perda(db, id_titulo)
 
     desfeito: dict = {}
     if original.tipo_origem in _QUITAM_O_TITULO and titulo is not None:
@@ -149,7 +160,7 @@ def estornar(db: Session, *, id_lancamento: int, motivo: str, id_usuario: Option
             if meses:
                 desfeito["receita_desreconhecida"] = meses
         do_cancelamento = reembolso_cancelamento.acompanhar_estorno(
-            db, cobranca=titulo, lancamento=original, valor=devolvido, motivo=motivo, id_usuario=id_usuario, ip_origem=ip_origem,
+            db, cobranca=titulo, lancamento=original, valor=devolvido, motivo=motivo, id_usuario=id_usuario, ip_origem=ip_origem, id_conta_perda=id_conta_perda,
         )
         desfeito.update(do_cancelamento)
         if not do_cancelamento:
@@ -162,5 +173,7 @@ def estornar(db: Session, *, id_lancamento: int, motivo: str, id_usuario: Option
         db.query(ReconhecimentoReceitaDiferida).filter(ReconhecimentoReceitaDiferida.id_lancamento == id_lancamento).delete()
     elif original.tipo_origem == "DOACAO":
         desfeito.update(_desfazer_doacao(db, titulo, motivo, id_usuario))
+    if id_conta_perda is not None and "perda" not in desfeito:
+        raise HTTPException(status_code=409, detail="Este pagamento não tem devolução já paga: não há perda a registrar. Estorne sem a conta da perda.")
 
     return original, contabilidade.estornar_lancamento(db, original=original, motivo=motivo, id_usuario=id_usuario), desfeito

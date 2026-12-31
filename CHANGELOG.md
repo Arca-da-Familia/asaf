@@ -22,6 +22,7 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - O preço de associado nos eventos é só de quem está em dia: quem saiu e quem tem mensalidade em atraso pagam o preço comum.
 - Na portaria, quem não pagou a inscrição só entra se a equipe tocar em Liberar a entrada, e isso fica na Auditoria. O certificado só sai depois do pagamento.
 - Quem cuida do evento não consegue mais dar isenção de inscrição a si mesmo: outra pessoa da equipe concede.
+- Devolução já paga de um pagamento que não valia: o Presidente registra a perda, com o motivo e a conta, e nada fica escondido no Razão.
 
 ## v9.6t, 31/12/2026: cargos e mandatos
 

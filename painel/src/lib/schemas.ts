@@ -689,6 +689,10 @@ export const negociacaoDividaCriarSchema = z.object({
 // motivo com menos de 5 caracteres e lançamento já estornado (mensagem real é mostrada).
 export const estornoCriarSchema = z.object({
   motivo: z.string().min(5, 'Informe o motivo (mínimo 5 caracteres).'),
+  id_conta_perda: z.preprocess(
+    (v) => (v === '' || v == null ? undefined : Number(v)),
+    z.number().optional(),
+  ),
 })
 
 // v0.2.9 — presente só durante o modo "ver como" (impersonação de papel).

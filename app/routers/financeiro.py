@@ -49,6 +49,7 @@ from app.services import armazenamento, auditoria_financeira, cpf_protegido, con
 from app.services.busca import numero_que_cabe_no_banco
 from app.services.categoria_associado import recalcular_categoria_associado
 from app.services.formato import reais
+from app.services.mandatos import e_o_presidente
 
 router = APIRouter()
 _permissao_financeiro = exigir_permissao("financeiro")
@@ -920,7 +921,13 @@ def estornar_lancamento_endpoint(id_lancamento: int, dados: EstornoCriar, reques
     estorno motivado (novo lançamento com cada partida invertida, mesmo valor) + o lançamento
     original marcado `estornado`, nunca removido - ambos ficam visíveis no razão contábil. O que nasceu do lançamento (crédito, receita reconhecida,
     doação) é desfeito junto, conforme a origem dele: app/services/estorno.py."""
-    original, lancado, desfeito = estorno.estornar(db, id_lancamento=id_lancamento, motivo=dados.motivo, id_usuario=usuario.id_usuario, ip_origem=_ip_origem(request))
+    if dados.id_conta_perda is not None:
+        if not e_o_presidente(db, usuario):
+            raise HTTPException(status_code=403, detail="Só o Presidente registra a perda de uma devolução já paga.")
+        contabilidade.exigir_tipo_conta(contabilidade.exigir_conta_analitica(db, dados.id_conta_perda), ["Despesa"], "A conta da perda")
+    original, lancado, desfeito = estorno.estornar(
+        db, id_lancamento=id_lancamento, motivo=dados.motivo, id_usuario=usuario.id_usuario, ip_origem=_ip_origem(request), id_conta_perda=dados.id_conta_perda,
+    )
     registrar_auditoria(
         db, usuario, "lancamentos_contabeis", "ESTORNO", id_registro_afetado=original.id_lancamento,
         dados_antes={"estornado": False},

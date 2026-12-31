@@ -3740,7 +3740,7 @@ export function listarLivroCaixaDaPagina(filtros: {
 
 export function estornarLancamento(
   idLancamento: number,
-  motivo: string,
+  dados: { motivo: string; id_conta_perda?: number },
 ): Promise<{
   mensagem: string
   id_lancamento_estorno: number
@@ -3748,7 +3748,7 @@ export function estornarLancamento(
 }> {
   return apiFetch(`/api/lancamentos/${idLancamento}/estornar`, {
     method: 'POST',
-    body: JSON.stringify({ motivo }),
+    body: JSON.stringify(dados),
   })
 }
 

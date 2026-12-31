@@ -14,6 +14,8 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   listarAssociadosDaPagina: vi.fn(),
   resumirAssociados: vi.fn(),
   listarLivroCaixaDaPagina: vi.fn(),
+  estornarLancamento: vi.fn(),
+  listarPlanoContas: vi.fn(),
   listarEstoque: vi.fn(),
 }))
 
@@ -239,6 +241,42 @@ describe('Razão Contábil: o extrato é paginado e a busca vai ao servidor', ()
         busca: '#42',
         pagina: 1,
         por_pagina: 25,
+      }),
+    )
+  })
+
+  // decisão do Presidente (30/12/2026): a devolução já paga de um pagamento que não valia vira perda, registrada por ele
+  it('só quando a devolução já foi paga o estorno pede a conta da perda', async () => {
+    const u = userEvent.setup()
+    vi.mocked(api.estornarLancamento).mockRejectedValueOnce(
+      new api.ApiError(
+        409,
+        'A devolução já foi paga. Se saiu, só o Presidente registra a perda. Nada foi estornado.',
+      ),
+    )
+    vi.mocked(api.listarPlanoContas).mockResolvedValue([
+      {
+        id_conta: 7,
+        codigo_contabil: '4.9.1',
+        descricao_conta: 'Perdas',
+        tipo: 'Despesa',
+        sintetica: false,
+      },
+    ] as never)
+    desenhar(<RazaoContabilPage />)
+    await screen.findByText(/#60 — Lançamento de teste 60/)
+    await u.click(screen.getAllByRole('button', { name: 'Estornar' })[0]!)
+    await u.type(screen.getByPlaceholderText('Motivo do estorno'), 'Não valia')
+    expect(screen.queryByLabelText(/Conta da perda/)).not.toBeInTheDocument()
+    await u.click(screen.getByRole('button', { name: 'Confirmar estorno' }))
+    await screen.findByRole('option', { name: '4.9.1 — Perdas' })
+    await u.selectOptions(screen.getByLabelText(/Conta da perda/), '7')
+    vi.mocked(api.estornarLancamento).mockResolvedValue({} as never)
+    await u.click(screen.getByRole('button', { name: 'Confirmar estorno' }))
+    await waitFor(() =>
+      expect(api.estornarLancamento).toHaveBeenLastCalledWith(60, {
+        motivo: 'Não valia',
+        id_conta_perda: 7,
       }),
     )
   })
