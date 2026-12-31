@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from app.models.doacoes import Doacao
 from app.models.financeiro import CreditoAssociado, LancamentoContabil, ReconhecimentoReceitaDiferida, TituloFinanceiro
 from app.models.intencoes_de_doacao import NAO_LOCALIZADA, IntencaoDeDoacao
-from app.services import auditoria_financeira, contabilidade, reembolso_cancelamento
+from app.services import auditoria_financeira, contabilidade, divida_de_quem_saiu, reembolso_cancelamento
 from app.services.formato import reais
 
 _MAIOR_NUMERO = 2**31 - 1  # o maior número de lançamento que o banco guarda
@@ -135,8 +135,8 @@ def estornar(db: Session, *, id_lancamento: int, motivo: str, id_usuario: Option
         desfeito.update(do_cancelamento)
         if not do_cancelamento:
             titulo.saldo_devedor = min(titulo.saldo_devedor + devolvido, titulo.valor_original)
-            if titulo.status != "Cancelado":  # desfazer o pagamento não ressuscita uma cobrança cancelada
-                titulo.status = "Pendente"
+            if titulo.status != "Cancelado":  # desfazer o pagamento não ressuscita uma cobrança cancelada, nem cobra quem saiu do que ele não devia
+                titulo.status = "Cancelado" if divida_de_quem_saiu.nao_se_cobra(db, titulo) else "Pendente"
     elif original.tipo_origem == "RECONHECIMENTO_RECEITA_DIFERIDA":
         db.query(ReconhecimentoReceitaDiferida).filter(ReconhecimentoReceitaDiferida.id_lancamento == id_lancamento).delete()
     elif original.tipo_origem == "DOACAO":

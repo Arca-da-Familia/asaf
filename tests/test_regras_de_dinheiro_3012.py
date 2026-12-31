@@ -155,3 +155,78 @@ def test_11_reserva_negociada_junto_com_outra_divida_avisa_e_nao_mexe_no_acordo(
     resposta = _cancelar_reserva(client, auth_headers, reserva)
     assert "junto com outras dívidas" in resposta["aviso"] and resposta["reembolso"] is None
     assert [_titulo(db, p)[0] for p in parcelas] == ["Pendente", "Pendente"]
+
+
+# ------------------------------------------------------------------ 14: quem saiu deve só o que já devia; o falecido nunca é cobrado
+def _dia(dias):
+    return (datetime.utcnow() + timedelta(days=dias)).strftime("%Y-%m-%dT00:00:00")
+
+
+def _dividas(client, auth_headers, db):
+    """Um associado com: um título vencido, um a vencer, um pago adiantado, as duas parcelas (a vencer) de um acordo e uma devolução que a ASAF deve a ele."""
+    receita, caixa = _criar_conta(client, auth_headers, "Receita"), _criar_conta(client, auth_headers, "Ativo")
+    id_associado = _criar_associado(client)["id_associado"]
+    vencido, a_vencer, adiantado, negociado = (
+        _a_receber(client, auth_headers, receita, 100, _dia(dias), id_associado=id_associado) for dias in (-40, 20, 25, -60)
+    )
+    baixa = _baixar(client, auth_headers, adiantado, 100, caixa)["id_lancamento"]
+    parcelas = _negociar(client, auth_headers, db, id_associado, [negociado])
+    r = client.post("/titulos/", json={
+        "tipo_titulo": "A Pagar", "id_conta_contabil": _criar_conta(client, auth_headers, "Despesa"), "descricao": "Devolução a pagar a ele", "valor_original": 30,
+        "data_vencimento": _dia(15), "id_associado": id_associado,
+    }, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    return id_associado, {"vencido": vencido, "a_vencer": a_vencer, "adiantado": adiantado, "parcelas": parcelas, "a_pagar": r.json()["id_titulo"], "baixa": baixa, "receita": receita}
+
+
+def _desligar(client, auth_headers, id_associado, motivo):
+    r = client.post(f"/api/associados/{id_associado}/desligar", json={"motivo": motivo, "data_efetiva": datetime.utcnow().date().isoformat()}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _situacoes(db, d):
+    return {nome: _titulo(db, d[nome])[0] for nome in ("vencido", "a_vencer", "a_pagar")} | {"parcelas": [_titulo(db, p)[0] for p in d["parcelas"]]}
+
+
+def _estornar(client, auth_headers, id_lancamento):
+    r = client.post(f"/api/lancamentos/{id_lancamento}/estornar", json={"motivo": "O Pix não era dele"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+
+
+def test_14_quem_saiu_continua_devendo_so_o_que_ja_devia(client, auth_headers, db):
+    id_associado, d = _dividas(client, auth_headers, db)
+    assert _desligar(client, auth_headers, id_associado, "PEDIDO_VOLUNTARIO")["titulos_cancelados"] == 1
+    assert _situacoes(db, d) == {"vencido": "Pendente", "a_vencer": "Cancelado", "a_pagar": "Pendente", "parcelas": ["Pendente", "Pendente"]}
+    _estornar(client, auth_headers, d["baixa"])  # o pago adiantado, que só venceria depois da saída, não vira dívida
+    assert _titulo(db, d["adiantado"])[0] == "Cancelado"
+
+
+def test_14_do_falecido_nada_e_cobrado_e_tudo_volta_se_foi_engano(client, auth_headers, db, monkeypatch):
+    from app.models.core import AuditLog
+    from app.services import lembretes, notificacoes
+
+    enviados = []
+    monkeypatch.setattr(notificacoes, "enviar_email", lambda destinatario, **kw: enviados.append(kw["corpo_texto"]))
+    id_associado, d = _dividas(client, auth_headers, db)
+    assert _desligar(client, auth_headers, id_associado, "FALECIMENTO")["titulos_cancelados"] == 4
+    encerrado = {"vencido": "Cancelado", "a_vencer": "Cancelado", "a_pagar": "Pendente", "parcelas": ["Cancelado", "Cancelado"]}
+    assert _situacoes(db, d) == encerrado and _titulo(db, d["vencido"]) == ("Cancelado", 100, 100), "encerrado, sem apagar o valor"
+    na_auditoria = db.query(AuditLog.id_registro_afetado).filter(AuditLog.tabela_afetada == "titulos_financeiros", AuditLog.acao == "ENCERRADO_POR_FALECIMENTO").all()
+    assert {d["vencido"], d["a_vencer"], *d["parcelas"]} <= {i for (i,) in na_auditoria}
+    db.rollback()
+
+    _estornar(client, auth_headers, d["baixa"])
+    assert _titulo(db, d["adiantado"])[0] == "Cancelado"
+    r = client.post("/titulos/", json={
+        "tipo_titulo": "A Receber", "id_conta_contabil": d["receita"], "descricao": "Cobrança nova", "valor_original": 10, "data_vencimento": _dia(5), "id_associado": id_associado,
+    }, headers=auth_headers)
+    assert r.status_code == 400 and "falec" in r.json()["detail"]
+    for dias in (-40, -5, 0, 15, 20):  # nenhum lembrete, em dia nenhum
+        lembretes.rodada_de_lembretes(db, datetime.utcnow() + timedelta(days=dias))
+    assert not [corpo for corpo in enviados if "Título" in corpo and "Cobrança nova" in corpo]
+
+    r = client.post(f"/api/associados/{id_associado}/readmitir", json={}, headers=auth_headers)  # o falecimento foi lançado por engano
+    assert r.status_code == 200, r.text
+    assert _situacoes(db, d) == {"vencido": "Pendente", "a_vencer": "Pendente", "a_pagar": "Pendente", "parcelas": ["Pendente", "Pendente"]}
+    assert _titulo(db, d["vencido"]) == ("Pendente", 100, 100)

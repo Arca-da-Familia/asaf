@@ -45,7 +45,7 @@ from app.schemas.financeiro import (
     TituloCriar, BaixarTitulo, SaidaRegistrar, TransferenciaCriar,
 )
 from app.security import exigir_alguma_permissao, exigir_permissao
-from app.services import armazenamento, auditoria_financeira, cpf_protegido, conciliacao, contabilidade, contribuicoes, estorno, lancamento_tardio, negociacao, pix as pix_service
+from app.services import armazenamento, auditoria_financeira, cpf_protegido, conciliacao, contabilidade, contribuicoes, divida_de_quem_saiu, estorno, lancamento_tardio, negociacao, pix as pix_service
 from app.services.busca import numero_que_cabe_no_banco
 from app.services.categoria_associado import recalcular_categoria_associado
 from app.services.formato import reais
@@ -568,6 +568,9 @@ def lancar_titulo(dados: TituloCriar, request: Request, db: Session = Depends(ge
         raise HTTPException(status_code=404, detail="Associado não encontrado.")
     if dados.id_fornecedor and not db.query(Fornecedor).filter(Fornecedor.id_fornecedor == dados.id_fornecedor).first():
         raise HTTPException(status_code=404, detail="Fornecedor não encontrado.")
+
+    if dados.id_associado and dados.tipo_titulo == "A Receber" and divida_de_quem_saiu.faleceu(db, dados.id_associado):
+        raise HTTPException(status_code=400, detail="Este associado faleceu: não se lança cobrança em nome dele.")
 
     novo_titulo = TituloFinanceiro(
         tipo_titulo=dados.tipo_titulo, id_conta_contabil=dados.id_conta_contabil,
