@@ -117,7 +117,7 @@ async function outraPessoaConfirma(page: Page, quem: string): Promise<string> {
     await trocaAEspera(outra)
       .getByRole('button', { name: 'Confirmar a troca' })
       .click()
-    const dialogo = outra.getByRole('dialog')
+    const dialogo = outra.getByRole('alertdialog')
     await dialogo.getByLabel('A sua senha').fill(senhaDe('tesoureiro'))
     await dialogo.getByRole('button', { name: 'Confirmar a troca' }).click()
     const resultado = outra

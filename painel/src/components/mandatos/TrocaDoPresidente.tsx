@@ -37,7 +37,7 @@ function comoAssume(t: Troca) {
     : 'novo Presidente eleito, no ato da confirmação'
 }
 
-export function TrocaDoPresidente() {
+export function TrocaDoPresidente({ className }: { className?: string }) {
   const queryClient = useQueryClient()
   const [aberto, setAberto] = useState<'confirmar' | 'recusar' | null>(null)
   const [cancelando, setCancelando] = useState(false)
@@ -87,7 +87,7 @@ export function TrocaDoPresidente() {
   const devolverFoco = () => cartao.current
 
   return (
-    <div ref={cartao} tabIndex={-1} className="mb-6">
+    <div ref={cartao} tabIndex={-1} className={className}>
       {resultado && (
         <p
           role="status"

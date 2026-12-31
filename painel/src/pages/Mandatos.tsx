@@ -860,7 +860,7 @@ export function MandatosPage() {
         ]}
       />
       {/* v9.6t: o 2º Secretário no lugar do 1º registra mandatos sem ter o resto da Governança */}
-      <TrocaDoPresidente />
+      <TrocaDoPresidente className="mb-6" />
       {daGovernanca && <BlocoMandatosVencendo />}
       <BlocoMandatos daGovernanca={daGovernanca} />
       {daGovernanca && <BlocoConflitoInteresse />}
