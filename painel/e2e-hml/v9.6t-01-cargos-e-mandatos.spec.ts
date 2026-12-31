@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 
 import {
   API_HML,
+  diasDaSegundaPessoa,
   entrar,
   escolherPorTexto,
   exigirHomologacao,
@@ -26,7 +27,10 @@ import {
 //     confere a foto dela).
 // O segundo passo (MFA) de quem tem cargo não existe na homologação (decisão do Presidente, 05/10/2026): é provado pela suíte do servidor.
 test.describe.configure({ mode: 'serial' })
-test.beforeAll(() => exigirHomologacao())
+test.beforeAll(async ({ browser }) => {
+  exigirHomologacao()
+  await diasDaSegundaPessoa(browser, 0)
+})
 test.setTimeout(300_000)
 
 const PRESIDENTE = 'Ana Lúcia Ferreira'
@@ -133,7 +137,7 @@ async function outraPessoaConfirma(page: Page, quem: string): Promise<string> {
 /** Pede a troca do Presidente pela tela, dizendo quem assume no mesmo ato, e a segunda pessoa confirma. Devolve o que a tela disse a ela. */
 async function trocarOPresidente(
   page: Page,
-  como: 'Vice-Presidente, interinamente' | 'Novo Presidente eleito',
+  como: 'Vice-Presidente interino' | 'Novo Presidente eleito',
   quem: string,
   fim?: string,
 ): Promise<string> {
@@ -246,6 +250,7 @@ test.afterAll(async ({ browser }) => {
     await devolverAPresidencia(page)
   } finally {
     await contexto.close()
+    await diasDaSegundaPessoa(browser, 30)
   }
 })
 
@@ -366,7 +371,7 @@ test('a Presidência não fica vaga: sem quem assume é recusado; o 1º Vice ass
   fotoDoComeco = await arquivo.body()
 
   expect(
-    await trocarOPresidente(page, 'Vice-Presidente, interinamente', VICE),
+    await trocarOPresidente(page, 'Vice-Presidente interino', VICE),
   ).toContain('A foto de quem saiu foi apagada do site')
   expect(await temFoto(page, antes)).toBe(false)
   await ver(page, info, 'o 1o vice assumiu interinamente')

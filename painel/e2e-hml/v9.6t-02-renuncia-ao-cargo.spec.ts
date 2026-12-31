@@ -3,6 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import {
   API_HML,
   autorizacaoDaSessao,
+  diasDaSegundaPessoa,
   entrar,
   exigirHomologacao,
   RODADA,
@@ -19,7 +20,10 @@ import {
 //  2. a Presidente pede a renúncia, continua Presidente (a troca espera a segunda pessoa) e desiste; o texto some.
 // No fim o Conselheiro volta ao cargo, com posse no dia da rodada: os três do Conselho são usados pelos roteiros da auditoria financeira.
 test.describe.configure({ mode: 'serial' })
-test.beforeAll(() => exigirHomologacao())
+test.beforeAll(async ({ browser }) => {
+  exigirHomologacao()
+  await diasDaSegundaPessoa(browser, 0)
+})
 test.setTimeout(300_000)
 
 const CONSELHEIRO = 'João Pedro Teixeira'
@@ -78,6 +82,8 @@ async function preencherARenuncia(page: Page): Promise<Locator> {
   await dialogo.getByLabel('Por que você renuncia').fill(TEXTO)
   return dialogo
 }
+
+test.afterAll(({ browser }) => diasDaSegundaPessoa(browser, 30))
 
 test.afterAll(async ({ browser }) => {
   if (!conselheiro) return

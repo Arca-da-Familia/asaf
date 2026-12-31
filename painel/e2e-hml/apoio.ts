@@ -5,6 +5,7 @@ import {
   expect,
   test,
   type APIResponse,
+  type Browser,
   type Locator,
   type Page,
   type TestInfo,
@@ -864,6 +865,35 @@ export async function autorizacaoDaSessao(
   await expect.poll(() => autorizacao, { timeout: 30_000 }).not.toBe('')
   page.off('request', ouvir)
   return autorizacao
+}
+
+/**
+ * Quantos dias no cargo e com acesso a segunda pessoa da troca do Presidente precisa ter. Na homologação os roteiros trocam os cargos no próprio dia, por
+ * isso a põem em 0 (só o banco de teste aceita menos de 7) e a devolvem a 30 no fim.
+ */
+export async function diasDaSegundaPessoa(
+  browser: Browser,
+  dias: number,
+): Promise<void> {
+  const contexto = await browser.newContext({
+    baseURL: process.env.HML_PAINEL_URL ?? 'https://hml-painel.asaf.org.br',
+    locale: 'pt-BR',
+    timezoneId: 'America/Belem',
+  })
+  try {
+    const page = await contexto.newPage()
+    await entrar(page, 'presidente')
+    const r = await page.request.put(
+      `${API_HML}/api/configuracoes/DIAS_PARA_CONFIRMAR_TROCA_DO_PRESIDENTE`,
+      {
+        headers: { Authorization: await autorizacaoDaSessao(page, '/perfil') },
+        data: { valor: String(dias) },
+      },
+    )
+    expect(r.status(), await r.text()).toBe(200)
+  } finally {
+    await contexto.close()
+  }
 }
 
 type PlanoNaApi = {
