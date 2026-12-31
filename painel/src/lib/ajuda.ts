@@ -171,7 +171,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       '"Ver nota fiscal" abre a nota anexada ao título.',
     ],
     atencao:
-      'Devolução já paga de um pagamento que não valia: no Razão, só o Presidente estorna esse pagamento, e o que saiu fica registrado como perda, com o motivo.',
+      'Devolução já paga de um pagamento que não valia: no Razão, só o Presidente estorna esse pagamento, e só o que saiu a mais fica registrado como perda, com o motivo. Ninguém registra o pagamento de uma devolução que é para si mesmo: outra pessoa do Financeiro registra.',
   },
   '/financeiro/registrar-saida': {
     paraQue:
@@ -193,7 +193,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'Em "Fechamento mensal", informe o mês, a conta financeira e o "Saldo do extrato (R$)" e clique em "Fechar mês".',
     ],
     atencao:
-      'Se o saldo do extrato não bater com o saldo calculado pelo sistema, o fechamento é recusado. O mês só se fecha depois de acabar: fechado, a conta não recebe mais lançamento com data até o fim dele.',
+      'Se o saldo do extrato não bater com o saldo calculado pelo sistema, o fechamento é recusado. O mês só se fecha a partir do dia do mês seguinte que a tela mostra, para dar tempo às notas atrasadas. Fechado, ele não abre de novo: a nota que chegar depois entra num mês ainda aberto.',
   },
   '/financeiro/gerar-cobrancas': {
     paraQue:
@@ -205,7 +205,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'Para quem paga vários meses adiantado com desconto, use "Gerar cobrança em bloco", com o associado, o plano e o mês-gatilho.',
     ],
     atencao:
-      'Gerar o mesmo mês de novo não duplica: quem já tem cobrança naquela competência fica de fora. Quem passa a semestral no meio do semestre paga só o resto dele.',
+      'Gerar o mesmo mês de novo não duplica: quem já tem cobrança naquela competência fica de fora. Quem passa a semestral no meio do semestre paga só o resto dele. Todos começam em dia: a mensalidade de antes do sistema não conta como atraso.',
   },
   '/financeiro/compras': {
     paraQue:
@@ -311,7 +311,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       '"Criar nova edição" leva a cobrança, os preços por categoria e a regra de devolução, sem a promoção: confira o preço antes de divulgar.',
     ],
     atencao:
-      'Cancelar a inscrição de quem não pagou encerra a cobrança. Se a pessoa já pagou, a devolução é pedida na hora, pela regra do prazo (inteira em "Cancelado pela ASAF"), e o Financeiro confirma ao registrar o pagamento.',
+      'Cancelar a inscrição de quem não pagou encerra a cobrança. Se a pessoa já pagou, a devolução é pedida na hora, pela regra do prazo, e o Financeiro confirma ao registrar o pagamento. "Cancelado pela ASAF" devolve tudo, pede o motivo e só vale até o fim do evento. Quem saiu da associação sem pagar não está com a inscrição paga: cancele e refaça a inscrição para cobrar de novo.',
   },
   '/comunicacao': {
     paraQue:

@@ -4,10 +4,10 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 
 ## Regras de dinheiro e de eventos, a publicar (respostas do Presidente de 30/12/2026)
 
-- O mês e o ano só se fecham depois de acabar. No ano que ainda corre, a tela de Exercícios diz a partir de quando ele fecha.
+- O ano só se fecha depois de acabar, e o mês, a partir do dia 15 do mês seguinte, para dar tempo às notas atrasadas. As telas dizem a partir de quando, e o dia do mês se muda em Regras do sistema.
 - Reserva paga em parte e cancelada: volta o que foi pago, pela regra do prazo, e o que faltava deixa de ser cobrado, também nas parcelas de um acordo. Se foi a ASAF que cancelou, volta tudo e não há taxa.
 - Mensalidade ou semestre gerado depois do dia de vencimento do plano vence 10 dias depois de gerado, e a prévia já mostra a data: ninguém nasce em atraso por causa da rotina.
-- Quem saiu continua devendo só o que já devia, e a devolução que a ASAF deve a ele não se perde. Do falecido, cobranças e lembretes param na hora; nada se apaga, e tudo volta se o falecimento foi lançado por engano.
+- Quem saiu continua devendo só o que já devia, e a devolução que a ASAF deve a ele não se perde. Do falecido, cobranças e lembretes param na hora, e nenhuma cobrança nova nasce em nome dele, nem a taxa de uma reserva cancelada; nada se apaga, e tudo volta se o falecimento foi lançado por engano.
 - Quem pagou uma inscrição, foi para a lista de espera e teve o pagamento desfeito não fica devendo nada.
 - No casal em que os dois são associados, cada um paga a sua contribuição, mesmo no plano com cobrança por família.
 - A isenção que começa ou acaba no meio do semestre vale só nos meses dela: a cobrança que ainda não venceu muda na hora, e a que já venceu não muda.
@@ -18,11 +18,14 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - Só a mensalidade em atraso deixa o associado inadimplente e tira o voto. A dívida de evento, de reserva ou avulsa continua sendo cobrada, sem mexer na situação dele.
 - Evento com sessões cobra um valor só: quem se inscreve no evento e nas oficinas dele paga uma vez, e só recebe de volta quando sai de tudo.
 - Evento remarcado: quem já estava inscrito e não puder ir na nova data recebe o valor inteiro, e o e-mail da mudança diz isso.
-- Ao cancelar pelo painel a inscrição de quem pagou (tudo ou uma parte), quem cuida do evento já pede a devolução, e o Financeiro é avisado e confirma ao pagar. Se foi a ASAF que cancelou, volta tudo; se foi engano, a inscrição volta e o pedido é desfeito.
+- Ao cancelar pelo painel a inscrição de quem pagou (tudo ou uma parte), quem cuida do evento já pede a devolução, e o Financeiro é avisado e confirma ao pagar. Se foi engano, a inscrição volta e o pedido é desfeito.
+- Quando é a ASAF que cancela uma inscrição ou uma reserva, a tela pede o motivo e confirma antes de devolver tudo. Isso só vale até o fim do evento ou da reserva.
+- Ninguém registra o pagamento de uma devolução que é para si mesmo: outra pessoa do Financeiro registra.
 - O preço de associado nos eventos é só de quem está em dia: quem saiu e quem tem mensalidade em atraso pagam o preço comum.
 - Na portaria, quem não pagou a inscrição só entra se a equipe tocar em Liberar a entrada, e isso fica na Auditoria. O certificado só sai depois do pagamento.
 - Quem cuida do evento não consegue mais dar isenção de inscrição a si mesmo: outra pessoa da equipe concede.
-- Devolução já paga de um pagamento que não valia: o Presidente registra a perda, com o motivo e a conta, e nada fica escondido no Razão.
+- Devolução já paga de um pagamento que não valia: o Presidente registra a perda, com o motivo e a conta, e nada fica escondido no Razão. Só é perda o que saiu além do que ainda se devia devolver.
+- Quem saiu da associação sem pagar a inscrição de um evento não entra como se tivesse pago: para continuar, a secretaria cancela e refaz a inscrição.
 
 ## v9.6t, 31/12/2026: cargos e mandatos
 
