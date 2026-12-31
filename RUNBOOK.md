@@ -19,6 +19,7 @@ fazer pelo GitHub (botões em **Actions**) vem primeiro, porque não precisa ins
 | Banco de dados | — | PostgreSQL `asaf-pg-server` (bancos `asaf` e, para teste, `asaf_hml`) |
 | Arquivos (fotos, atas, documentos) | — | Conta de armazenamento `stasafprivado` (privada) |
 | Senhas e chaves | — | Cofre `kv-asaf-arca` |
+| Rotinas automáticas que usam o banco | — | Tarefas (Container Apps jobs) `asaf-rotina-*` (seção 10) |
 | Endereço (DNS) do domínio | — | Zona `asaf.org.br` (com DNSSEC; o código DS está no Registro.br) |
 | Homologação (teste) | hml-site / hml-painel / hml-api .asaf.org.br | `asaf-site-hml`, `asaf-painel-hml`, `asaf-api-hml`, `stasafhmlprivado` |
 
@@ -38,8 +39,8 @@ O código está no GitHub (`Arca-da-Familia/asaf`). **Toda publicação é autom
 - **Pelo Portal do Azure:** Container Apps > `asaf-api` > **Fluxo de log** (Log stream) mostra o que a API está escrevendo agora; **Application Insights**
   (`asaf-appinsights`) > Falhas mostra os erros dos últimos dias.
 - **Pelo `az`:** `az containerapp logs show --name asaf-api --resource-group Associacao-RG --tail 100` (acrescente `--follow` para acompanhar ao vivo).
-- **As rotinas automáticas** (lembretes, prazos, retenção) rodam no GitHub Actions: abra a execução vermelha em **Actions**. O registro delas é público e
-  não traz dado pessoal (v7.3d): para o detalhe de um erro, rode a mesma rotina na homologação.
+- **As rotinas automáticas** (cobrança, lembretes, prazos, retenção): seção 10.3. O registro delas não traz dado pessoal (v7.3d): para o detalhe de um erro,
+  rode a mesma rotina na homologação.
 
 ## 4. Reiniciar a API
 
@@ -58,7 +59,8 @@ Quando: uma versão nova da API quebrou algo e é preciso voltar enquanto se cor
 
 **GitHub > Actions > "Voltar a API a uma versão anterior" > Run workflow**: escolha o ambiente e cole o código da versão boa (os 7 primeiros caracteres do
 `commit`, por exemplo o que o `version.json` mostrava antes). O fluxo recoloca a imagem guardada daquela versão e confere que a API responde. Testado na
-homologação em 2026-11-03.
+homologação em 2026-11-03. As rotinas do Azure voltam junto, para a mesma imagem; se a versão escolhida for de antes delas existirem, o fluxo avisa e elas
+ficam na imagem em que estão.
 
 Cuidado: voltar a API **não volta o banco**. Até hoje as mudanças de banco deste sistema só acrescentam (tabela, coluna), e a versão anterior funciona com o
 banco mais novo; se um dia uma versão apagar ou renomear algo no banco, voltar a imagem não basta (peça ajuda técnica). O painel e o site voltam pelo
@@ -89,7 +91,8 @@ Quando trocar as chaves de máquina: **só** quando alguém com acesso técnico 
 Privacidade > Incidentes). **Não há troca periódica** (decisão do Presidente, 2026-11-03).
 
 **Atenção:** as senhas da API ficam **copiadas** dentro do Container App (não são lidas do cofre a cada vez). Trocar uma senha é sempre: (1) gerar a nova,
-(2) gravar no **cofre** (para não se perder), (3) gravar no **Container App** e (4) reiniciar. Faça antes na homologação (`asaf-api-hml`, segredos `HML-*`).
+(2) gravar no **cofre** (para não se perder), (3) gravar no **Container App** e (4) reiniciar. As rotinas do Azure são o contrário: leem do cofre, sem cópia. Depois
+de trocar, rode uma à mão (seção 10.3) e confira que terminou certo. Faça antes na homologação (`asaf-api-hml`, segredos `HML-*`).
 
 ```bash
 # exemplo: a chave dos logins (JWT). Efeito: todo mundo precisa entrar de novo no painel.
@@ -132,38 +135,53 @@ Para atualizar a tabela: `az keyvault secret list --vault-name kv-asaf-arca --qu
 - **Revisão a cada 3 meses**, registrada no `PLANO_PROJETO.md` (v8.4). A primeira (2026-11-03): agosto R$ 23,39; setembro R$ 28,87; outubro R$ 119,38
   (Container Apps R$ 79,23, registro de imagens R$ 37,18, DNS R$ 2,76); novembro até o dia 3, R$ 2,65. Bem abaixo do teto de US$ 100/mês. Próxima
   revisão: fevereiro de 2027 (o crédito de ONG de US$ 2.000 vence em 05/02/2027; renovação não confirmada).
+- **As rotinas no Azure** (preços da região Brazil South em 31/12/2026, 0,5 CPU e 1 GiB, US$ 0,000015 por segundo): `avisos`, 2.920 execuções de até 1 minuto por
+  mês, US$ 2,63; `lembretes`, US$ 0,05; `eventos`, US$ 0,03; `mensal`, menos de um centavo; o alerta, US$ 0,65. Total perto de US$ 3,40 (uns R$ 20). Se toda rodada
+  da `avisos` fosse até o limite de 14 minutos, seriam US$ 37 (uns R$ 216).
 
-## 10. Rotinas automáticas (GitHub Actions)
+## 10. Rotinas automáticas
+
+**As que usam o banco rodam no Azure**, em Container Apps > Jobs (tarefas), com a mesma imagem da API. O que cada uma recebe, a hora e o tempo limite estão em
+`infra/rotinas.json`; a publicação da API leva a imagem nova a elas.
+
+| Tarefa no Azure | Quando (Belém) | Limite | O que faz | O mesmo, à mão, em Actions |
+|---|---|---|---|---|
+| `asaf-rotina-avisos` | a cada 15 min | 14 min | vagas, prazos de atendimento, retenção de dados, avisos agendados e por e-mail | Tarefa Periódica (expira promoções...) |
+| `asaf-rotina-eventos` | todo dia, 03:05 | 15 min | fecha os eventos encerrados | Tarefa Periódica (fecha financeiramente...) |
+| `asaf-rotina-mensal` | dia 1, 06:05 | 30 min | cobrança do mês e contas a pagar recorrentes | Tarefa Mensal |
+| `asaf-rotina-lembretes` | todo dia, 09:05 | 60 min | lembretes de mensalidade; do dia 2 em diante, confere se a cobrança do mês saiu | Tarefa Diária |
+
+Rodar de novo, ou no Azure e no GitHub ao mesmo tempo, não cobra nem avisa em dobro: cada roteiro tem uma trava no banco (`app/uma_rodada_por_vez.py`), e quem
+chega com ela ocupada diz "outra rodada deste roteiro está em andamento" e termina sem fazer nada.
+
+**As que não usam o banco ficam no GitHub Actions:**
 
 | Fluxo (nome em Actions) | Quando (hora UTC) | O que faz |
 |---|---|---|
 | Monitorar o site (está no ar?) | a cada 15 min | confere site, painel, API e `/health`; abre e fecha o aviso |
-| Tarefa Diária (lembretes de mensalidade por e-mail) | todo dia, 12:00 | lembretes de mensalidade; do dia 2 em diante, confere se a cobrança do mês saiu |
-| Tarefa Periódica (expira promoções de lista de espera vencidas) | a cada 15 min | vagas, prazos de atendimento, retenção de dados, avisos agendados e por e-mail |
-| Tarefa Periódica (fecha financeiramente eventos encerrados) | todo dia, 06:00 | fecha os eventos encerrados |
-| Tarefa Mensal (cobrança do mês + contas a pagar recorrentes) | dia 1, 09:00 | rotina financeira do mês |
 | Réplicas da API em dia de evento | a cada 3 horas | sobe o mínimo de cópias da API em dia de evento |
 | Sincronizar site com o sistema | a cada 15 min | republica o site quando o conteúdo muda |
 | Voltar a API a uma versão anterior | só à mão | seção 5 |
 | Revisão de desempenho (gatilhos de escala) | dia 15 de jan., abr., jul. e out., 12:00 | mede 90 dias e abre aviso se um gatilho for atingido (seção 11) |
 
-A hora da tabela é a marcada, não a garantida: o agendador do GitHub já começou rotinas mais de 20 horas depois e já pulou dias. Os lembretes toleram até
-2 dias sem rodada (o aviso do vencimento sai depois, com o texto certo).
+No GitHub a hora é a marcada, não a garantida: o agendador dele já começou rotinas mais de 20 horas depois, já pulou dias e, em dezembro de 2026, rodou a de
+15 minutos só umas 3 vezes por dia. Foi por isso que as do banco saíram de lá. Os lembretes toleram até 2 dias sem rodada (o aviso do vencimento sai
+depois, com o texto certo).
 
-O que cada passo vermelho da **Tarefa Diária** pede:
+O que pede cada falha da rotina **lembretes** (a **Tarefa Diária**):
 
 - **Enviar os lembretes**, com `parou: login`: o servidor de e-mail recusou a senha (ou houve tentativas demais): confira o segredo `SMTP-SENHA` no cofre;
   `parou: configuracao`: falta a chave Pix em Instituição; `parou: conexao`, `limite` ou `remetente`: o servidor de e-mail; "JWT-SECRET não veio do cofre": o
   segredo que assina o link de descadastro; "a API não reconhece o link de descadastro": a chave do cofre é diferente da que está no Container App: ponha
   no cofre a chave que a API já usa, sem gerar uma nova (gerar outra, seção 7, tira todos do sistema); "não consegui perguntar à API" ou "a API respondeu"
   com um número: a API estava fora do ar ou com erro. Em todos esses casos nenhum e-mail saiu; vale também para o passo dos e-mails do mural na Tarefa Periódica. Nada se perde se for resolvido em até 2 dias: a rodada seguinte manda o que faltou.
-- **Conferir se a cobrança do mês saiu**: a rotina do dia 1 não rodou, ou deixou alguém de fora e o cadastro já foi acertado. Rode a **Tarefa Mensal** à mão (Run workflow) ou gere a cobrança
+- **Conferir se a cobrança do mês saiu**: a rotina do dia 1 não rodou, ou deixou alguém de fora e o cadastro já foi acertado. Rode a rotina **mensal** à mão (seção 10.3) ou gere a cobrança
   pela tela do Financeiro; repetir não cobra em dobro. O passo fica vermelho todo dia até a cobrança sair.
 
 Uma rotina vermelha não para o sistema: abra a execução, leia o erro e, se não for passageiro (rede, Azure), corrija pelo caminho normal (homologação
 primeiro).
 
-A **Tarefa Mensal** também fica vermelha quando gerou as cobranças mas alguém ficou de fora ("FALTOU COBRAR") ou quando falta reconhecer receita. Quem são está
+A rotina **mensal** também acusa falha quando gerou as cobranças mas alguém ficou de fora ("FALTOU COBRAR") ou quando falta reconhecer receita. Quem são está
 no painel, na prévia de **Gerar cobranças** do mês. Acerte o plano, a forma de pagamento, a família ou o exercício contábil e rode a tarefa de novo: ela não
 cobra ninguém duas vezes.
 
@@ -180,6 +198,92 @@ Cada lançamento entra no exercício do **ano da data dele**. Sem o exercício d
 
 Na **homologação** vale o mesmo. O robô `v5.4e-02` lança até três meses à frente e abre sozinho o exercício seguinte quando precisa (de outubro a dezembro); para
 adiantar, ou para explorar as telas, abra-o à mão como acima. Não clique em **Fechar** ao explorar: só recriando o banco de teste ele volta.
+
+### 10.2 Quem avisa quando uma rotina falha
+
+| O que aconteceu | Quem avisa | Como |
+|---|---|---|
+| A rotina rodou e um roteiro falhou | a própria rotina | sino do Financeiro e e-mail ao Presidente, uma vez por dia |
+| A rotina não começou, passou do tempo limite, ou o banco ou o nosso e-mail está fora do ar | o alerta do Azure `asaf-rotina-parada` | e-mail do próprio Azure, um quando para e outro quando volta, por rotina |
+
+O alerta procura, a cada 15 minutos, a linha `[rotina] terminou: <rotina>, certo` nos registros. Prazos sem ela: `avisos`, 1 hora; `eventos` e `lembretes`,
+26 horas; `mensal`, só no dia 1, a partir de 07:30. No dia 2 o alerta da `mensal` se encerra sozinho **mesmo que a cobrança não tenha saído**: daí em diante quem
+acusa, todo dia, é a `lembretes`.
+
+### 10.3 Ver, rodar à mão e parar uma rotina
+
+- **Ver:** Portal > `asaf-rotina-<nome>` > **Histórico de execuções** > a execução > **Registros do console**. Ou:
+  `az containerapp job execution list --name asaf-rotina-avisos --resource-group Associacao-RG -o table`.
+- **Rodar agora:** no Portal, **Executar agora**; ou `az containerapp job start --name asaf-rotina-mensal --resource-group Associacao-RG`. Sem o Azure à mão, o
+  fluxo de mesmo nome em **Actions** > Run workflow faz o mesmo.
+- **Parar todas:** apague as quatro (`az containerapp job delete --name asaf-rotina-<nome> --resource-group Associacao-RG --yes`). A publicação não as recria
+  enquanto a `asaf-rotina-avisos` não existir. Apagar só outra não basta: a publicação seguinte a traz de volta. Para religar, o passo 5 da seção 10.4.
+
+### 10.4 Criar as rotinas no Azure (uma vez)
+
+Os passos 1 e 4 são de quem é **dono** da assinatura; os outros, a identidade do GitHub também poderia fazer. Rode na pasta do projeto, na `main` atualizada, com a
+assinatura da ASAF escolhida (`az account set --subscription <id>`). No Git Bash, antes: `export MSYS_NO_PATHCONV=1`. Para ver o que um comando faria, sem criar nada,
+troque `create` por `what-if` (ele não mostra a permissão do cofre).
+
+**1. Os acessos da homologação** (grátis): duas identidades, a leitura do cofre, a de baixar a imagem e a de mexer em três contêineres de arquivos.
+
+```bash
+az deployment group create -g Associacao-RG -n rotinas-acessos-homologacao -f infra/rotinas-acessos.bicep -p ambiente=homologacao -o none
+```
+
+**2. As quatro tarefas da homologação**, sem horário (centavos por execução). Antes, publique na homologação uma versão que já tenha `scripts/rodar_rotina.py`. As
+permissões do passo 1 podem levar alguns minutos para valer: se der erro de permissão, espere e repita.
+
+```bash
+IMG=$(az containerapp show -g Associacao-RG -n asaf-api-hml --query "properties.template.containers[0].image" -o tsv)
+az deployment group create -g Associacao-RG -n rotinas-homologacao -f infra/rotinas.bicep -p ambiente=homologacao imagem="$IMG" -o none
+```
+
+**3. A prova na homologação.** Rode cada uma, e a `avisos` duas vezes seguidas (uma das duas deve dizer "outra rodada", ou as duas terminam certo se não coincidirem). A
+`lembretes` termina com falha se houver título para lembrar: a homologação não tem e-mail, de propósito.
+
+```bash
+for r in avisos avisos eventos mensal lembretes; do az containerapp job start -g Associacao-RG -n asaf-rotina-$r-hml -o none; done
+az containerapp job execution list -g Associacao-RG -n asaf-rotina-avisos-hml -o table
+```
+
+Confira também que os registros chegam, porque o alerta do passo 4 vive deles (Portal > `workspace-ssociacaoPYDO` > Logs; podem levar uns minutos):
+
+```
+ContainerAppConsoleLogs_CL | where ContainerGroupName_s startswith "asaf-rotina-" and Log_s startswith "[rotina]" | project TimeGenerated, ContainerGroupName_s, Log_s
+```
+
+**4. Os acessos da produção e o alerta** (cerca de US$ 0,65 por mês). O alerta nasce **antes** das tarefas de propósito: em até meia hora chegam três e-mails dizendo
+que as rotinas estão paradas. É a prova de que ele funciona. Se não chegarem, pare aqui.
+
+```bash
+az deployment group create -g Associacao-RG -n rotinas-acessos-producao -f infra/rotinas-acessos.bicep -p ambiente=producao emailDoAlerta=<e-mail do responsável> -o none
+```
+
+**5. As quatro tarefas da produção**, que começam a rodar no horário (cerca de US$ 2,70 por mês):
+
+```bash
+IMG=$(az containerapp show -g Associacao-RG -n asaf-api --query "properties.template.containers[0].image" -o tsv)
+az deployment group create -g Associacao-RG -n rotinas-producao -f infra/rotinas.bicep -p ambiente=producao imagem="$IMG" -o none
+```
+
+**6. Um dia com os dois agendadores**, o do Azure e o do GitHub (a trava impede o dobro). Confira que as três rotinas do dia terminaram certo e que chegaram os e-mails
+de "resolvido" do alerta.
+
+**7. Tire o horário dos quatro fluxos do GitHub.** Eles continuam em Actions, para rodar à mão.
+
+**Desfazer**, na ordem: volte o horário dos fluxos do GitHub (`git revert` do passo 7); apague as tarefas (seção 10.3); e, se não for tentar de novo:
+
+```bash
+az resource delete -g Associacao-RG -n asaf-rotina-parada --resource-type Microsoft.Insights/scheduledQueryRules
+az monitor action-group delete -g Associacao-RG -n asaf-rotina-parada
+for i in asaf-rotinas-cofre asaf-rotinas-arquivos; do   # na homologação, com -hml no fim
+  QUEM=$(az identity show -g Associacao-RG -n $i --query principalId -o tsv)
+  az keyvault delete-policy --name kv-asaf-arca --object-id "$QUEM" -o none 2>/dev/null || true
+  az role assignment list --all --assignee "$QUEM" --query "[].id" -o tsv | tr -d '\r' | while read -r ID; do az role assignment delete --ids "$ID"; done
+  az identity delete -g Associacao-RG -n $i
+done
+```
 
 ## 11. Quando crescer (gatilhos de escala)
 
@@ -208,7 +312,7 @@ custo, seção 9). Se um dia nem o B2s bastar, o passo seguinte é o plano **Uso
 ### 11.2 As conexões com o banco chegaram perto do limite
 
 O servidor aceita **50** conexões, **15 reservadas** pelo Azure: sobram **35** para o próprio Azure (cerca de 5), a API de produção, a de teste, o editor
-do site e as rotinas. A conta está em `tests/test_orcamento_de_conexoes.py`, que **recusa** uma configuração que estoure: hoje a API usa 4 conexões fixas +
+do site e as rotinas (até 3 cada; as diárias começam às h05 para não coincidir com a de 15 minutos). A conta está em `tests/test_orcamento_de_conexoes.py`, que **recusa** uma configuração que estoure: hoje a API usa 4 conexões fixas +
 1 de estouro por cópia (`infra/config/api-producao.env`), vezes 2 cópias no máximo. O **PgBouncer** (o "porteiro" que divide poucas conexões entre muitos
 pedidos) foi avaliado em 2026-11-03: o Azure **não o oferece no plano Burstable** (recusou ligá-lo neste servidor), e com o orçamento acima ele não faz falta.
 Se o gatilho disparar: (1) veja se alguma rotina ou ferramenta deixou conexões presas (reinicie a API, seção 4); (2) se o uso cresceu de verdade, suba o

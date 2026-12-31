@@ -1,5 +1,5 @@
 // O que as rotinas do Azure (infra/rotinas.bicep) precisam ANTES de existir: as identidades, o que cada uma pode, e o alerta de rotina parada. Aplicado UMA vez por
-// ambiente, por quem é dono da assinatura (a identidade do GitHub não pode dar permissão a ninguém, e assim deve continuar). RUNBOOK.md, seção 10.
+// ambiente, por quem é dono da assinatura (a identidade do GitHub não pode dar papel a ninguém, e assim deve continuar). RUNBOOK.md, seção 10.
 //
 // - "cofre": lê segredos (só `get`) e baixa a imagem. O cofre dá acesso por inteiro, não segredo a segredo; por isso as tarefas não entregam essa identidade ao
 //   programa que roda nelas (`lifecycle: None`).

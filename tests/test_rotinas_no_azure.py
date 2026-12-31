@@ -206,6 +206,21 @@ def test_a_homologacao_so_dispara_a_mao():
     assert re.search(r"triggerType: ambiente == 'producao' \? 'Schedule' : 'Manual'", TEXTO)
 
 
+def test_o_alerta_procura_a_linha_que_a_rotina_escreve_e_ignora_a_homologacao(passos, capsys):
+    """A consulta foi provada no Log Analytics com registros inventados (31/12/2026); aqui, que ela e o programa continuam falando a mesma língua."""
+    consulta = (INFRA / "rotina-parada.kql").read_text(encoding="utf-8")
+    comeco, fim = re.search(r'Log_s startswith "([^"]+)" and Log_s endswith "([^"]+)"', consulta).groups()
+    for rotina in rodar_rotina.ROTINAS:
+        assert f'"{rotina}", ' in consulta.split("datatable")[1].split("]")[0]
+        rodar_rotina.main(rotina)
+        linha = capsys.readouterr().out.splitlines()[-1]
+        assert linha.startswith(comeco) and linha.endswith(fim) and re.search(r"terminou: (\w+),", linha)[1] == rotina
+    passos.resultados["tarefa_mensal_financeiro"] = 1
+    rodar_rotina.main("mensal")
+    assert not capsys.readouterr().out.splitlines()[-1].endswith(fim)
+    assert '!contains "-hml"' in consulta and "-hml" in TEXTO.split("var sufixo")[1].splitlines()[0]
+
+
 # ---- a imagem é a da API, na publicação e na volta de versão ----
 def test_a_imagem_da_api_leva_os_roteiros_e_mudar_um_deles_publica():
     assert re.search(r"(?m)^COPY scripts/ scripts/$", (RAIZ / "Dockerfile").read_text(encoding="utf-8"))

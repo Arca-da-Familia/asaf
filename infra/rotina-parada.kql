@@ -1,8 +1,8 @@
 // uma linha por rotina atrasada: a última vez que terminou certo passou do prazo, ou não há nenhuma nos últimos 2 dias. A do mês só é cobrada no dia 1, a partir de
-// 07:30 de Belém; do dia 2 em diante quem confere é a rotina "lembretes"
+// 07:30 de Belém; do dia 2 em diante quem confere é a rotina "lembretes". As da homologação não contam
 let prazos = datatable(rotina: string, prazo: timespan) ["avisos", 1h, "lembretes", 26h, "eventos", 26h, "mensal", 2h];
 let certas = ContainerAppConsoleLogs_CL
-| where TimeGenerated > ago(2d) and ContainerGroupName_s startswith "asaf-rotina-"
+| where TimeGenerated > ago(2d) and ContainerGroupName_s startswith "asaf-rotina-" and ContainerGroupName_s !contains "-hml"
 | where Log_s startswith "[rotina] terminou: " and Log_s endswith ", certo"
 | summarize ultima = max(TimeGenerated) by rotina = extract(@"terminou: (\w+),", 1, Log_s);
 prazos
