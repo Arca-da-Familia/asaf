@@ -25,6 +25,7 @@ _TABELAS_A_MAIS: dict[str, str] = {
 
 ROTULO_DA_COLUNA: dict[str, str] = {
     "acao_corretiva": "Ação corretiva",
+    "acesso_desde": "Com este acesso desde",
     "agencia": "Agência",
     "alt": "Descrição da imagem",
     "altura": "Altura da imagem",
@@ -122,6 +123,7 @@ ROTULO_DA_COLUNA: dict[str, str] = {
     "habilidades": "Habilidades",
     "habilidades_exigidas": "Habilidades exigidas",
     "homologado_em": "Homologado em",
+    "id_usuario_deu_acesso": "Conta que deu este acesso",
     "identidade_nota": "Anotação sobre a identidade",
     "identidade_validacao": "Conferência da identidade",
     "identidade_validada_em": "Identidade conferida em",

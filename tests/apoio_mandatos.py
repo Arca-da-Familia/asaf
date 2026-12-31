@@ -54,6 +54,8 @@ def primeira_carga_de_novo(db) -> None:
     for mandato in db.query(Mandato).filter(Mandato.orgao_codigo == DIRETORIA, Mandato.cargo_codigo.in_(("PRESIDENTE", "SECRETARIO", "VICE_SECRETARIO"))):
         if mandato.data_inicio <= datetime.utcnow():
             mandato.criado_em = max(mandato.data_fim_previsto + timedelta(days=2), mandato.criado_em)  # registrado depois do último dia
+            if mandato.data_fim_efetivo and mandato.data_fim_efetivo > _ha(1):  # o de longa data não ocupa os anos em que o teste cadastra histórico
+                mandato.data_inicio = max(mandato.data_inicio, _ha(1))
     db.commit()
 
 
