@@ -77,7 +77,7 @@ def test_numa_rajada_de_senhas_erradas_so_cinco_sao_conferidas(db):
     codigos = [r.status_code for r in respostas]
     assert codigos.count(401) == 5 and codigos.count(429) == 7, codigos
     db.expire_all()
-    assert db.get(Usuario, associado.id_usuario).tentativas_falhas == 5
+    assert not db.get(Usuario, associado.id_usuario).tentativas_falhas, "a espera é da origem, não da conta"
 
 
 def test_o_nome_do_banco_vem_do_postgres_e_so_a_homologacao_dispensa_o_segundo_passo_do_cargo(db):

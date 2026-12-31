@@ -14,7 +14,8 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - O sistema recusa desligar da associação, ou juntar a um cadastro desligado, a única pessoa com acesso que registra mandatos, e diz o que fazer antes.
 - A tela da Ata ganhou a ajuda "Como usar esta tela", que diz quem pode concluir uma eleição.
 - Sem 1º Secretário em exercício, o 2º Secretário faz a ata: abre as assembleias, as atas e as deliberações.
-- Cinco tentativas erradas de entrar bloqueiam a conta por 15 minutos.
+- Quem erra muitas senhas espera cada vez mais (15 minutos a partir do 5º erro, até 4 horas). A espera é só de onde vieram as tentativas: a pessoa entra normalmente de outro lugar.
+- Cinco códigos errados no segundo passo do login bloqueiam a conta por 15 minutos.
 
 ## Correção do dinheiro e da cobrança, 31/12/2026
 

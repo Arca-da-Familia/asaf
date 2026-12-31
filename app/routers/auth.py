@@ -1,4 +1,5 @@
 import json
+import math
 import pyotp
 from datetime import datetime
 from typing import Optional
@@ -22,8 +23,10 @@ from app.models.associados import Associado, DocumentoAnexo, Endereco
 from app.models.core import CredencialWebAuthn, NivelAcesso, PermissaoSistema, TokenAcesso, Usuario, perfil_permissao
 from app.models.pessoas import Papel
 from app.services.ficha_360 import montar_ficha_360
+from app.services import tentativas_de_entrada
 from app.services.mandatos import REDIGIR_ATAS, REGISTRAR_MANDATOS, pode_registrar_mandatos, redige_atas_no_lugar_do_1o
 from app.services.matricula import proximo_numero_matricula
+from app.services.protecao_publica import ip_publico
 from app.schemas.auth import (
     AlterarSenhaRequest,
     BootstrapAdminRequest,
@@ -106,7 +109,7 @@ def _finalizar_login(
     /login, /login/mfa e /webauthn/login/concluir (os três terminam da mesma forma depois de
     validar a credencial por caminhos diferentes). `versao`: a das sessões, lida ANTES de conferir a credencial; se a senha mudou desde então,
     a entrada é recusada (v9.6t)."""
-    ip = request.client.host if request.client else None
+    ip = ip_publico(request)
     # a trava, os erros zerados e o refresh entram na mesma transação (`criar_refresh_token` grava)
     if not travar_se_a_senha_nao_mudou(db, usuario, versao, **SEM_ERROS):
         db.rollback()
@@ -149,37 +152,48 @@ def _buscar_usuario_por_cpf(db: Session, cpf: str) -> Usuario:
     return usuario
 
 
+def _recusar_por_tentativas(segundos: int) -> None:
+    """A mesma recusa (429) nos três caminhos de entrada: senha, segundo passo e passkey."""
+    segundos = max(1, segundos)
+    raise HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail=f"Muitas tentativas de login. Tente novamente em {(segundos + 59) // 60} min.",
+        headers={"Retry-After": str(segundos)},
+    )
+
+
+def _segundos_do_bloqueio(usuario: Usuario) -> int:
+    return math.ceil((usuario.bloqueado_ate - datetime.utcnow()).total_seconds()) if usuario.bloqueado_ate else 0
+
+
 def _contar_tentativa_ou_recusar(db: Session, usuario: Usuario) -> None:
-    """A mesma recusa (429) nos três caminhos de entrada: senha, segundo passo e passkey. A tentativa é contada antes de se conferir qualquer
-    coisa (v9.6t, ver `reservar_tentativa`): o limite vale também para requisições ao mesmo tempo."""
+    """O segundo passo, a passkey e a senha de quem já entrou contam na CONTA, antes de se conferir qualquer coisa (v9.6t, ver `reservar_tentativa`): o
+    limite vale também para requisições ao mesmo tempo. A senha da entrada conta por origem (`tentativas_de_entrada`)."""
     if not reservar_tentativa(db, usuario):
-        segundos = max(1, int((usuario.bloqueado_ate - datetime.utcnow()).total_seconds()) if usuario.bloqueado_ate else 1)
-        minutos = max(1, (segundos + 59) // 60)
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Muitas tentativas de login. Tente novamente em {minutos} min.",
-            headers={"Retry-After": str(segundos)},
-        )
+        _recusar_por_tentativas(_segundos_do_bloqueio(usuario))
 
 
 @router.post("/login", response_model=TokenResponse, summary="Login por CPF + senha")
 def login(dados: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    ip = ip_publico(request)
+    espera = tentativas_de_entrada.reservar(db, cpf=dados.cpf, ip=ip)
+    if espera:
+        _recusar_por_tentativas(espera)
     usuario = _buscar_usuario_por_cpf(db, dados.cpf)
-
-    _contar_tentativa_ou_recusar(db, usuario)
+    if _segundos_do_bloqueio(usuario) > 0:  # os códigos errados do segundo passo, que só tenta quem sabe a senha
+        _recusar_por_tentativas(_segundos_do_bloqueio(usuario))
 
     versao = usuario.versao_da_sessao or 0  # veio do banco junto com o hash que vai ser conferido
     if not usuario.ativo or not verificar_senha(dados.senha, usuario.senha_hash or ""):
         registrar_auditoria(
-            db, None, "usuarios", "LOGIN_FALHA", id_registro_afetado=usuario.id_usuario,
-            ip_origem=request.client.host if request.client else None,
+            db, None, "usuarios", "LOGIN_FALHA", id_registro_afetado=usuario.id_usuario, ip_origem=ip,
         )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="CPF ou senha inválidos.")
+    tentativas_de_entrada.esquecer(db, cpf=dados.cpf, ip=ip)
+    db.commit()
 
     if usuario.mfa_ativado:
-        # v9.6s (achado A2): com o segundo passo, a senha certa NÃO zera as tentativas erradas - só o acerto completo (o código, em
-        # /login/mfa). Antes, quem sabia a senha refazia este passo a cada 4 códigos errados e nunca chegava ao bloqueio.
-        devolver_tentativa(db, usuario)
+        # v9.6s (achado A2): a senha certa NÃO zera os códigos errados do segundo passo, contados na conta - só o acerto completo (em /login/mfa).
         return TokenResponse(
             access_token="",
             expires_in_minutos=0,
