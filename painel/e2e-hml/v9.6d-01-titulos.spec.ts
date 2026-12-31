@@ -37,6 +37,8 @@ import { pdfComTexto } from './pdfs'
 //     recusa sem enviar nada, e o servidor também recusa se o pedido chegar direto; com o comprovante a baixa entra, e a página do título mostra a
 //     origem ("Lançado à mão") e a baixa com o comprovante;
 //     nos dois casos, o mesmo envio mandado de novo (a mesma chave) é recusado com 409 e aponta para o título que já existe;
+//     na saída em aberto, a nota fiscal que chegou depois é guardada na página do título, uma vez só (a segunda o servidor recusa), e entra no
+//     "Histórico deste título"; "Lançado por" traz o nome e o cargo, nunca o e-mail;
 //  2b. numa entrada de associado, a janela da baixa tem as abas Pix e "Usar crédito": ir e voltar não apaga o que já foi escrito em "Dar baixa", e o
 //     crédito de um pagamento a maior quita outro título do mesmo associado;
 //  3. no celular: o novo título em 3 passos (o passo vazio é recusado), a página do título, a tela própria da baixa ("Confirmar baixa" no fim) e
@@ -104,6 +106,21 @@ const dado = (onde: Locator, rotulo: string) =>
     })
     .locator('dd')
 
+/** As linhas do "Histórico deste título". */
+const historico = (titulo: Locator) =>
+  titulo
+    .getByRole('region', { name: 'Histórico deste título' })
+    .getByRole('listitem')
+
+/** "Lançado por" diz o nome e o cargo de quem lançou, nunca o e-mail; o histórico também não. */
+async function conferirQuemLancou(titulo: Locator): Promise<void> {
+  await expect(dado(titulo, 'Lançado por')).toContainText(/.+, .+ · /)
+  await expect(dado(titulo, 'Lançado por')).not.toContainText('@')
+  await expect(
+    titulo.getByRole('region', { name: 'Histórico deste título' }),
+  ).not.toContainText('@')
+}
+
 /** A página do título: o artigo com a descrição como título. */
 const paginaDoTitulo = (page: Page, descricao: string) =>
   page
@@ -148,13 +165,61 @@ async function escolherOPrimeiro(lista: Locator): Promise<string> {
   return (await lista.locator('option:checked').textContent())!.trim()
 }
 
+/**
+ * Escolhe uma conta do banco ou do caixa que ainda aceita o lançamento de hoje: o mês conferido e fechado não recebe mais nada naquela conta, e o
+ * banco de teste guarda as contas que outros roteiros já fecharam. Devolve o texto da conta escolhida.
+ */
+async function escolherContaAberta(
+  lista: Locator,
+  Authorization: string,
+): Promise<string> {
+  await expect(lista.locator('option').nth(1)).toBeAttached()
+  const ler = async <T>(rota: string): Promise<T> => {
+    const r = await lista
+      .page()
+      .request.get(`${API_HML}${rota}`, { headers: { Authorization } })
+    expect(r.status(), `${rota}: ${await r.text()}`).toBe(200)
+    return (await r.json()) as T
+  }
+  const contas = await ler<{ id_conta_financeira: number; id_conta: number }[]>(
+    '/api/contas-financeiras/',
+  )
+  const fechamentos = await ler<
+    { id_conta_financeira: number; competencia: string }[]
+  >('/api/fechamentos-mensais/')
+  const mesDeHoje = hoje().slice(0, 7)
+  const fechadas = new Set(
+    fechamentos
+      .filter((f) => f.competencia >= mesDeHoje)
+      .map((f) => f.id_conta_financeira),
+  )
+  const naLista = await lista
+    .locator('option')
+    .evaluateAll((opcoes) => opcoes.map((o) => (o as HTMLOptionElement).value))
+  const fechadasNoPlano = new Set(
+    contas
+      .filter((c) => fechadas.has(c.id_conta_financeira))
+      .map((c) => c.id_conta),
+  )
+  const aberta = contas.find(
+    (c) =>
+      !fechadasNoPlano.has(c.id_conta) && naLista.includes(String(c.id_conta)),
+  )
+  expect(
+    aberta,
+    `há uma conta do banco ou do caixa com ${mesDeHoje} ainda aberto`,
+  ).toBeDefined()
+  await lista.selectOption(String(aberta!.id_conta))
+  return (await lista.locator('option:checked').textContent())!.trim()
+}
+
 // ------------------------------------------------------------------------------------------------ 1. a entrada que já entrou
 test('a entrada que já entrou: lançada e baixada de uma vez, numa tela só; a página do título mostra a origem e a baixa', async ({
   page,
 }, info) => {
   const vigia = vigiar(page)
   await entrar(page, 'tesoureiro')
-  await page.goto('/financeiro/entradas')
+  const autorizacao = await autorizacaoDaSessao(page, '/financeiro/entradas')
   await expect(
     page.getByRole('heading', { name: 'Entradas', level: 1 }),
   ).toBeVisible()
@@ -201,7 +266,7 @@ test('a entrada que já entrou: lançada e baixada de uma vez, numa tela só; a 
   await expect(form.getByText('Escolha a conta que recebeu.')).toBeVisible()
   expect(envios(), 'a recusa da tela não chega ao servidor').toBe(0)
   await form.locator('#novo-forma').selectOption('Pix')
-  await escolherOPrimeiro(form.locator('#novo-contrapartida'))
+  await escolherContaAberta(form.locator('#novo-contrapartida'), autorizacao)
   await semViolacoesDoAxe(page, 'novo título: entrada já recebida')
   await ver(page, info, 'novo titulo: entrada ja recebida preenchida')
 
@@ -254,6 +319,12 @@ test('a entrada que já entrou: lançada e baixada de uma vez, numa tela só; a 
     reais(ENTRADA.valor),
   )
   await expect(dado(titulo, 'Saldo')).toContainText(reais('0,00'))
+  await conferirQuemLancou(titulo)
+  await expect(historico(titulo)).toHaveCount(2)
+  await expect(historico(titulo).nth(0)).toContainText(/Lançado por .+, /)
+  await expect(historico(titulo).nth(1)).toContainText(
+    /Baixa de R\$\s87,65 \(Pix\) por .+, /,
+  )
   const baixas = titulo.getByRole('region', { name: 'Baixas' })
   await expect(baixas.getByRole('listitem')).toHaveCount(1)
   await expect(baixas.getByRole('listitem')).toContainText('Pix')
@@ -342,7 +413,54 @@ test('a saída em aberto: o novo título, a baixa pela janela recusada sem o com
   await expect(
     titulo.getByRole('button', { name: 'Dar baixa', exact: true }),
   ).toBeVisible()
+  await conferirQuemLancou(titulo)
   await ver(page, info, 'pagina do titulo: saida em aberto')
+
+  // a nota fiscal que chegou depois: escolhida, conferida e guardada na página do título, uma vez só
+  await expect(titulo.getByText('Ainda não anexada')).toBeVisible()
+  await titulo.getByLabel('Nota fiscal', { exact: true }).setInputFiles({
+    name: 'nota-fiscal-do-robo.pdf',
+    mimeType: 'application/pdf',
+    buffer: pdfComTexto(['Nota fiscal de teste do robo', `Rodada ${S}`]),
+  })
+  const rotaDaNota = `/api/titulos/${id_titulo}/nota-fiscal`
+  const notas = contarEnvios(page, rotaDaNota)
+  await expect(
+    titulo.getByText('Nota fiscal: arquivo escolhido.'),
+  ).toBeVisible()
+  expect(notas(), 'escolher o arquivo ainda não guarda a nota').toBe(0)
+  await ver(page, info, 'pagina do titulo: a nota escolhida, ainda por guardar')
+  const [notaGuardada] = await Promise.all([
+    page.waitForResponse(
+      (r) =>
+        r.request().method() === 'POST' &&
+        new URL(r.url()).pathname === rotaDaNota,
+    ),
+    titulo.getByRole('button', { name: 'Guardar a nota fiscal' }).click(),
+  ])
+  expect(notaGuardada.status(), await notaGuardada.text()).toBe(200)
+  await expect(titulo.getByText('Nota fiscal anexada').first()).toBeVisible()
+  await expect(
+    titulo.getByRole('link', { name: 'Ver nota fiscal' }),
+  ).toBeVisible()
+  await expect(
+    titulo.getByLabel('Nota fiscal', { exact: true }),
+    'a nota guardada não se troca por aqui',
+  ).toHaveCount(0)
+  await expect(
+    historico(titulo).filter({ hasText: 'Nota fiscal anexada por ' }),
+  ).toHaveCount(1)
+  await semViolacoesDoAxe(page, 'página do título (com a nota fiscal)')
+  await ver(page, info, 'pagina do titulo: a nota fiscal guardada')
+  // e o servidor recusa outra nota mandada direto (a regra não mora só na tela)
+  const outraNota = await page.request.post(`${API_HML}${rotaDaNota}`, {
+    headers: { Authorization: autorizacao },
+    data: { nota_fiscal: '/uploads/comprovantes/outra-nota-do-robo.pdf' },
+  })
+  expect(outraNota.status(), await outraNota.text()).toBe(409)
+  expect(((await outraNota.json()) as { detail: string }).detail).toBe(
+    'Este título já tem a nota fiscal.',
+  )
 
   // a baixa pela janela, a partir da lista das Saídas
   const linha = await procurarTitulo(
@@ -360,7 +478,7 @@ test('a saída em aberto: o novo título, a baixa pela janela recusada sem o com
   await expect(janela.getByText('Comprovante *', { exact: true })).toBeVisible()
   await janela.getByLabel('Forma de pagamento *').selectOption('Pix')
   const conta = janela.getByLabel('De onde saiu o dinheiro *')
-  await escolherOPrimeiro(conta)
+  await escolherContaAberta(conta, autorizacao)
   const idConta = Number(await conta.inputValue())
 
   // sem o comprovante: a janela recusa e nada chega ao servidor
@@ -429,6 +547,11 @@ test('a saída em aberto: o novo título, a baixa pela janela recusada sem o com
   await expect(dado(titulo, 'Saldo')).toContainText(reais('0,00'))
   const baixas = titulo.getByRole('region', { name: 'Baixas' })
   await expect(baixas.getByRole('listitem')).toHaveCount(1)
+  await expect(
+    historico(titulo).filter({
+      hasText: /^.+Baixa de R\$\s45,67 \(Pix\) por /,
+    }),
+  ).toHaveCount(1)
   await expect(baixas.getByRole('listitem')).toContainText('Saiu de')
   await expect(baixas.getByRole('listitem')).toContainText(reais(SAIDA.valor))
   await expect(
@@ -445,6 +568,7 @@ test('a janela da baixa de uma entrada de associado: Pix e "Usar crédito", sem 
 }, info) => {
   const vigia = vigiar(page)
   await entrar(page, 'tesoureiro')
+  const autorizacao = await autorizacaoDaSessao(page, '/financeiro/entradas')
   // a conta de adiantamento (Passivo) da rodada, onde a sobra fica guardada
   const adiantamento = `Adiantamento do robô ${S}`
   const conta = await pedirDireto(page, '/plano-contas/', {
@@ -472,7 +596,10 @@ test('a janela da baixa de uma entrada de associado: Pix e "Usar crédito", sem 
   )
   await preencherJanelaDaBaixa(primeira, {
     valor: '40,00',
-    conta: ' — ', // a primeira conta de banco ou caixa
+    conta: await escolherContaAberta(
+      primeira.getByLabel('Conta que recebeu *'),
+      autorizacao,
+    ),
     adiantamento,
   })
   const aMais = await confirmarBaixa(primeira)
@@ -538,6 +665,20 @@ test.describe('no celular', () => {
   }, info) => {
     const vigia = vigiar(page)
     await entrar(page, 'tesoureiro')
+    const autorizacao = await autorizacaoDaSessao(page, '/financeiro/entradas')
+    // na lista, "Procurar e filtrar" fica no começo da tela, antes dos títulos
+    const procurar = page.getByText('Procurar e filtrar', { exact: true })
+    await expect(procurar).toBeVisible()
+    const alturaDe = async (onde: Locator) => (await onde.boundingBox())!.y
+    expect(
+      await alturaDe(procurar),
+      '"Procurar e filtrar" vem antes do primeiro título',
+    ).toBeLessThan(
+      await alturaDe(
+        page.locator('ul[aria-label="Títulos do mês"] > li').first(),
+      ),
+    )
+    await ver(page, info, 'celular: a lista das entradas, com o filtro no alto')
     await page.goto('/financeiro/titulos/novo?tipo=entrada')
     const form = page.getByRole('main').locator('form')
     const passo = (texto: string) =>
@@ -603,7 +744,10 @@ test.describe('no celular', () => {
       NO_CELULAR.valor,
     )
     await baixa.getByLabel('Forma de pagamento *').selectOption('Pix')
-    await escolherOPrimeiro(baixa.getByLabel('Conta que recebeu *'))
+    await escolherContaAberta(
+      baixa.getByLabel('Conta que recebeu *'),
+      autorizacao,
+    )
     await semRolagemLateral(page, 'tela da baixa no celular')
     await semViolacoesDoAxe(page, 'tela da baixa no celular')
     await ver(page, info, 'celular: tela da baixa preenchida')
@@ -679,6 +823,12 @@ test('a Auditoria (o Presidente): a entrada registrada, as baixas e os títulos 
     await expect(baixa).toContainText('Pagamento de título registrado')
   }
   await ver(page, info, 'auditoria: as baixas', { paginaInteira: false })
+  const nota = await naAuditoria(
+    'titulos_financeiros',
+    'ANEXAR_NOTA_FISCAL',
+    criados.saida,
+  )
+  await expect(nota).toContainText('Nota fiscal anexada')
   for (const id of [criados.saida, criados.noCelular])
     await naAuditoria('titulos_financeiros', 'CREATE', id)
   await ver(page, info, 'auditoria: os titulos novos', { paginaInteira: false })
