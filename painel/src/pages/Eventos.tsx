@@ -10,6 +10,7 @@ import {
   SeloDoStatusDoEvento,
   StatusDoEvento,
 } from '@/components/eventos/StatusDoEvento'
+import { CancelamentoDaAsaf } from '@/components/feedback/CancelamentoDaAsaf'
 import { ErroCampo, FormShell } from '@/components/forms/FormShell'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { InscreverAssociadoNoEvento } from '@/components/eventos/InscreverAssociadoNoEvento'
@@ -755,11 +756,18 @@ function LinhaInscrito({
   // se a pessoa já pagou, cancelar pede a devolução ao Financeiro: o servidor diz quanto
   const [aviso, setAviso] = useState<string | null>(null)
 
+  const [cancelandoPelaAsaf, setCancelandoPelaAsaf] = useState(false)
+
   const alterarStatus = useMutation({
-    mutationFn: (status: string) =>
-      status === CANCELADO_PELA_ASAF
-        ? atualizarStatusInscricao(inscrito.id_inscricao, 'Cancelado', true)
-        : atualizarStatusInscricao(inscrito.id_inscricao, status),
+    mutationFn: (v: { status: string; motivoDaAsaf?: string }) =>
+      v.motivoDaAsaf === undefined
+        ? atualizarStatusInscricao(inscrito.id_inscricao, v.status)
+        : atualizarStatusInscricao(
+            inscrito.id_inscricao,
+            v.status,
+            v.motivoDaAsaf,
+          ),
+    onSettled: () => setCancelandoPelaAsaf(false),
     onSuccess: (r) => {
       onErro(null)
       setAviso(r.aviso ?? null)
@@ -798,7 +806,10 @@ function LinhaInscrito({
             value=""
             disabled={alterarStatus.isPending}
             onChange={(e) => {
-              if (e.target.value) alterarStatus.mutate(e.target.value)
+              if (e.target.value === CANCELADO_PELA_ASAF)
+                setCancelandoPelaAsaf(true)
+              else if (e.target.value)
+                alterarStatus.mutate({ status: e.target.value })
               e.target.value = ''
             }}
             className="h-8 rounded-md border border-input bg-background px-2 text-xs"
@@ -814,6 +825,17 @@ function LinhaInscrito({
           <span className="text-xs text-muted-foreground">(final)</span>
         )}
       </div>
+      {cancelandoPelaAsaf && (
+        <CancelamentoDaAsaf
+          titulo="A ASAF está cancelando esta inscrição?"
+          descricao={`Use quando quem desiste é a ASAF, e não ${inscrito.nome_pessoa ?? 'a pessoa inscrita'}: ela recebe de volta tudo o que já pagou, sem a regra do prazo, e o que faltava deixa de ser cobrado.`}
+          carregando={alterarStatus.isPending}
+          onFechar={() => setCancelandoPelaAsaf(false)}
+          onConfirmar={(motivo) =>
+            alterarStatus.mutate({ status: 'Cancelado', motivoDaAsaf: motivo })
+          }
+        />
+      )}
     </div>
   )
 }

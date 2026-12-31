@@ -9,7 +9,7 @@ import { Link, useSearchParams } from 'react-router'
 import { z } from 'zod'
 
 import { Paginador } from '@/components/data/Paginador'
-import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
+import { CancelamentoDaAsaf } from '@/components/feedback/CancelamentoDaAsaf'
 import { ErroCampo, FormShell } from '@/components/forms/FormShell'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Abas } from '@/components/ui/abas'
@@ -952,22 +952,14 @@ function SecaoReservas({ espaco }: { espaco: Espaco }) {
         aoMudar={setPaginaReservas}
       />
       {canceladaPelaAsaf !== null && (
-        <ConfirmDialog
-          aberto
-          onAbertoChange={(aberto) => {
-            if (!aberto) setCanceladaPelaAsaf(null)
-          }}
+        <CancelamentoDaAsaf
           titulo="A ASAF está cancelando esta reserva?"
           descricao="Use quando quem desiste é a ASAF, e não quem reservou: a pessoa recebe de volta tudo o que já pagou, não paga taxa, e o que faltava deixa de ser cobrado."
-          rotuloConfirmar="Cancelar e devolver tudo"
-          onConfirmar={() =>
-            cancelar.mutate({
-              id: canceladaPelaAsaf,
-              motivo: 'Cancelada pela ASAF.',
-              pelaAsaf: true,
-            })
-          }
           carregando={cancelar.isPending}
+          onFechar={() => setCanceladaPelaAsaf(null)}
+          onConfirmar={(motivo) =>
+            cancelar.mutate({ id: canceladaPelaAsaf, motivo, pelaAsaf: true })
+          }
         />
       )}
     </div>

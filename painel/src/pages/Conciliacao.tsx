@@ -10,6 +10,7 @@ import {
   importarExtratoConciliacao,
   listarContasFinanceiras,
   listarFechamentosMensais,
+  prazoDoFechamento,
   type SugestaoConciliacao,
 } from '@/lib/api'
 import { mesDeHoje, somarMeses } from '@/lib/meses'
@@ -29,11 +30,19 @@ function formatarReais(valor: number): string {
 // v3.7 (FASE 3) - fechamento mensal com conciliação obrigatória: o backend recusa (400) fechar o
 // mês se o saldo do sistema não bater com o saldo do extrato informado - divergência aberta
 // bloqueia sempre, nunca existe "forçar fechamento mesmo assim". Fechado o mês, a conta não recebe mais lançamento até ele: por isso a tela
-// propõe o último mês encerrado, e o que ainda não acabou o servidor recusa (decisão do Presidente, 30/12/2026).
+// propõe o último mês encerrado e diz a partir de que dia ele fecha; antes disso o servidor recusa (decisão do Presidente, 30/12/2026).
 type FecharMes = z.infer<typeof fecharMesSchema>
+
+function mesPorExtenso(competencia: string): string {
+  return `${competencia.slice(5)}/${competencia.slice(0, 4)}`
+}
 
 function SecaoFechamentoMensal() {
   const queryClient = useQueryClient()
+  const { data: prazo } = useQuery({
+    queryKey: ['prazo-do-fechamento'],
+    queryFn: prazoDoFechamento,
+  })
   const { data: contas } = useQuery({
     queryKey: ['contas-financeiras'],
     queryFn: listarContasFinanceiras,
@@ -54,10 +63,17 @@ function SecaoFechamentoMensal() {
       <h2 className="mb-2 font-semibold">Fechamento mensal</h2>
       <p className="mb-4 text-sm text-muted-foreground">
         Informe o saldo do extrato bancário do mês - se não bater com o saldo
-        calculado pelo sistema, o fechamento é recusado. O mês só se fecha
-        depois de acabar e, fechado, a conta não recebe mais lançamento com data
-        até o fim dele.
+        calculado pelo sistema, o fechamento é recusado. O mês fechado não abre
+        de novo: a conta não recebe mais lançamento com data até o fim dele.
       </p>
+      {prazo && (
+        <p className="mb-4 text-sm">
+          O mês só se fecha a partir do dia {prazo.dia} do mês seguinte, para
+          dar tempo às notas atrasadas:{' '}
+          {mesPorExtenso(somarMeses(mesDeHoje(), -1))} fecha a partir de{' '}
+          {String(prazo.dia).padStart(2, '0')}/{mesPorExtenso(mesDeHoje())}.
+        </p>
+      )}
       <FormShell<FecharMes>
         schema={fecharMesSchema}
         defaultValues={{

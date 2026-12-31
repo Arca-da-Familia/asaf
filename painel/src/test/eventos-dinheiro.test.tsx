@@ -60,6 +60,11 @@ beforeEach(() => {
 const AVISO =
   'Devolução de R$ 80,00 pedida: o Financeiro foi avisado e confirma ao registrar o pagamento.'
 
+const foiCancelado = () =>
+  waitFor(() =>
+    expect(api.atualizarStatusInscricao).toHaveBeenCalledWith(7, 'Cancelado'),
+  )
+
 async function cancelarInscrito(opcao = 'Cancelado') {
   const user = userEvent.setup()
   renderizar(<EventosPage />, '/eventos?evento=1&aba=inscritos')
@@ -68,13 +73,7 @@ async function cancelarInscrito(opcao = 'Cancelado') {
     .getAllByRole('combobox')
     .find((c) => c.textContent?.includes('Mudar a situação…'))
   await user.selectOptions(situacao!, opcao)
-  await waitFor(() =>
-    expect(api.atualizarStatusInscricao).toHaveBeenCalledWith(
-      7,
-      'Cancelado',
-      ...(opcao === 'Cancelado' ? [] : [true]),
-    ),
-  )
+  return user
 }
 
 describe('o que a tela diz sobre o dinheiro do evento', () => {
@@ -85,16 +84,44 @@ describe('o que a tela diz sobre o dinheiro do evento', () => {
       aviso: AVISO,
     })
     await cancelarInscrito()
+    await foiCancelado()
     expect(await screen.findByText(AVISO)).toHaveAttribute('role', 'status')
   })
 
-  it('foi a ASAF que cancelou: o servidor recebe a marca para devolver tudo', async () => {
+  it('foi a ASAF que cancelou: a tela confirma, pede o motivo e só então manda', async () => {
     api.atualizarStatusInscricao.mockResolvedValue({
       mensagem: 'Status atualizado.',
       status: 'Cancelado',
       aviso: AVISO,
     })
-    await cancelarInscrito('Cancelado pela ASAF (devolve tudo)')
+    const user = await cancelarInscrito('Cancelado pela ASAF (devolve tudo)')
+    const janela = await screen.findByRole('alertdialog')
+    expect(janela).toHaveTextContent('Pessoa Inventada')
+    expect(janela).toHaveTextContent('recebe de volta tudo o que já pagou')
+    const confirmar = screen.getByRole('button', {
+      name: 'Cancelar e devolver tudo',
+    })
+    await user.click(confirmar)
+    expect(await screen.findByText(/Diga o motivo/)).toBeInTheDocument()
+    expect(api.atualizarStatusInscricao).not.toHaveBeenCalled()
+    await user.type(screen.getByLabelText('Motivo'), 'A sala alagou')
+    await user.click(confirmar)
+    await waitFor(() =>
+      expect(api.atualizarStatusInscricao).toHaveBeenCalledWith(
+        7,
+        'Cancelado',
+        'A sala alagou',
+      ),
+    )
+    expect(await screen.findByText(AVISO)).toBeInTheDocument()
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  it('voltar atrás na pergunta não cancela nada', async () => {
+    const user = await cancelarInscrito('Cancelado pela ASAF (devolve tudo)')
+    await user.click(await screen.findByRole('button', { name: 'Voltar' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(api.atualizarStatusInscricao).not.toHaveBeenCalled()
   })
 
   it('cancelar quem não pagou não mostra aviso nenhum', async () => {
@@ -104,6 +131,7 @@ describe('o que a tela diz sobre o dinheiro do evento', () => {
       aviso: null,
     })
     await cancelarInscrito()
+    await foiCancelado()
     expect(screen.queryByText(/já pagou/)).not.toBeInTheDocument()
   })
 
