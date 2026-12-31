@@ -3404,7 +3404,9 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
   const BANCO = `Banco da conciliação de teste do robô ${ETIQUETA}`
   const vencimento = diaEmBelem(2)
   const competenciaAtual = competenciaDaqui(0)
-  const competenciaEncerrada = competenciaDaqui(-1)
+  const mesPassado = competenciaDaqui(-1)
+  // o mês passado só fecha a partir do dia combinado deste mês; o anterior a ele já fecha em qualquer dia
+  const competenciaEncerrada = competenciaDaqui(-2)
   let conta: Conta | undefined
   let idContaFinanceira = 0
   let idTitulo = 0
@@ -3653,7 +3655,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     expect(vigia.problemas()).toEqual([])
   })
 
-  test('a baixa que o extrato sugere, na conta de banco do teste, com competência no 1º dia do mês passado: o saldo da Conta Financeira passa a R$ 321,09 e o razão mostra a competência', async ({
+  test('a baixa que o extrato sugere, na conta de banco do teste, com competência no 1º dia de um mês que já pode ser fechado: o saldo da Conta Financeira passa a R$ 321,09 e o razão mostra a competência', async ({
     page,
   }, info) => {
     test.setTimeout(420_000)
@@ -3731,8 +3733,12 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const saldoDoExtrato = form.getByPlaceholder('Saldo do extrato (R$)')
     const alerta = (texto: string) =>
       form.getByRole('alert').filter({ hasText: texto })
-    // a tela propõe o último mês encerrado, que é o da baixa deste bloco; o que ainda corre, o servidor recusa
-    await expect(competencia).toHaveValue(competenciaEncerrada)
+    // a tela propõe o último mês encerrado e diz a partir de quando ele fecha; o que ainda corre, o servidor recusa
+    await expect(secao).toContainText(
+      /O mês só se fecha a partir do dia \d+ do mês seguinte/,
+    )
+    await expect(competencia).toHaveValue(mesPassado)
+    await competencia.fill(competenciaEncerrada)
 
     // recusa 1: sem conta financeira; recusa 2: competência fora do formato
     await fechar.click()
