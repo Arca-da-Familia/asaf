@@ -139,7 +139,8 @@ def test_com_o_credito_ja_usado_o_estorno_e_recusado_ate_desfazer_o_uso(client, 
 
 
 # ------------------------------------------------------------------ título renegociado ou cancelado
-def test_titulo_renegociado_recusa_o_estorno_e_a_divida_nao_e_cobrada_duas_vezes(client, auth_headers, db, cenario):
+def test_21_baixa_errada_de_divida_renegociada_volta_como_mais_uma_parcela_do_acordo(client, auth_headers, db, cenario):
+    """Decisão do Presidente (30/12/2026): pode ser desfeita, com motivo; o que ela tinha quitado volta a ser devido uma vez só."""
     id_titulo = _lancar(client, auth_headers, cenario, 300)
     parcial = _baixar(client, auth_headers, cenario, id_titulo, 100)
     r = client.post("/api/negociacoes-divida/", json={
@@ -147,13 +148,19 @@ def test_titulo_renegociado_recusa_o_estorno_e_a_divida_nao_e_cobrada_duas_vezes
     }, headers=auth_headers)
     assert r.status_code == 200, r.text
 
-    recusa = _estornar(client, auth_headers, parcial["id_lancamento"], esperado=409)["detail"]
-    assert "renegociado" in recusa and "parcelas" in recusa
+    acordo = r.json()["id_negociacao"]
+    sem_motivo = client.post(f"/api/lancamentos/{parcial['id_lancamento']}/estornar", json={"motivo": " "}, headers=auth_headers)
+    assert sem_motivo.status_code in (400, 422)
 
-    assert _titulo(db, id_titulo) == ("Renegociado", 200)
-    assert db.query(LancamentoContabil.estornado).filter(LancamentoContabil.id_lancamento == parcial["id_lancamento"]).scalar() is False
-    em_aberto = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_associado == cenario["associado"], TituloFinanceiro.status == "Pendente").all()
-    assert sum(t.saldo_devedor for t in em_aberto) == 200
+    _estornar(client, auth_headers, parcial["id_lancamento"])
+    assert _titulo(db, id_titulo) == ("Renegociado", 300)
+    assert db.query(LancamentoContabil.estornado).filter(LancamentoContabil.id_lancamento == parcial["id_lancamento"]).scalar() is True
+    parcelas = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_negociacao_parcela == acordo).order_by(TituloFinanceiro.id_titulo).all()
+    assert [(p.status, p.valor_original, p.saldo_devedor) for p in parcelas] == [("Pendente", 100, 100)] * 3
+    assert (parcelas[-1].data_vencimento.date() - contabilidade.data_de_competencia(db).date()).days == 10
+    lista = client.get("/api/negociacoes-divida/", headers=auth_headers).json()
+    assert [float(n["valor_total"]) for n in lista if n["id_negociacao"] == acordo] == [300]
+    _razao_fecha(db)
 
 
 def test_titulo_cancelado_continua_cancelado_depois_do_estorno(client, auth_headers, db, cenario):

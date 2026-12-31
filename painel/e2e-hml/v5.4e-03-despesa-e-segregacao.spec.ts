@@ -2915,7 +2915,7 @@ test('Formulários de despesa: cada campo tem nome acessível (inventário de fo
 
   await abrirTela(page, '/financeiro/fornecedores', 'Fornecedores')
   await page.getByRole('button', { name: 'Novo fornecedor' }).click()
-  await expect(page.getByPlaceholder('CNPJ')).toBeVisible()
+  await expect(page.getByPlaceholder('CNPJ', { exact: true })).toBeVisible()
   await inventario('fornecedores-novo')
   await page.getByRole('button', { name: 'Cancelar' }).first().click()
   await page

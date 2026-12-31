@@ -234,7 +234,7 @@ def test_t5_a_familia_sem_ninguem_cobrado_e_acusada_ate_o_dependente_ser_isento_
     _criar_plano(client, auth_headers, receita, categoria=categoria, valor_inicial=90, cobranca_por_nucleo_familiar=True)
     titular, dependente = [_associado(client, auth_headers, categoria) for _ in range(2)]
     pessoa = {a.id_associado: a.id_pessoa for a in db.query(Associado).filter(Associado.categoria == categoria).all()}
-    r = client.post(f"/api/pessoas/{pessoa[titular]}/dependentes", json={"id_pessoa_vinculada": pessoa[dependente], "grau_parentesco": "CONJUGE"}, headers=auth_headers)
+    r = client.post(f"/api/pessoas/{pessoa[titular]}/dependentes", json={"id_pessoa_vinculada": pessoa[dependente], "grau_parentesco": "FILHO_A"}, headers=auth_headers)
     assert r.status_code == 200, r.text
     _isentar(client, auth_headers, titular)
     _na_rotina(db, titular, dependente)
@@ -545,13 +545,13 @@ def test_c4_familia_em_que_ninguem_foi_cobrado_vira_aviso_com_a_lista(client, au
     receita = _criar_conta(client, auth_headers, "3.2.9687", "Mensalidade por família 87", tipo="Receita")
     categoria = f"CategoriaCorrecao{receita}"
     _criar_plano(client, auth_headers, receita, categoria=categoria, valor_inicial=90, cobranca_por_nucleo_familiar=True)
-    casal = [_associado(client, auth_headers, categoria) for _ in range(2)]
+    irmaos = [_associado(client, auth_headers, categoria) for _ in range(2)]
     isento, filho_do_isento, neto_do_isento = [_associado(client, auth_headers, categoria) for _ in range(3)]
     titular, dependente, neto = [_associado(client, auth_headers, categoria) for _ in range(3)]
     pessoa = {a.id_associado: a.id_pessoa for a in db.query(Associado).filter(Associado.categoria == categoria).all()}
     db.rollback()
-    for quem, vinculado in (casal, casal[::-1], (isento, filho_do_isento), (filho_do_isento, neto_do_isento), (titular, dependente), (dependente, neto)):
-        r = client.post(f"/api/pessoas/{pessoa[quem]}/dependentes", json={"id_pessoa_vinculada": pessoa[vinculado], "grau_parentesco": "CONJUGE"}, headers=auth_headers)
+    for quem, vinculado in (irmaos, irmaos[::-1], (isento, filho_do_isento), (filho_do_isento, neto_do_isento), (titular, dependente), (dependente, neto)):
+        r = client.post(f"/api/pessoas/{pessoa[quem]}/dependentes", json={"id_pessoa_vinculada": pessoa[vinculado], "grau_parentesco": "IRMAO_A"}, headers=auth_headers)
         assert r.status_code == 200, r.text
     r = client.post("/api/isencoes-contribuicao/", json={
         "id_associado": isento, "motivo": "Isenção de teste", "percentual_desconto": 100, "data_inicio": "2076-01-01T00:00:00",
@@ -561,7 +561,7 @@ def test_c4_familia_em_que_ninguem_foi_cobrado_vira_aviso_com_a_lista(client, au
     for confirmar in (False, True, True):  # a prévia, a geração e a geração repetida (o titular já cobrado conta como cobrado)
         resultado = _gerar(client, auth_headers, "2076-01", confirmar=confirmar)
         da_categoria = {a["id_associado"] for a in resultado["associados_sem_plano"] if a["categoria"] == categoria}
-        assert da_categoria == {*casal, filho_do_isento, neto_do_isento}
+        assert da_categoria == {*irmaos, filho_do_isento, neto_do_isento}
         assert [a for a in resultado["avisos"] if "ninguém da família foi cobrado em 01/2076" in a]
     assert [len(_titulos(db, a)) for a in (titular, dependente, neto)] == [1, 0, 0]
 
@@ -653,3 +653,92 @@ def test_c5_na_juncao_de_cadastros_a_parcela_nao_e_outra_mensalidade(client, aut
     db.expire_all()
     status = {t.id_titulo: t.status for t in db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo.in_([original, repetida, *parcelas]))}
     assert status == {original: "Renegociado", repetida: "Cancelado", **{p: "Pendente" for p in parcelas}}
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# 12 (decisão do Presidente, 30/12/2026) - a cobrança gerada depois do dia do plano vence 10 dias depois de gerada
+# ---------------------------------------------------------------------------------------------------------------------------------------
+@pytest.fixture()
+def hoje_e(monkeypatch):
+    """O dia de hoje da associação passa a ser o que o teste disser (meio-dia em Belém)."""
+    def mudar(ano, mes, dia):
+        class Parado(datetime):
+            @classmethod
+            def utcnow(cls):
+                return cls(ano, mes, dia, 15, 0)
+
+        monkeypatch.setattr(contabilidade, "datetime", Parado)
+    return mudar
+
+
+def test_12_gerada_depois_do_dia_do_plano_a_cobranca_vence_10_dias_depois(client, auth_headers, db, hoje_e):
+    cenario = _mensal_e_semestral(client, auth_headers, "66")
+    _campanha(client, auth_headers, cenario["passivo"])
+    mensal, semestral, antecipado = (_associado(client, auth_headers, cenario["categoria"], forma) for forma in ("Mensal", "Semestral", "Mensal"))
+
+    hoje_e(2070, 7, 10)  # no próprio dia do plano ainda não há atraso
+    assert _do(_gerar(client, auth_headers, "2070-07", confirmar=False), mensal)[0]["data_vencimento"][:10] == "2070-07-10"
+    hoje_e(2070, 7, 25)
+    r = client.post(ROTA_BLOCO, json={"id_associado": antecipado, "id_plano_contribuicao": cenario["id_mensal"], "competencia_inicio": "2070-07"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    previa, gerada = (_gerar(client, auth_headers, "2070-07", confirmar=confirmar) for confirmar in (False, True))
+    for associado in (mensal, semestral):
+        assert _do(previa, associado)[0]["data_vencimento"][:10] == _do(gerada, associado)[0]["data_vencimento"][:10] == "2070-08-04", "a prévia já mostra a data"
+    assert [t.data_vencimento.date() for a in (mensal, semestral, antecipado) for t in _titulos(db, a)] == [date(2070, 8, 4)] * 3
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# 16 (Presidente, 30/12/2026) - a isenção no meio do semestre vale dali em diante, sem mexer no que já venceu
+# ---------------------------------------------------------------------------------------------------------------------------------------
+def _isencao(client, auth_headers, id_associado, inicio, fim=None, percentual=100, esperado=200):
+    r = client.post("/api/isencoes-contribuicao/", json={
+        "id_associado": id_associado, "motivo": "Isenção de teste", "percentual_desconto": percentual, "data_inicio": inicio, "data_fim": fim,
+    }, headers=auth_headers)
+    assert r.status_code == esperado, r.text
+
+
+def _valores(db, id_associado):
+    return [(t.competencia, t.status, t.valor_original, t.saldo_devedor) for t in _titulos(db, id_associado)]
+
+
+def test_16_o_semestre_cobra_so_os_meses_sem_isencao(client, auth_headers, db):
+    cenario = _mensal_e_semestral(client, auth_headers, "671")  # 540 por semestre, 90 por mês
+    ate_marco, de_abril, metade, isento_no_comeco = [_associado(client, auth_headers, cenario["categoria"], "Semestral") for _ in range(4)]
+    _isencao(client, auth_headers, ate_marco, "2069-02-01T00:00:00", "2069-03-31T00:00:00")
+    _isencao(client, auth_headers, de_abril, "2069-04-01T00:00:00")
+    _isencao(client, auth_headers, metade, "2069-04-01T00:00:00", percentual=50)
+    _isencao(client, auth_headers, isento_no_comeco, "2069-01-01T00:00:00", "2069-03-31T00:00:00")
+    _gerar(client, auth_headers, "2069-01")
+    assert [_valores(db, a) for a in (ate_marco, de_abril, metade, isento_no_comeco)] == [
+        [("2069-01", "Pendente", 360, 360)], [("2069-01", "Pendente", 270, 270)], [("2069-01", "Pendente", 405, 405)], [],
+    ]
+    _gerar(client, auth_headers, "2069-04")  # acabou a isenção: paga o resto do semestre
+    assert _valores(db, isento_no_comeco) == [("2069-04", "Pendente", 270, 270)]
+
+
+def test_16_a_isencao_registrada_depois_da_cobranca_vale_no_que_ainda_nao_venceu(client, auth_headers, db, hoje_e):
+    cenario = _mensal_e_semestral(client, auth_headers, "672")
+    semestral, vencido, por_mes, em_parte = [
+        _associado(client, auth_headers, cenario["categoria"], forma) for forma in ("Semestral", "Semestral", "Mensal", "Semestral")
+    ]
+    hoje_e(2069, 1, 2)
+    _gerar(client, auth_headers, "2069-01")
+    cheios = {a: _valores(db, a) for a in (semestral, vencido, por_mes)}
+    titulo = _titulos(db, em_parte)[0]
+    db.query(type(titulo)).filter_by(id_titulo=titulo.id_titulo).update({"saldo_devedor": 140})  # já pagou 400 dos 540
+    db.commit()
+
+    hoje_e(2069, 1, 5)
+    _isencao(client, auth_headers, semestral, "2069-04-01T00:00:00")
+    _isencao(client, auth_headers, em_parte, "2069-04-01T00:00:00")
+    _isencao(client, auth_headers, por_mes, "2069-01-05T00:00:00")
+    assert _valores(db, semestral) == [("2069-01", "Pendente", 270, 270)]
+    assert _valores(db, em_parte) == [("2069-01", "Pago", 400, 0)]  # o que já entrou fica
+    assert [v[:2] for v in _valores(db, por_mes)] == [("2069-01", "Cancelado")]
+    _gerar(client, auth_headers, "2069-01")
+    assert [v[:2] for v in _valores(db, por_mes)] == [("2069-01", "Cancelado")]  # isento: não volta a ser cobrado
+    assert _contar_auditoria(db, "AJUSTE_POR_ISENCAO", '"valor_original": "270.00"') == 1
+
+    hoje_e(2069, 3, 20)  # o do semestre venceu em janeiro
+    _isencao(client, auth_headers, vencido, "2069-04-01T00:00:00")
+    assert _valores(db, vencido) == cheios[vencido]

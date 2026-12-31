@@ -957,6 +957,7 @@ export type LinhaImportacao = {
   email_contato?: string
   telefone_whatsapp?: string
   data_nascimento?: string
+  data_admissao?: string
   categoria?: string
   resolucao: 'nova' | 'ignorar'
 }
@@ -966,10 +967,14 @@ export type VeredictoDuplicidade = {
   tipo: 'cpf_exato' | 'nome_e_nascimento' | null
   id_associado: number | null
   nome_encontrado: string | null
+  /** O que a gravação recusaria nesta linha. */
+  erro: string | null
+  /** O contato que não vale: a pessoa entra sem ele. */
+  descartados: ('email_contato' | 'telefone_whatsapp')[]
 }
 
 export function verificarDuplicidade(
-  linhas: { nome_completo: string; cpf: string; data_nascimento?: string }[],
+  linhas: Omit<LinhaImportacao, 'categoria' | 'resolucao'>[],
 ): Promise<{ resultados: VeredictoDuplicidade[] }> {
   return apiFetch('/api/associados/verificar-duplicidade', {
     method: 'POST',
@@ -1322,6 +1327,7 @@ export type AssociadoMasterCriarInput = {
   cidade: string
   estado: string
   data_nascimento?: string
+  data_admissao?: string // a data de entrada; sem ela, vale o dia do cadastro
   estado_civil?: string
   profissao?: string
   naturalidade?: string
@@ -1363,13 +1369,14 @@ export type AssociadoDetalhe = {
   id_usuario: number | null
   nome_completo: string
   cpf_mascarado: string | null
-  email_contato: string
-  telefone_whatsapp: string
+  email_contato: string | null // quem veio da planilha pode não ter contato
+  telefone_whatsapp: string | null
   categoria: string
   status_arrolamento: string | null
   foto: string | null
   numero_matricula: number | null
   data_nascimento: string | null
+  data_admissao: string | null
   estado_civil: string | null
   profissao: string | null
   naturalidade: string | null
@@ -1388,17 +1395,19 @@ export function obterAssociado(idAssociado: number): Promise<AssociadoDetalhe> {
 }
 
 export type AssociadoAdminUpdateInput = {
+  // contato e endereço: em branco, fica o que já está no cadastro
   nome_completo: string
-  email_contato: string
-  telefone_whatsapp: string
+  email_contato?: string
+  telefone_whatsapp?: string
   categoria: string
-  cep: string
-  logradouro: string
-  numero: string
-  bairro: string
-  cidade: string
-  estado: string
+  cep?: string
+  logradouro?: string
+  numero?: string
+  bairro?: string
+  cidade?: string
+  estado?: string
   data_nascimento?: string
+  data_admissao?: string // a data de entrada; sem ela, fica a que está
   estado_civil?: string
   profissao?: string
   naturalidade?: string
@@ -3089,6 +3098,32 @@ export type ContaFinanceira = {
   numero_conta: string | null
   ativo: boolean
   saldo: number
+  // o lançamento que abriu a conta, enquanto não for estornado
+  saldo_inicial: {
+    valor: number
+    data: string
+    id_lancamento: number
+    numero_sequencial: number
+  } | null
+}
+
+export function lancarSaldoInicial(
+  idContaFinanceira: number,
+  dados: {
+    valor: string
+    data: string
+    id_conta_patrimonio: number
+    origem: string
+  },
+): Promise<{
+  mensagem: string
+  id_lancamento: number
+  numero_sequencial: number
+}> {
+  return apiFetch(
+    `/api/contas-financeiras/${idContaFinanceira}/saldo-inicial`,
+    { method: 'POST', body: JSON.stringify(dados) },
+  )
 }
 
 export function listarContasFinanceiras(): Promise<ContaFinanceira[]> {
@@ -3875,6 +3910,8 @@ export type PrevisaoCobranca = {
   // v3.2.3 - associado já coberto por um título-bloco (pagamento antecipado) nesta competência -
   // geração mensal normal pula, pra nunca cobrar o mesmo mês duas vezes.
   total_cobertos_por_bloco: number
+  // entraram na associação depois do mês gerado
+  total_antes_da_entrada: number
   valor_total: number
   detalhes: {
     id_associado: number
@@ -3887,6 +3924,7 @@ export type PrevisaoCobranca = {
     periodo: string
     meses: number
     meses_do_periodo: number
+    data_vencimento: string
   }[]
   // v9.6a - o que não pôde ser cobrado (sem nome: quem são vai em `associados_sem_plano`)
   avisos: string[]
@@ -3904,6 +3942,11 @@ export type PrevisaoCobranca = {
     valor: number
     id_lancamento: number
   }[]
+}
+
+/** Os meses (AAAA-MM) que dá para cobrar, do início da cobrança ao fim do ano que vem. */
+export function listarMesesDeCobranca(): Promise<{ meses: string[] }> {
+  return apiFetch('/api/contribuicoes/meses-de-cobranca')
 }
 
 export function gerarCobrancas(
@@ -4327,6 +4370,11 @@ export function listarFechamentosMensais(
 ): Promise<FechamentoMensal[]> {
   const query = competencia ? `?competencia=${competencia}` : ''
   return apiFetch(`/api/fechamentos-mensais/${query}`)
+}
+
+// a partir de que dia do mês seguinte um mês pode ser fechado (Regras do sistema)
+export function prazoDoFechamento(): Promise<{ dia: number }> {
+  return apiFetch('/api/fechamentos-mensais/prazo')
 }
 
 export function fecharMes(dados: {
@@ -4970,19 +5018,23 @@ export function recusarReserva(
 // ou fora da janela). O título gerado é "A Pagar" e precisa de baixa manual na tela de Títulos
 // (`/financeiro/titulos`, fluxo `baixarTitulo` já existente) - este endpoint só cria o título,
 // nunca paga sozinho.
+// `pelaAsaf`: foi a ASAF que cancelou, e não quem reservou: volta tudo o que foi pago e não há taxa.
 export function cancelarReserva(
   idReserva: number,
   motivo: string,
+  pelaAsaf = false,
 ): Promise<
   ReservaEspaco & {
     reembolso: { id_titulo: number; valor: number } | null
     // cancelar fora do prazo gera uma taxa (título a receber): quem cancelou precisa ser avisado
     taxa?: { id_titulo: number; valor: number } | null
+    // o que a tesouraria precisa tratar à mão (cobrança negociada junto com outras dívidas)
+    aviso?: string | null
   }
 > {
   return apiFetch(`/api/reservas-espaco/${idReserva}/cancelar`, {
     method: 'POST',
-    body: JSON.stringify({ motivo }),
+    body: JSON.stringify({ motivo, pela_asaf: pelaAsaf }),
   })
 }
 
@@ -5713,10 +5765,16 @@ export function inscreverAssociadoNoEvento(
 export function atualizarStatusInscricao(
   idInscricao: number,
   status: string,
+  // ao cancelar: foi a ASAF que desistiu, por este motivo, e a pessoa recebe tudo de volta
+  motivoDaAsaf?: string,
 ): Promise<{ mensagem: string; status: string; aviso?: string | null }> {
   return apiFetch(`/api/inscricoes/${idInscricao}/status`, {
     method: 'PUT',
-    body: JSON.stringify({ status }),
+    body: JSON.stringify({
+      status,
+      pela_asaf: motivoDaAsaf !== undefined,
+      motivo: motivoDaAsaf,
+    }),
   })
 }
 
@@ -6063,6 +6121,7 @@ export type ElegibilidadePessoa = {
   percentual: number | null
   limite_aplicado: number
   elegivel: boolean
+  pagamento_pendente: boolean
 }
 
 export function listarElegibilidadeEvento(

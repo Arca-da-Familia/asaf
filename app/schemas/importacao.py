@@ -1,15 +1,19 @@
 from datetime import date
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, EmailStr, field_validator
+from pydantic import BaseModel, EmailStr, ValidationError, field_validator, model_validator
 
-from app.validadores import somente_digitos, validar_cpf, validar_data_nascimento_coerente, validar_telefone_br
+from app.validadores import somente_digitos, validar_cpf, validar_data_de_entrada, validar_data_nascimento_coerente, validar_telefone_br
 
 
 class LinhaVerificarDuplicidade(BaseModel):
+    """A linha como veio da planilha: só as datas já chegam lidas. O que há de errado nela sai na resposta (`conferir_linha`), não numa recusa do lote."""
     nome_completo: str
     cpf: str
+    email_contato: Optional[str] = None
+    telefone_whatsapp: Optional[str] = None
     data_nascimento: Optional[date] = None
+    data_admissao: Optional[date] = None
 
 
 class VerificarDuplicidadeRequest(BaseModel):
@@ -24,6 +28,7 @@ class LinhaImportar(BaseModel):
     email_contato: Optional[EmailStr] = None
     telefone_whatsapp: Optional[str] = None
     data_nascimento: Optional[date] = None
+    data_admissao: Optional[date] = None  # a data de entrada; vazia, vale o dia da importação
     categoria: str = "Efetivo"
     resolucao: Literal["nova", "ignorar"] = "nova"
 
@@ -55,6 +60,33 @@ class LinhaImportar(BaseModel):
             raise ValueError("Data de nascimento inválida.")
         return v
 
+    @model_validator(mode="after")
+    def validar_entrada(self):
+        validar_data_de_entrada(self.data_admissao, self.data_nascimento)
+        return self
+
 
 class ImportarLoteRequest(BaseModel):
     linhas: List[LinhaImportar]
+
+
+_CONTATOS = ("email_contato", "telefone_whatsapp")
+
+
+def conferir_linha(linha: LinhaVerificarDuplicidade) -> dict:
+    """O que a importação diria desta linha, pelas mesmas regras: `erro` (ela não entra) ou `descartados` (o e-mail ou o telefone que não vale: a pessoa entra
+    sem ele)."""
+    dados = linha.model_dump()
+    descartados: list[str] = []
+    for _ in range(2):  # sem os contatos ruins, a linha é conferida de novo: as regras que juntam dois campos só rodam quando todos valem
+        try:
+            LinhaImportar(**dados)
+            break
+        except ValidationError as recusa:
+            graves = [e for e in recusa.errors() if not e["loc"] or e["loc"][0] not in _CONTATOS]
+            if graves:
+                return {"erro": graves[0]["msg"].removeprefix("Value error, "), "descartados": []}
+            for contato in {e["loc"][0] for e in recusa.errors()}:
+                dados[contato] = None
+                descartados.append(contato)
+    return {"erro": None, "descartados": sorted(descartados)}

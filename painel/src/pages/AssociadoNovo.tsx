@@ -8,6 +8,8 @@ import { ErroCampo, FormShell } from '@/components/forms/FormShell'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
 import { ApiError, criarAssociadoMaster, listarOpcoesLegado } from '@/lib/api'
+import { hojeParaCampoDeData } from '@/lib/atendimentos'
+import { formatarData } from '@/lib/datas'
 import { useMe } from '@/lib/use-me'
 import { associadoMasterSchema } from '@/lib/schemas'
 import { cn } from '@/lib/utils'
@@ -27,6 +29,7 @@ const PASSOS: { nome: string; campos: Campo[] }[] = [
       'cpf',
       'categoria',
       'data_nascimento',
+      'data_admissao',
       'estado_civil',
       'profissao',
       'naturalidade',
@@ -46,6 +49,7 @@ const ROTULOS: Record<Campo, string> = {
   cpf: 'CPF',
   categoria: 'Categoria',
   data_nascimento: 'Data de nascimento',
+  data_admissao: 'Data de entrada na associação',
   estado_civil: 'Estado civil',
   profissao: 'Profissão',
   naturalidade: 'Naturalidade',
@@ -136,7 +140,9 @@ function ResumoDaParte({
         {preenchidos.map((c) => (
           <div key={c} className="contents">
             <dt className="text-muted-foreground">{ROTULOS[c]}</dt>
-            <dd className="font-medium break-words">{valores[c]}</dd>
+            <dd className="font-medium break-words">
+              {c.startsWith('data_') ? formatarData(valores[c]!) : valores[c]}
+            </dd>
           </div>
         ))}
       </dl>
@@ -176,6 +182,7 @@ export function AssociadoNovoPage() {
       criarAssociadoMaster({
         ...v,
         data_nascimento: v.data_nascimento || undefined,
+        data_admissao: v.data_admissao || undefined,
         estado_civil: v.estado_civil || undefined,
         profissao: v.profissao || undefined,
         naturalidade: v.naturalidade || undefined,
@@ -221,6 +228,7 @@ export function AssociadoNovoPage() {
             cidade: '',
             estado: '',
             data_nascimento: '',
+            data_admissao: '',
             estado_civil: '',
             profissao: '',
             naturalidade: '',
@@ -286,6 +294,29 @@ export function AssociadoNovoPage() {
                     type="date"
                     {...form.register('data_nascimento')}
                     className={classeCampo}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="data-entrada" className="text-sm font-medium">
+                    Data de entrada na associação
+                  </label>
+                  <input
+                    id="data-entrada"
+                    type="date"
+                    max={hojeParaCampoDeData()}
+                    aria-describedby="data-entrada-dica"
+                    {...form.register('data_admissao')}
+                    className={classeCampo}
+                  />
+                  <p
+                    id="data-entrada-dica"
+                    className="mt-1 text-xs text-muted-foreground"
+                  >
+                    Quem já era associado antes: a data em que entrou. Em
+                    branco, vale hoje.
+                  </p>
+                  <ErroCampo
+                    mensagem={form.formState.errors.data_admissao?.message}
                   />
                 </div>
                 <div>

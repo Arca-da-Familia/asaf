@@ -38,9 +38,8 @@ import {
 //  - O valor do formulário é em REAIS (número com ponto, "1234.56"); a tela mostra com Intl pt-BR BRL; as contas aqui são em centavos inteiros.
 //  - O orçamento exige uma deliberação de assembleia JÁ CONCLUÍDA (a do roteiro v5.4d-05 da ata deixa uma); sem ela, os cenários que criam
 //    linha de orçamento e reserva são pulados com o motivo no relatório.
-//  - O último bloco de exercício FECHA o exercício aberto (2026, ou o que a rodada anterior abriu) e abre o do ano seguinte: é a única forma de
-//    provar "exercício fechado não aceita lançamento" e "ano repetido". Um `afterAll` garante que sobre um exercício aberto, mesmo se o
-//    roteiro cair no meio.
+//  - O último bloco de exercício abre e FECHA o do ano passado (o do ano que corre não se fecha): é a única forma de provar a pergunta, a recusa
+//    de fechar de novo e o "ano repetido". Um `afterAll` garante que sobre um exercício aberto, mesmo se o roteiro cair no meio.
 //
 // O arquivo é uma história só, em ordem (`serial`): as contas criadas no começo são usadas no fim. O que provavelmente reprova (achado do
 // sistema, não erro do roteiro) NÃO usa `expect` no meio da história: vai para `achados` e para as anotações do relatório, e o último teste
@@ -85,8 +84,6 @@ const HISTORICO = {
   t2: `Transferência ${R} bravo (acima do saldo)`,
   t3: `Transferência ${R} charlie (caixa para aplicação)`,
   t4: `Transferência ${R} delta (reforço da reserva)`,
-  t5: `Transferência ${R} eco (exercício novo)`,
-  fechado: `Transferência ${R} foxtrot (exercício fechado)`,
 }
 
 // valores em CENTAVOS inteiros (nada de conta com ponto flutuante)
@@ -96,7 +93,6 @@ const T1 = 30_000
 const T2 = 150_000
 const T3 = 20_000
 const T4 = 40_000
-const T5 = 1_000
 const TITULO_PAGAR = 7_777
 const TITULO_RECEBER = 5_555
 const PREVISTO_R1 = 1_000_000
@@ -2912,14 +2908,14 @@ test.afterAll(async ({ browser }) => {
   }
 })
 
-test('exercício: ano inválido, ano distante do aberto e ano repetido são recusados; fechar bloqueia lançamento (transferência e estorno); fechar de novo e reabrir o mesmo ano são recusados; o do ano seguinte aberto não recebe o que é de hoje', async ({
+test('exercício: ano inválido, ano distante do aberto e ano repetido são recusados; o ano que corre não se fecha; o que já acabou fecha, com a pergunta; fechar de novo e reabrir o mesmo ano são recusados', async ({
   page,
 }, info) => {
-  // FECHAR o exercício aberto da homologação não tem volta (o do mesmo ano não reabre) e deixa tudo que tem a data de hoje sem exercício: fica para o
-  // FIM da bateria, com a opção `fechar_exercicio` do fluxo ligada e a homologação recriada depois.
+  // Só o ano que já acabou se fecha (decisão do Presidente, 30/12/2026), e fechar não tem volta: o robô abre e fecha o exercício do ano PASSADO no FIM da
+  // bateria, com a opção `fechar_exercicio` do fluxo ligada e a homologação recriada depois. Que o ano fechado recusa lançamento, o pytest prova.
   test.skip(
     process.env.HML_FECHAR_EXERCICIO !== 'sim',
-    'fecha o exercício aberto da homologação: só roda com a opção fechar_exercicio do fluxo, no fim da bateria',
+    'fecha o exercício do ano passado na homologação: só roda com a opção fechar_exercicio do fluxo, no fim da bateria',
   )
   test.setTimeout(600_000)
   const vigia = vigiar(page)
@@ -3008,6 +3004,29 @@ test('exercício: ano inválido, ano distante do aberto e ano repetido são recu
     'as recusas não criam exercício',
   ).toBe(exercicios.length)
 
+  // o ano que corre: sem botão, com a data em que ele fecha
+  const anoDeHoje = Number(hoje.br.slice(-4))
+  await expect(cartaoDoExercicio(page, anoDeHoje)).toContainText(
+    `Fecha depois de 31/12/${anoDeHoje}`,
+  )
+  await expect(
+    cartaoDoExercicio(page, anoDeHoje).getByRole('button', { name: 'Fechar' }),
+  ).toHaveCount(0)
+  await ver(page, info, 'exercicio do ano que corre: nao se fecha')
+
+  // o do ano passado: abre agora, se ainda não existe (com o de hoje e o seguinte já abertos, não cabe um terceiro)
+  const anoPassado = anoDeHoje - 1
+  let idAberto = 0
+  if (!exercicios.some((e) => e.ano === anoPassado)) {
+    test.skip(
+      abertos.length > 1,
+      `${abertos.join(' e ')} já estão abertos: não cabe abrir o de ${anoPassado}`,
+    )
+    const passado = await abrirExercicio(page, String(anoPassado))
+    expect(passado.status, JSON.stringify(passado.corpo)).toBe(200)
+    idAberto = passado.corpo.id_exercicio
+  }
+
   // outra aba, com a lista parada (ainda com "Fechar"): depois de fechar aqui, ela leva a recusa
   const outra = await page.context().newPage()
   const vigiaOutra = vigiar(outra)
@@ -3018,29 +3037,29 @@ test('exercício: ano inválido, ano distante do aberto e ano repetido são recu
     'Exercícios contábeis',
   )
   await expect(
-    cartaoDoExercicio(outra, anoAberto).getByRole('button', {
+    cartaoDoExercicio(outra, anoPassado).getByRole('button', {
       name: 'Fechar',
       exact: true,
     }),
   ).toBeVisible()
 
-  // fechar o exercício aberto
+  // fechar o exercício do ano passado
   const fechou = await enviar(
     page,
     'POST',
     /^\/api\/exercicios\/\d+\/fechar$/,
-    () => fecharExercicio(page, anoAberto),
+    () => fecharExercicio(page, anoPassado),
   )
   expect(fechou.status).toBe(200)
   const idFechado = Number(
     /\/exercicios\/(\d+)\/fechar$/.exec(fechou.caminho)?.[1],
   )
-  await expect(cartaoDoExercicio(page, anoAberto)).toContainText('(Fechado)')
+  await expect(cartaoDoExercicio(page, anoPassado)).toContainText('(Fechado)')
   await expect(
-    cartaoDoExercicio(page, anoAberto).getByRole('button', { name: 'Fechar' }),
+    cartaoDoExercicio(page, anoPassado).getByRole('button', { name: 'Fechar' }),
   ).toHaveCount(0)
   if (
-    !(await cartaoDoExercicio(page, anoAberto).innerText()).includes(
+    !(await cartaoDoExercicio(page, anoPassado).innerText()).includes(
       `Fechado em ${hoje.br}`,
     )
   ) {
@@ -3051,78 +3070,14 @@ test('exercício: ano inválido, ano distante do aberto e ano repetido são recu
   await ver(page, info, 'exercicio fechado: sem botao de fechar')
 
   // recusa: fechar de novo (a aba parada)
-  await fecharExercicio(outra, anoAberto)
+  await fecharExercicio(outra, anoPassado)
   await expect(outra.getByText('Este exercício já está fechado.')).toBeVisible()
   await ver(outra, info, 'fechar um exercicio ja fechado: recusado')
   expect(vigiaOutra.problemas()).toEqual([])
   await outra.close()
 
-  // com o exercício do ano de hoje fechado, nenhum lançamento de hoje: a transferência e o estorno são recusados
-  const semExercicio = `O exercício contábil de ${hoje.br.slice(-4)} está fechado e não aceita lançamento`
-  await abrirRazao(page)
-  const razaoAntes = await lerRazao(page)
-  await page
-    .getByRole('button', { name: 'Nova transferência', exact: true })
-    .click()
-  const transferencia = page.locator('form').filter({
-    has: page.getByRole('button', { name: 'Confirmar transferência' }),
-  })
-  await escolher(
-    transferencia.locator('select').nth(0),
-    trecho(COD_CAIXA, DESC_CAIXA),
-  )
-  await escolher(
-    transferencia.locator('select').nth(1),
-    trecho(COD_BANCO, DESC_BANCO),
-  )
-  await transferencia.getByPlaceholder('Valor', { exact: true }).fill('1.00')
-  await transferencia
-    .getByPlaceholder('Histórico', { exact: true })
-    .fill(HISTORICO.fechado)
-  const barrada = await enviar(page, 'POST', '/api/transferencias/', () =>
-    transferencia
-      .getByRole('button', { name: 'Confirmar transferência' })
-      .click(),
-  )
-  expect(barrada.status).toBe(400)
-  await expect(
-    transferencia.getByRole('alert').filter({ hasText: semExercicio }),
-  ).toBeVisible()
-  await ver(page, info, 'transferencia em exercicio fechado: recusada')
-  await transferencia.getByRole('button', { name: 'Cancelar' }).click()
-  await expect(transferencia).toHaveCount(0)
-
-  const cartaoT1 = cartaoDoLancamento(page, HISTORICO.t1)
-  await cartaoT1.getByRole('button', { name: 'Estornar', exact: true }).click()
-  await cartaoT1
-    .getByPlaceholder('Motivo do estorno')
-    .fill(`Estorno em exercício fechado ${R}`)
-  const estornoBarrado = await enviar(
-    page,
-    'POST',
-    `/api/lancamentos/${ids.t1}/estornar`,
-    () => cartaoT1.getByRole('button', { name: 'Confirmar estorno' }).click(),
-  )
-  expect(estornoBarrado.status).toBe(400)
-  await expect(
-    cartaoT1.getByRole('alert').filter({ hasText: semExercicio }),
-  ).toBeVisible()
-  await expect(cartaoT1).toContainText('Normal')
-  await ver(page, info, 'estorno em exercicio fechado: recusado')
-  await abrirRazao(page)
-  expect(
-    (await lerRazao(page)).total,
-    'as recusas em exercício fechado não criam lançamento',
-  ).toBe(razaoAntes.total)
-
-  // reabrir o mesmo ano é recusado (só um exercício por ano); o do ano seguinte abre
-  await abrirTela(
-    page,
-    '/financeiro/exercicios',
-    ['/api/exercicios/'],
-    'Exercícios contábeis',
-  )
-  const mesmoAno = await abrirExercicio(page, String(anoAberto))
+  // reabrir o mesmo ano é recusado (só um exercício por ano)
+  const mesmoAno = await abrirExercicio(page, String(anoPassado))
   expect(mesmoAno.status).toBe(400)
   await expect(
     formularioDeExercicio(page)
@@ -3130,55 +3085,6 @@ test('exercício: ano inválido, ano distante do aberto e ano repetido são recu
       .filter({ hasText: 'Já existe um exercício cadastrado para este ano.' }),
   ).toBeVisible()
   await ver(page, info, 'reabrir o mesmo ano: recusado')
-  let idNovo = 0
-  if (!seguinteJaAberto) {
-    const novo = await abrirExercicio(page, String(anoSeguinte))
-    expect(novo.status, JSON.stringify(novo.corpo)).toBe(200)
-    idNovo = novo.corpo.id_exercicio
-    await expect(formularioDeExercicio(page)).toHaveCount(0)
-    await expect(cartaoDoExercicio(page, anoSeguinte)).toContainText(
-      `Aberto em ${hoje.br}`,
-    )
-  }
-  await expect(cartaoDoExercicio(page, anoSeguinte)).toContainText('(Aberto)')
-  await expect(cartaoDoExercicio(page, anoAberto)).toContainText('(Fechado)')
-  await ver(page, info, 'exercicio do ano seguinte aberto, o anterior fechado')
-
-  // o exercício do ano seguinte, aberto, NÃO recebe o que é de hoje: o lançamento é do ano da data dele, e esse está fechado
-  await abrirRazao(page)
-  await page
-    .getByRole('button', { name: 'Nova transferência', exact: true })
-    .click()
-  await escolher(
-    transferencia.locator('select').nth(0),
-    trecho(COD_CAIXA, DESC_CAIXA),
-  )
-  await escolher(
-    transferencia.locator('select').nth(1),
-    trecho(COD_BANCO, DESC_BANCO),
-  )
-  await transferencia
-    .getByPlaceholder('Valor', { exact: true })
-    .fill(digitado(T5))
-  await transferencia
-    .getByPlaceholder('Histórico', { exact: true })
-    .fill(HISTORICO.t5)
-  const deHoje = await enviar(page, 'POST', '/api/transferencias/', () =>
-    transferencia
-      .getByRole('button', { name: 'Confirmar transferência' })
-      .click(),
-  )
-  expect(deHoje.status).toBe(400)
-  await expect(
-    transferencia.getByRole('alert').filter({ hasText: semExercicio }),
-  ).toBeVisible()
-  await ver(
-    page,
-    info,
-    'transferencia de hoje com so o ano seguinte aberto: recusada',
-  )
-  await transferencia.getByRole('button', { name: 'Cancelar' }).click()
-  await conferirSaldos(page, info, 'com o exercicio de hoje fechado')
   await sair(page)
 
   // Auditoria: um fechamento e uma abertura (as recusas não deixaram rastro)
@@ -3189,8 +3095,8 @@ test('exercício: ano inválido, ano distante do aberto e ano repetido são recu
     'exercicios_contabeis',
     [
       { acao: 'FECHAMENTO', registro: idFechado, quem: TESOUREIRO },
-      ...(idNovo
-        ? [{ acao: 'ABERTURA', registro: idNovo, quem: TESOUREIRO }]
+      ...(idAberto
+        ? [{ acao: 'ABERTURA', registro: idAberto, quem: TESOUREIRO }]
         : []),
     ],
     'auditoria: fechamento e abertura de exercicio',
@@ -3201,7 +3107,7 @@ test('exercício: ano inválido, ano distante do aberto e ano repetido são recu
   expect(
     depois - (antes.exercicios_contabeis ?? 0),
     'só o fechamento e a abertura deixam registro (e a recuperação, se foi preciso)',
-  ).toBe((idNovo ? 2 : 1) + recuperou)
+  ).toBe((idAberto ? 2 : 1) + recuperou)
   expect(vigia.problemas()).toEqual([])
 })
 

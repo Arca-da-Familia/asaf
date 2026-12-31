@@ -13,6 +13,7 @@ from app.config_cache import obter_configuracao
 from app.models.eventos import Evento, SessaoEvento
 from app.models.motores import CANCELADO, Inscricao, RegistroPresenca
 from app.models.pessoas import Pessoa
+from app.services import cobranca_evento
 from app.services import documentos as servico_documentos
 from app.services.eventos import CONTEXTO_EVENTO, CONTEXTO_SESSAO_EVENTO, obter_evento
 from app.services.fuso import dia_em_belem
@@ -76,6 +77,11 @@ def calcular_elegibilidade(db: Session, *, id_evento: int, id_pessoa: int) -> di
     return {"nivel": nivel, "percentual": percentual, "limite_aplicado": limite, "elegivel": percentual >= limite}
 
 
+def _pagamento_pendente(db: Session, id_evento: int, id_pessoa: int) -> bool:
+    evento = db.query(Evento).filter(Evento.id_evento == id_evento).first()
+    return evento is not None and cobranca_evento.falta_pagar(db, evento, id_pessoa) > 0
+
+
 def listar_elegibilidade_evento(db: Session, *, id_evento: int) -> list[dict]:
     inscricoes = (
         db.query(Inscricao)
@@ -94,6 +100,8 @@ def listar_elegibilidade_evento(db: Session, *, id_evento: int) -> list[dict]:
         ids_pessoas_vistas.add(inscricao_registro.id_pessoa)
         pessoa = db.query(Pessoa).filter(Pessoa.id_pessoa == inscricao_registro.id_pessoa).first()
         elegibilidade = calcular_elegibilidade(db, id_evento=id_evento, id_pessoa=inscricao_registro.id_pessoa)
+        pagamento_pendente = _pagamento_pendente(db, id_evento, inscricao_registro.id_pessoa)
+        elegibilidade |= {"elegivel": elegibilidade["elegivel"] and not pagamento_pendente, "pagamento_pendente": pagamento_pendente}
         resultado.append({
             "id_pessoa": inscricao_registro.id_pessoa,
             "nome_completo": pessoa.nome_completo if pessoa else None,
@@ -149,6 +157,9 @@ def emitir_certificado(db: Session, *, id_evento: int, id_pessoa: int, id_usuari
             status_code=400,
             detail=f"Percentual de presença ({elegibilidade['percentual']}%) abaixo do mínimo exigido ({elegibilidade['limite_aplicado']}%).",
         )
+
+    if _pagamento_pendente(db, id_evento, id_pessoa):
+        raise HTTPException(status_code=400, detail="A inscrição desta pessoa ainda não foi paga: o certificado sai depois do pagamento.")
 
     codigo_verificacao = gerar_codigo_verificacao_documento()
     qr_conteudo = f"{url_base_verificacao.rstrip('/')}/certificado/verificar/{codigo_verificacao}"

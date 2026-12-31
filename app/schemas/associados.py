@@ -2,7 +2,7 @@ from pydantic import BaseModel, EmailStr, field_validator, model_validator
 from datetime import date
 from typing import Optional
 
-from app.validadores import validar_cpf, validar_data_nascimento_coerente, validar_telefone_br, somente_digitos
+from app.validadores import validar_cpf, validar_data_de_entrada, validar_data_nascimento_coerente, validar_telefone_br, somente_digitos
 
 
 def _validar_telefone_campo(v: Optional[str]) -> Optional[str]:
@@ -37,6 +37,12 @@ class AssociadoMasterCriar(BaseModel):
     # (Presidente, por padrão); sem essa permissão, um cadastro sinalizado como duplicado
     # continua recusado mesmo com forcar=True.
     forcar: bool = False
+    data_admissao: Optional[date] = None  # a data de entrada; vazia, vale o dia do cadastro
+
+    @model_validator(mode="after")
+    def validar_entrada(self):
+        validar_data_de_entrada(self.data_admissao, self.data_nascimento)
+        return self
 
     @field_validator("nome_completo")
     @classmethod
@@ -69,9 +75,17 @@ class AssociadoAdminUpdate(BaseModel):
     sabe calcular (Suspenso/Desligado) ficam pendentes de fluxo próprio nas versões que os
     tratam de verdade (v1.2 filiação/experiência, v1.4 licença/desligamento) - ver nota nessas
     versões no PLANO_PROJETO.md."""
+    data_admissao: Optional[date] = None  # a data de entrada; vazia, fica a que está
+
+    @model_validator(mode="after")
+    def validar_entrada(self):
+        validar_data_de_entrada(self.data_admissao, self.data_nascimento)
+        return self
+
     nome_completo: str
-    email_contato: EmailStr
-    telefone_whatsapp: str
+    # em branco, fica o que já está no cadastro: quem veio da planilha pode não ter contato nem endereço, e nada do que existe se apaga por aqui
+    email_contato: Optional[EmailStr] = None
+    telefone_whatsapp: Optional[str] = None
     categoria: str
     cep: str = ""
     logradouro: str = ""
@@ -84,6 +98,7 @@ class AssociadoAdminUpdate(BaseModel):
     profissao: Optional[str] = None
     naturalidade: Optional[str] = None
 
+    _em_branco = field_validator("email_contato", mode="before")(classmethod(lambda cls, v: v or None))
     _validar_telefone = field_validator("telefone_whatsapp")(classmethod(lambda cls, v: _validar_telefone_campo(v)))
     _validar_nascimento = field_validator("data_nascimento")(classmethod(lambda cls, v: _validar_nascimento_campo(v)))
 

@@ -128,7 +128,12 @@ export function ExerciciosPage() {
                     ` · Fechado em ${formatarData(e.data_fechamento)}`}
                 </p>
               </div>
-              {e.status === 'Aberto' && (
+              {e.status === 'Aberto' && e.ano >= new Date().getFullYear() && (
+                <p className="text-xs text-muted-foreground">
+                  Fecha depois de 31/12/{e.ano}
+                </p>
+              )}
+              {e.status === 'Aberto' && e.ano < new Date().getFullYear() && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -155,7 +160,7 @@ export function ExerciciosPage() {
             if (!aberto) setAFechar(null)
           }}
           titulo={`Fechar o exercício de ${aFechar.ano}?`}
-          descricao={`${aFechar.ano >= new Date().getFullYear() ? `O ano de ${aFechar.ano} ainda não acabou: os lançamentos dele param agora. ` : ''}Nenhum lançamento com data de ${aFechar.ano} será mais aceito: nem recebimento, nem saída, transferência ou estorno. Hoje não dá para reabrir o exercício pelo sistema. Antes de fechar, confira se tudo o que é de ${aFechar.ano} já foi lançado.`}
+          descricao={`Nenhum lançamento com data de ${aFechar.ano} será mais aceito: nem recebimento, nem saída, transferência ou estorno. Hoje não dá para reabrir o exercício pelo sistema. Antes de fechar, confira se tudo o que é de ${aFechar.ano} já foi lançado.`}
           rotuloConfirmar={`Fechar o exercício de ${aFechar.ano}`}
           onConfirmar={() => fechar.mutate(aFechar.id_exercicio)}
           carregando={fechar.isPending}

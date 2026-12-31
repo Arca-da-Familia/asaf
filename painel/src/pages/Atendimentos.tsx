@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Headset } from 'lucide-react'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { useEffect, useState, type FormEvent } from 'react'
+import { Link } from 'react-router'
 
 import { EliminacaoAPedido } from '@/components/atendimentos/EliminacaoAPedido'
 import { EntregaDoRelatorio } from '@/components/atendimentos/EntregaDoRelatorio'
@@ -41,6 +41,7 @@ import {
   validarNotaDeIdentidade,
 } from '@/lib/atendimentos'
 import { formatarData } from '@/lib/datas'
+import { useFiltrosDoEndereco } from '@/lib/filtros-do-endereco'
 import { LerAviso } from '@/components/privacidade/LerAviso'
 
 // v5.5a (FASE 5) - a fila única de atendimento: tudo que chega pelo formulário do site (contato, pedido de informação sobre recursos públicos,
@@ -61,7 +62,7 @@ type AvisoDeAcao = {
 }
 
 export function AtendimentosPage() {
-  const [filtros, setFiltros] = useSearchParams()
+  const [filtros, mudarFiltros] = useFiltrosDoEndereco()
   const busca = filtros.get('busca') ?? ''
   const tipo = filtros.get('tipo') ?? ''
   const situacao = filtros.get('situacao') ?? SITUACAO_PADRAO_DA_FILA
@@ -70,30 +71,15 @@ export function AtendimentosPage() {
   const [aviso, setAviso] = useState<AvisoDeAcao | null>(null)
 
   function mudar(novos: Record<string, string>) {
-    const proximo = new URLSearchParams(filtros)
-    for (const [chave, valor] of Object.entries(novos)) {
-      if (valor === '') proximo.delete(chave)
-      else proximo.set(chave, valor)
-    }
-    setFiltros(proximo, { replace: true })
+    mudarFiltros(novos)
     setPagina(1)
   }
-
-  // o temporizador da busca chama a versão MAIS NOVA de `mudar` (a do último desenho da tela), não a de quando a pessoa começou a digitar: sem isso, escolher
-  // um filtro logo depois de digitar na busca perdia o filtro (o endereço voltava ao que era antes do filtro)
-  const mudarAtual = useRef(mudar)
-  useEffect(() => {
-    mudarAtual.current = mudar
-  })
 
   // a busca espera a pessoa parar de digitar antes de ir ao servidor, e volta para a primeira página
   const [textoBusca, setTextoBusca] = useState(busca)
   useEffect(() => {
     if (textoBusca.trim() === busca) return
-    const espera = setTimeout(
-      () => mudarAtual.current({ busca: textoBusca.trim() }),
-      400,
-    )
+    const espera = setTimeout(() => mudar({ busca: textoBusca.trim() }), 400)
     return () => clearTimeout(espera)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [textoBusca])

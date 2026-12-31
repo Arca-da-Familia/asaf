@@ -37,6 +37,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'Cadastro completo de um novo associado: dados pessoais e endereço.',
     passos: [
       'Preencha os campos com asterisco: "Nome completo", "CPF", "E-mail", "Telefone (WhatsApp)" e "Categoria".',
+      'Quem já era associado antes do sistema: informe a "Data de entrada na associação". Em branco, vale o dia do cadastro.',
       'Em "Endereço", preencha "CEP", "Logradouro", "Número", "Bairro", "Cidade" e "Estado (UF)".',
       'Clique em "Cadastrar associado"; a tela volta para a lista.',
     ],
@@ -53,6 +54,19 @@ export const AJUDA: Record<string, AjudaDaTela> = {
     ],
     atencao:
       'Se perder o cartão, peça à secretaria para emitir outro: o QR do antigo deixa de valer na hora.',
+  },
+  '/associados/importar': {
+    paraQue:
+      'Cadastrar várias pessoas de uma vez, a partir de uma planilha salva como CSV.',
+    passos: [
+      '"Baixar planilha modelo" traz as colunas que o sistema reconhece. Preencha uma pessoa por linha.',
+      'Quem já era associado antes do sistema: preencha a coluna "Data de entrada". Em branco, vale o dia da importação.',
+      'Em "Revisar", confira cada pessoa. O número é o da linha na planilha; a linha com erro diz o que corrigir e fica de fora, e a pessoa repetida também.',
+      'E-mail ou telefone que não vale não impede o cadastro: a pessoa entra sem ele, com um aviso na linha. Complete depois, na ficha.',
+      'Só "Confirmar importação" grava. Se algo saiu errado, "Desfazer esta importação" retira as pessoas que ela cadastrou.',
+    ],
+    atencao:
+      'O Excel tira o zero do começo do CPF. Antes de preencher, deixe a coluna do CPF como Texto.',
   },
   '/associados/credenciais': {
     paraQue:
@@ -170,6 +184,8 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       '"Novo título" lança uma conta a pagar; quando pagar, use "Baixar" e "Confirmar baixa".',
       '"Ver nota fiscal" abre a nota anexada ao título.',
     ],
+    atencao:
+      'Ninguém registra o pagamento de uma devolução que pediu ou que é para si mesmo: outra pessoa do Financeiro registra.',
   },
   '/financeiro/registrar-saida': {
     paraQue:
@@ -191,19 +207,19 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'Em "Fechamento mensal", informe o mês, a conta financeira e o "Saldo do extrato (R$)" e clique em "Fechar mês".',
     ],
     atencao:
-      'Se o saldo do extrato não bater com o saldo calculado pelo sistema, o fechamento é recusado. Feche só o mês que já acabou: fechado, a conta não recebe mais lançamento com data até o fim dele.',
+      'Se o saldo do extrato não bater com o saldo calculado pelo sistema, o fechamento é recusado. O mês só se fecha a partir do dia do mês seguinte que a tela mostra, para dar tempo às notas atrasadas. Fechado, ele não abre de novo: a nota que chegar depois entra num mês ainda aberto.',
   },
   '/financeiro/gerar-cobrancas': {
     paraQue:
       'Gerar de uma vez as contribuições de um mês, sempre com uma prévia antes de confirmar: quem paga mensal é cobrado todo mês; quem paga semestral, em janeiro (janeiro a junho) e em julho (julho a dezembro).',
     passos: [
-      'Preencha "Competência (AAAA-MM)", por exemplo 2026-10, e clique em "Ver prévia".',
+      'Escolha o "Mês da cobrança" e clique em "Ver prévia". A lista começa no primeiro mês cobrado pelo sistema, que a presidência define em "Regras do sistema".',
       'Confira quantas cobranças serão geradas, o total, as já existentes e os isentos; no semestral, a linha mostra o período cobrado. Se estiver certo, clique em "Confirmar geração".',
       'Se aparecer "Atenção: nem todos foram cobrados", leia o motivo (por exemplo, a categoria não tem o plano semestral) e veja em "Quem ficou sem cobrança".',
-      'Para quem paga vários meses adiantado com desconto, use "Gerar cobrança em bloco", com o associado, o plano e o mês-gatilho.',
+      'Para quem paga vários meses adiantado com desconto, use "Gerar cobrança em bloco", com o associado, o plano e o primeiro mês do bloco.',
     ],
     atencao:
-      'Gerar o mesmo mês de novo não duplica: quem já tem cobrança naquela competência fica de fora. Quem passa a semestral no meio do semestre paga só o resto dele.',
+      'Gerar o mesmo mês de novo não duplica: quem já tem cobrança naquela competência fica de fora. Quem passa a semestral no meio do semestre paga só o resto dele. Todos começam em dia: a mensalidade de antes do sistema não conta como atraso, e ninguém é cobrado por mês anterior à sua data de entrada.',
   },
   '/financeiro/compras': {
     paraQue:
@@ -302,12 +318,12 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       '"Novo evento" pede título, categoria, quem pode ver, local, responsável, vagas e descrição; termine em "Criar evento".',
       'Clique num evento para abri-lo; com a lista grande, use "Procurar evento" (título ou número).',
       'O evento aberto tem as abas "Programação", "Inscritos", "Cobrança" e "Presença e certificado"; "Editar evento" corrige os dados.',
-      'Em "Presença e certificado", "Gerar link da portaria" cria o link de check-in, que abre no celular sem entrar no painel.',
+      'Em "Presença e certificado", "Gerar link da portaria" cria o link de check-in, que abre no celular sem entrar no painel. Quem não pagou só entra se a equipe tocar em "Liberar a entrada", e o certificado sai depois do pagamento.',
       'Em "Cobrança", "Conceder isenção" vale também para quem já está inscrito e ainda não pagou: a cobrança muda na hora, e a tela diz o valor novo.',
       '"Criar nova edição" leva a cobrança, os preços por categoria e a regra de devolução, sem a promoção: confira o preço antes de divulgar.',
     ],
     atencao:
-      'Cancelar a inscrição de quem não pagou encerra a cobrança. Quem já pagou aparece com um aviso e o valor: a devolução é tratada com a tesouraria.',
+      'Cancelar a inscrição de quem não pagou encerra a cobrança. Se a pessoa já pagou, a devolução é pedida na hora, pela regra do prazo, e outra pessoa, do Financeiro, confirma ao registrar o pagamento. "Cancelado pela ASAF" devolve tudo, pede o motivo e só vale até o fim do evento. Quem saiu da associação sem pagar não está com a inscrição paga: cancele e refaça a inscrição para cobrar de novo.',
   },
   '/comunicacao': {
     paraQue:
@@ -390,7 +406,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'Na aba "Planos", veja o valor de cada plano e quando ele é cobrado; "Reajustar" cria um valor novo a partir de uma data (o anterior fica no histórico).',
       'Plano semestral pede a "Conta de receita a reconhecer (Passivo)": o valor do semestre entra nela e vira receita mês a mês.',
       'Cada categoria tem um plano ativo por forma de pagamento: para trocar, "Desativar" o atual e cadastrar o novo (nada é apagado).',
-      'Na aba "Isenções", registre o desconto de um associado, com o motivo e o período.',
+      'Na aba "Isenções", registre o desconto de um associado, com o motivo e o período. Ele vale nos meses do período: no semestral, só esses meses saem da conta. A cobrança que ainda não venceu muda na hora; a que já venceu não muda.',
       'Na aba "Desconto por pagamento antecipado", fica a campanha decidida em assembleia.',
     ],
   },
@@ -410,7 +426,11 @@ export const AJUDA: Record<string, AjudaDaTela> = {
     passos: [
       'Use "Procurar conta financeira" (código ou nome) para achar uma conta.',
       '"Nova conta financeira" liga uma conta do plano de contas (do tipo Ativo) a um caixa, conta corrente ou aplicação.',
+      '"Lançar saldo inicial" registra, uma vez só, o dinheiro que a conta já tinha no dia em que os lançamentos começam. Ele não conta como receita nem como despesa.',
+      'Errou o saldo inicial? "Corrigir" pede o motivo, estorna o lançamento e libera um novo. Só dá enquanto o primeiro mês da conta não foi fechado.',
     ],
+    atencao:
+      'Lance o saldo inicial antes de fechar o primeiro mês na Conciliação: com o mês fechado, a conta não aceita mais lançamento até ele.',
   },
   '/documentos': {
     paraQue:

@@ -2,15 +2,17 @@
 
 - BAIXA_TITULO: devolve ao título só o que a baixa quitou (não o que virou crédito) e zera o crédito do pagamento a maior;
 - BAIXA_TITULO e APLICACAO_CREDITO de inscrição, evento ou reserva já cancelados: a dívida não volta e a devolução acompanha (reembolso_cancelamento.py);
+- BAIXA_TITULO e APLICACAO_CREDITO de dívida já renegociada: o valor volta como mais uma parcela do acordo;
 - APLICACAO_CREDITO: devolve a dívida ao título e o crédito à pessoa;
 - RECONHECIMENTO_RECEITA_DIFERIDA: é um acerto entre contas, não mexe na dívida; o mês volta a poder ser reconhecido;
 - DOACAO: o título é cancelado (não vira dívida de quem doou), o recibo deixa de valer e o pedido do site volta para "não localizado";
+- SALDO_INICIAL: só o razão, e na data do próprio saldo inicial (com a data de hoje, os meses até aqui ficariam com o valor errado e não fechariam);
 - TRANSFERENCIA e as demais: só o razão.
 
 Quando desfazer cobraria a pessoa duas vezes ou deixaria dinheiro que não existe, recusa (409) dizendo o que fazer antes. As linhas são travadas sempre na
 mesma ordem (título, lançamento, crédito, devolução, exercício), para dois estornos ao mesmo tempo não se atropelarem."""
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 
@@ -18,9 +20,9 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.models.doacoes import Doacao
-from app.models.financeiro import CreditoAssociado, LancamentoContabil, ReconhecimentoReceitaDiferida, TituloFinanceiro
+from app.models.financeiro import CreditoAssociado, LancamentoContabil, NegociacaoDivida, ReconhecimentoReceitaDiferida, TituloFinanceiro
 from app.models.intencoes_de_doacao import NAO_LOCALIZADA, IntencaoDeDoacao
-from app.services import auditoria_financeira, contabilidade, reembolso_cancelamento
+from app.services import auditoria_financeira, contabilidade, contribuicoes, divida_de_quem_saiu, reembolso_cancelamento, saldo_inicial
 from app.services.formato import reais
 
 _MAIOR_NUMERO = 2**31 - 1  # o maior número de lançamento que o banco guarda
@@ -71,6 +73,28 @@ def _desfazer_reconhecimentos(db: Session, titulo: TituloFinanceiro, motivo: str
     return [feito.competencia for feito in feitos]
 
 
+def _voltar_ao_acordo(db: Session, titulo: TituloFinanceiro, valor: Decimal) -> dict:
+    """O pagamento parcial de uma dívida já renegociada não valia: o que ele tinha quitado volta a ser devido como mais uma parcela do acordo, a pagar em 10 dias
+    (decisão do Presidente, 30/12/2026). O título original continua Renegociado, e a dívida é cobrada uma vez só."""
+    acordo = _travar(db.query(NegociacaoDivida).filter(NegociacaoDivida.id_negociacao == titulo.id_negociacao_origem)).one()
+    outra = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_negociacao_parcela == acordo.id_negociacao).order_by(TituloFinanceiro.id_titulo).first()
+    hoje = contabilidade.data_de_competencia(db)
+    parcela = TituloFinanceiro(
+        tipo_titulo="A Receber", id_conta_contabil=titulo.id_conta_contabil, id_associado=titulo.id_associado,
+        descricao=f"Parcela a mais da negociação de dívida #{acordo.id_negociacao} (pagamento do título nº {titulo.id_titulo} estornado)",
+        valor_original=valor, saldo_devedor=valor, status="Pendente", id_negociacao_parcela=acordo.id_negociacao,
+        data_vencimento=datetime(hoje.year, hoje.month, hoje.day) + timedelta(days=contribuicoes.DIAS_PARA_PAGAR_A_GERADA_COM_ATRASO),
+        competencia=outra.competencia, competencia_fim=outra.competencia_fim,
+    )
+    if divida_de_quem_saiu.nao_se_cobra(db, parcela):
+        parcela.status = "Cancelado"
+    db.add(parcela)
+    acordo.valor_total += valor
+    acordo.quantidade_parcelas += 1
+    db.flush()
+    return {"id_titulo": parcela.id_titulo, "id_negociacao": acordo.id_negociacao, "valor": str(valor)}
+
+
 def _desfazer_doacao(db: Session, titulo: Optional[TituloFinanceiro], motivo: str, id_usuario: Optional[int]) -> dict:
     if titulo is None:
         return {}
@@ -104,11 +128,7 @@ def estornar(db: Session, *, id_lancamento: int, motivo: str, id_usuario: Option
 
     desfeito: dict = {}
     if original.tipo_origem in _QUITAM_O_TITULO and titulo is not None:
-        if titulo.status == "Renegociado":
-            raise HTTPException(
-                status_code=409,
-                detail="Este título foi renegociado: o que faltava pagar já está nas parcelas da negociação, e estornar aqui cobraria a mesma dívida duas vezes. Nada foi estornado.",
-            )
+
         devolvido = contabilidade.valor_total_lancamento(original)
         if original.tipo_origem == "APLICACAO_CREDITO":
             credito = _credito_aplicado(db, original)
@@ -135,11 +155,17 @@ def estornar(db: Session, *, id_lancamento: int, motivo: str, id_usuario: Option
         desfeito.update(do_cancelamento)
         if not do_cancelamento:
             titulo.saldo_devedor = min(titulo.saldo_devedor + devolvido, titulo.valor_original)
-            if titulo.status != "Cancelado":  # desfazer o pagamento não ressuscita uma cobrança cancelada
-                titulo.status = "Pendente"
+            if titulo.status == "Renegociado":
+                desfeito["parcela_acrescentada"] = _voltar_ao_acordo(db, titulo, devolvido)
+            elif titulo.status != "Cancelado":  # desfazer o pagamento não ressuscita uma cobrança cancelada, nem cobra quem saiu do que ele não devia
+                titulo.status = "Cancelado" if divida_de_quem_saiu.nao_se_cobra(db, titulo) else "Pendente"
     elif original.tipo_origem == "RECONHECIMENTO_RECEITA_DIFERIDA":
         db.query(ReconhecimentoReceitaDiferida).filter(ReconhecimentoReceitaDiferida.id_lancamento == id_lancamento).delete()
     elif original.tipo_origem == "DOACAO":
         desfeito.update(_desfazer_doacao(db, titulo, motivo, id_usuario))
 
-    return original, contabilidade.estornar_lancamento(db, original=original, motivo=motivo, id_usuario=id_usuario), desfeito
+    na_data = None
+    if original.tipo_origem == saldo_inicial.TIPO_ORIGEM:
+        na_data = original.data_competencia
+        contabilidade.exigir_mes_em_aberto(db, [p.id_conta for p in original.partidas], na_data, "O saldo inicial desse mês não pode mais ser corrigido.")
+    return original, contabilidade.estornar_lancamento(db, original=original, motivo=motivo, id_usuario=id_usuario, data_competencia=na_data), desfeito

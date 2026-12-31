@@ -84,7 +84,7 @@ def exigir_exercicio_aberto(db: Session, data: Optional[datetime] = None, *, tra
     )
 
 
-def exigir_mes_em_aberto(db: Session, ids_contas: Sequence[int], competencia: datetime) -> None:
+def exigir_mes_em_aberto(db: Session, ids_contas: Sequence[int], competencia: datetime, saida: str = "Use a data de um mês ainda aberto.") -> None:
     """O mês conferido com o extrato e fechado (`FechamentoMensal`) não recebe mais lançamento naquela conta do caixa ou do banco, nem os meses antes dele:
     o saldo assinado por quem conferiu deixaria de valer. É por conta: a receita e a despesa, e a conta que ninguém conferiu, seguem livres."""
     fechado = (
@@ -98,8 +98,7 @@ def exigir_mes_em_aberto(db: Session, ids_contas: Sequence[int], competencia: da
         ano, mes = fechado[0].split("-")
         raise HTTPException(
             status_code=400,
-            detail=f"A conta {fechado[1]} já foi conferida e fechada até {int(mes):02d}/{ano}, e este lançamento é de {competencia.month:02d}/{competencia.year:04d}. "
-                   "Use a data de um mês ainda aberto.",
+            detail=f"A conta {fechado[1]} já foi conferida e fechada até {int(mes):02d}/{ano}, e este lançamento é de {competencia.month:02d}/{competencia.year:04d}. {saida}",
         )
 
 
@@ -120,20 +119,25 @@ def exigir_conta_analitica(db: Session, id_conta: int) -> PlanoDeContas:
     return conta
 
 
-def saldo_conta(db: Session, id_conta: int) -> Decimal:
-    """Saldo de uma conta contábil, sempre calculado somando `PartidaContabil` daquela conta
-    (débito soma, crédito subtrai) - nunca um campo de saldo editável. Mesma mecânica que já
-    existia desde a v3.0 para o indicador "saldo em contas Ativo" do livro-caixa (ver
-    app/routers/financeiro.py::listar_livro_caixa), generalizada aqui pra qualquer conta -
-    usada formalmente pela v3.1 em `ContaFinanceira`."""
-    # v9.2b: a soma é feita pelo banco, numa consulta só (com o índice ix_partidas_contabeis_id_conta); antes, cada partida da conta vinha para o Python, e a
-    # tela de contas financeiras chegou a 0,8 s no p95 na homologação. O resultado é o mesmo, em Decimal.
-    debitos, creditos = db.query(
+def saldos_das_contas(db: Session, ids_contas: Sequence[int]) -> dict[int, Decimal]:
+    """O saldo de cada conta contábil pedida, sempre calculado somando `PartidaContabil` (débito soma, crédito subtrai) - nunca um campo de saldo editável.
+    v9.6w: todas numa consulta só (a tela de Contas financeiras fazia uma por conta e passava de 0,6 s na homologação). Conta sem movimento vale zero."""
+    # v9.2b: a soma é feita pelo banco (com o índice ix_partidas_contabeis_id_conta), nunca trazendo as partidas para o Python
+    somas = db.query(
+        PartidaContabil.id_conta,
         func.coalesce(func.sum(case((PartidaContabil.tipo_partida == DEBITO, PartidaContabil.valor), else_=0)), 0),
         func.coalesce(func.sum(case((PartidaContabil.tipo_partida != DEBITO, PartidaContabil.valor), else_=0)), 0),
-    ).filter(PartidaContabil.id_conta == id_conta).one()
-    # centavos exatos: no SQLite (testes) a soma volta como número de ponto flutuante; no Postgres já é Decimal
-    return (Decimal(str(debitos)) - Decimal(str(creditos))).quantize(Decimal("0.01"))
+    ).filter(PartidaContabil.id_conta.in_(ids_contas)).group_by(PartidaContabil.id_conta)
+    saldos = {id_conta: Decimal("0.00") for id_conta in ids_contas}
+    for id_conta, debitos, creditos in somas:
+        # centavos exatos: no SQLite (testes) a soma volta como número de ponto flutuante; no Postgres já é Decimal
+        saldos[id_conta] = (Decimal(str(debitos)) - Decimal(str(creditos))).quantize(Decimal("0.01"))
+    return saldos
+
+
+def saldo_conta(db: Session, id_conta: int) -> Decimal:
+    """O saldo de uma conta só (ver `saldos_das_contas`; para uma lista de contas, use aquela)."""
+    return saldos_das_contas(db, [id_conta])[id_conta]
 
 
 def criar_lancamento(
@@ -207,12 +211,14 @@ def criar_lancamento(
     return lancamento
 
 
-def estornar_lancamento(db: Session, *, original: LancamentoContabil, motivo: str, id_usuario: Optional[int] = None) -> LancamentoContabil:
+def estornar_lancamento(
+    db: Session, *, original: LancamentoContabil, motivo: str, id_usuario: Optional[int] = None, data_competencia: Optional[datetime] = None,
+) -> LancamentoContabil:
     """Imutabilidade: o lançamento original nunca é editado nem apagado. A correção é um novo
     lançamento com cada partida invertida (débito vira crédito e vice-versa, mesmo valor) - o
     original só ganha a marca `estornado`/`motivo_estorno`/`id_lancamento_estorno`, permanece
     visível e consultável para sempre. O estorno entra na data de HOJE (e no exercício de hoje): o período do original, talvez já fechado e conferido,
-    não é reescrito."""
+    não é reescrito. `data_competencia` muda essa data (só o saldo inicial usa: app/services/estorno.py)."""
     if original.estornado:
         raise HTTPException(status_code=400, detail="Este lançamento já foi estornado.")
     partidas_invertidas = [
@@ -223,7 +229,7 @@ def estornar_lancamento(db: Session, *, original: LancamentoContabil, motivo: st
         db,
         historico=f"Estorno do lançamento #{original.numero_sequencial}: {motivo}",
         tipo_origem="ESTORNO", partidas=partidas_invertidas,
-        id_titulo=original.id_titulo, id_usuario=id_usuario,
+        id_titulo=original.id_titulo, id_usuario=id_usuario, data_competencia=data_competencia,
     )
     original.estornado = True
     original.motivo_estorno = motivo

@@ -9,7 +9,7 @@ from decimal import Decimal
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session
 
 from app.models.associados import Associado
@@ -17,6 +17,7 @@ from app.models.conselho_fiscal import ParecerPrestacaoContas
 from app.models.financeiro import CentroDeCusto, ContaFinanceira, LancamentoContabil, PartidaContabil, PlanoDeContas, TituloFinanceiro
 from app.models.projetos import ProjetoEvento
 from app.models.relatorios import PrestacaoDeContas
+from app.services import saldo_inicial
 from app.services.contabilidade import DEBITO, natureza_da_conta
 from app.services.formato import reais
 
@@ -45,7 +46,8 @@ def _partidas_com_data(db: Session, registrados_ate: Optional[datetime] = None):
     )
     if registrados_ate is not None:
         consulta = consulta.filter(or_(LancamentoContabil.registrado_em.is_(None), LancamentoContabil.registrado_em <= registrados_ate))
-    return consulta.all()
+    # no mesmo dia, o saldo inicial da conta vem antes do primeiro lançamento dela (o extrato mostra o saldo depois de cada um)
+    return consulta.order_by(data_referencia, case((LancamentoContabil.tipo_origem == saldo_inicial.TIPO_ORIGEM, 0), else_=1), PartidaContabil.id_partida).all()
 
 
 # ==========================================

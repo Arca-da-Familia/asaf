@@ -1536,8 +1536,16 @@ test.describe('D. Crachá e portaria', () => {
       )
       await ver(portaria, info, 'portaria: saida sem entrada recusada')
 
-      // certo: entrada de quem vai ficar presente
+      // quem vai ficar presente ainda não pagou: só entra quando a equipe libera (resposta 50 do Presidente, 30/12/2026)
       await agir('checkin', inscricao.presente.codigo)
+      await esperar(
+        'Check-in',
+        inscricao.presente.codigo,
+        'Recusado pelo servidor: A inscrição ainda não foi paga. A pessoa só entra se a equipe liberar.',
+      )
+      await ver(portaria, info, 'portaria: falta pagar, a equipe decide')
+      await cartao.getByRole('button', { name: 'Liberar a entrada' }).click()
+      await expect(cartao).toContainText('Entrou sem pagar a inscrição')
       await esperar(
         'Check-in',
         inscricao.presente.codigo,
@@ -1663,6 +1671,127 @@ test.describe('D. Crachá e portaria', () => {
       linhaDaAuditoria(page, 'REVOGAR', { quem: PRESIDENTE }),
     ).toBeVisible()
     await ver(page, info, 'auditoria: link criado e revogado')
+    expect(vigia.problemas()).toEqual([])
+  })
+})
+
+// =====================================================================================================================================
+// G. PAINEL GERENCIAL E FECHAMENTO
+// =====================================================================================================================================
+test.describe('G. Painel gerencial do evento', () => {
+  test('pagar o título da pessoa presente (com o centro de custo do evento), gerar o fechamento e conferir inscritos, presentes, vagas e receita', async ({
+    page,
+  }, info) => {
+    test.setTimeout(420_000)
+    const vigia = vigiar(page)
+    await entrar(page, 'presidente')
+    const baixasAntes = await abrirAuditoria(page, 'lancamentos_contabeis')
+    const fechamentosAntes = await abrirAuditoria(page, 'fechamentos_evento')
+
+    // ---- a baixa do título, pela tela de Títulos, no centro de custo do evento
+    await page.goto('/financeiro/titulos?periodo=todos')
+    await expect(
+      page.getByRole('heading', { name: 'Títulos', level: 1 }),
+    ).toBeVisible()
+    const cartao = page
+      .locator('div.rounded-md.border')
+      .filter({ hasText: `Inscrição de ${P_PRESENTE}` })
+    await expect(cartao).toHaveCount(1)
+    await expect(cartao).toContainText('Pendente')
+    await cartao.getByRole('button', { name: 'Baixar', exact: true }).click()
+    const form = cartao.locator('form')
+    await form.getByPlaceholder('Valor pago').fill(String(VALOR))
+    await form.getByPlaceholder('Forma de pagamento').fill('Pix de teste')
+    const contrapartida = form.locator('select').nth(0)
+    await expect(contrapartida.locator('option').nth(1)).toBeAttached()
+    await contrapartida.selectOption({ index: 1 })
+    const centro = form.locator('select').nth(1)
+    await expect(
+      centro.locator('option', { hasText: CODIGO_CENTRO }),
+    ).toBeAttached()
+    await escolherPorTexto(centro, CODIGO_CENTRO)
+    // a data de competência é "opcional" na tela, mas o servidor recusa a data vazia (achado já registrado pelos roteiros v5.4e): aqui vai preenchida
+    await form.locator('input[type="date"]').fill(diaEmBelem(0).iso)
+    await ver(page, info, 'baixa do titulo preenchida')
+    await form.getByRole('button', { name: 'Confirmar baixa' }).click()
+    const pago = cartao.getByText('Pago', { exact: true })
+    const recusa = form.getByRole('alert')
+    await expect(pago.or(recusa).first()).toBeVisible()
+    expect(
+      await recusa.allInnerTexts(),
+      'a baixa do título foi recusada pelo servidor',
+    ).toEqual([])
+    await expect(pago).toBeVisible()
+    await expect(cartao).toContainText(new RegExp(`Saldo ${padraoReais(0)}`))
+    await ver(page, info, 'titulo da pessoa presente pago')
+    expect(await abrirAuditoria(page, 'lancamentos_contabeis')).toBe(
+      baixasAntes + 1,
+    )
+    await expect(
+      linhaDaAuditoria(page, 'BAIXA_TITULO', { quem: PRESIDENTE }),
+    ).toBeVisible()
+
+    // ---- o fechamento do evento
+    await abrirEvento(page)
+    const fechamento = await secao(page, 'Fechamento financeiro')
+    await expect(fechamento).toContainText('Nenhum fechamento gerado ainda.')
+    await fechamento
+      .getByRole('button', { name: 'Gerar fechamento agora' })
+      .click()
+    await expect(
+      fechamento.getByText(
+        new RegExp(
+          `3 inscrito\\(s\\) · 1 presente\\(s\\)\\s+· arrecadado ${padraoReais(VALOR)} · custos ${padraoReais(0)} · resultado ${padraoReais(VALOR)}`,
+        ),
+      ),
+    ).toBeVisible()
+    await ver(page, info, 'fechamento gerado: 3 inscritos, 1 presente, receita')
+
+    // ---- o painel do evento depois de recarregar: vagas e comparação (inscritos, presentes, arrecadado, resultado)
+    await page.reload()
+    await expect(
+      page.getByRole('heading', { name: TITULO, level: 2 }),
+    ).toBeVisible()
+    const ocupadas = await lerVagas(page)
+    // inscritos que ocupam vaga: 1 gratuita + 3 do grupo; a cancelada devolve a vaga (o defeito de não devolver já foi anotado em C e não se repete aqui)
+    conferir(
+      'Vagas ocupadas no painel (a gratuita, a presente e a ausente, mais a cancelada se o sistema não a devolve e mais as vagas gastas por repetidas)',
+      ocupadas,
+      4 + vagasVazadas - (vagaDevolvidaNoCancelamento ? 1 : 0),
+    )
+    // a comparação das edições fica na parte "Edições recorrentes", na aba Programação (v9.3c)
+    await abrirAbaDoEvento(page, 'Programação')
+    const linhaDoEvento = page.getByRole('row').filter({ hasText: TITULO })
+    await expect(linhaDoEvento).toHaveCount(1)
+    const celulas = linhaDoEvento.getByRole('cell')
+    await expect(celulas.nth(2)).toHaveText('3')
+    await expect(celulas.nth(3)).toHaveText('1')
+    await expect(celulas.nth(4)).toHaveText(new RegExp(padraoReais(VALOR)))
+    await expect(celulas.nth(5)).toHaveText(new RegExp(padraoReais(VALOR)))
+    await expect(celulas.nth(6)).toHaveText('—')
+    const inscritos = await secao(page, SECAO_INSCRITOS)
+    await expect(statusDe(cartaoDe(inscritos, P_PRESENTE))).toHaveText(
+      'Presente',
+    )
+    await expect(statusDe(cartaoDe(inscritos, P_AUSENTE))).toHaveText(
+      'Pré-inscrito',
+    )
+    await expect(statusDe(cartaoDe(inscritos, P_CANCELADA))).toHaveText(
+      'Cancelado',
+    )
+    await ver(
+      page,
+      info,
+      'painel do evento: inscritos, presentes, vagas e receita',
+    )
+
+    expect(await abrirAuditoria(page, 'fechamentos_evento')).toBe(
+      fechamentosAntes + 1,
+    )
+    await expect(
+      linhaDaAuditoria(page, 'CREATE', { quem: PRESIDENTE }),
+    ).toBeVisible()
+    await ver(page, info, 'auditoria: fechamento gerado')
     expect(vigia.problemas()).toEqual([])
   })
 })
@@ -2037,127 +2166,6 @@ test.describe('F. Documentos emitidos', () => {
     await expect(page.getByText(P_PRESENTE)).toHaveCount(2)
     await expect(page.getByText(P_AUSENTE)).toHaveCount(1)
     await ver(page, info, 'documentos emitidos de todos os eventos')
-    expect(vigia.problemas()).toEqual([])
-  })
-})
-
-// =====================================================================================================================================
-// G. PAINEL GERENCIAL E FECHAMENTO
-// =====================================================================================================================================
-test.describe('G. Painel gerencial do evento', () => {
-  test('pagar o título da pessoa presente (com o centro de custo do evento), gerar o fechamento e conferir inscritos, presentes, vagas e receita', async ({
-    page,
-  }, info) => {
-    test.setTimeout(420_000)
-    const vigia = vigiar(page)
-    await entrar(page, 'presidente')
-    const baixasAntes = await abrirAuditoria(page, 'lancamentos_contabeis')
-    const fechamentosAntes = await abrirAuditoria(page, 'fechamentos_evento')
-
-    // ---- a baixa do título, pela tela de Títulos, no centro de custo do evento
-    await page.goto('/financeiro/titulos?periodo=todos')
-    await expect(
-      page.getByRole('heading', { name: 'Títulos', level: 1 }),
-    ).toBeVisible()
-    const cartao = page
-      .locator('div.rounded-md.border')
-      .filter({ hasText: `Inscrição de ${P_PRESENTE}` })
-    await expect(cartao).toHaveCount(1)
-    await expect(cartao).toContainText('Pendente')
-    await cartao.getByRole('button', { name: 'Baixar', exact: true }).click()
-    const form = cartao.locator('form')
-    await form.getByPlaceholder('Valor pago').fill(String(VALOR))
-    await form.getByPlaceholder('Forma de pagamento').fill('Pix de teste')
-    const contrapartida = form.locator('select').nth(0)
-    await expect(contrapartida.locator('option').nth(1)).toBeAttached()
-    await contrapartida.selectOption({ index: 1 })
-    const centro = form.locator('select').nth(1)
-    await expect(
-      centro.locator('option', { hasText: CODIGO_CENTRO }),
-    ).toBeAttached()
-    await escolherPorTexto(centro, CODIGO_CENTRO)
-    // a data de competência é "opcional" na tela, mas o servidor recusa a data vazia (achado já registrado pelos roteiros v5.4e): aqui vai preenchida
-    await form.locator('input[type="date"]').fill(diaEmBelem(0).iso)
-    await ver(page, info, 'baixa do titulo preenchida')
-    await form.getByRole('button', { name: 'Confirmar baixa' }).click()
-    const pago = cartao.getByText('Pago', { exact: true })
-    const recusa = form.getByRole('alert')
-    await expect(pago.or(recusa).first()).toBeVisible()
-    expect(
-      await recusa.allInnerTexts(),
-      'a baixa do título foi recusada pelo servidor',
-    ).toEqual([])
-    await expect(pago).toBeVisible()
-    await expect(cartao).toContainText(new RegExp(`Saldo ${padraoReais(0)}`))
-    await ver(page, info, 'titulo da pessoa presente pago')
-    expect(await abrirAuditoria(page, 'lancamentos_contabeis')).toBe(
-      baixasAntes + 1,
-    )
-    await expect(
-      linhaDaAuditoria(page, 'BAIXA_TITULO', { quem: PRESIDENTE }),
-    ).toBeVisible()
-
-    // ---- o fechamento do evento
-    await abrirEvento(page)
-    const fechamento = await secao(page, 'Fechamento financeiro')
-    await expect(fechamento).toContainText('Nenhum fechamento gerado ainda.')
-    await fechamento
-      .getByRole('button', { name: 'Gerar fechamento agora' })
-      .click()
-    await expect(
-      fechamento.getByText(
-        new RegExp(
-          `3 inscrito\\(s\\) · 1 presente\\(s\\)\\s+· arrecadado ${padraoReais(VALOR)} · custos ${padraoReais(0)} · resultado ${padraoReais(VALOR)}`,
-        ),
-      ),
-    ).toBeVisible()
-    await ver(page, info, 'fechamento gerado: 3 inscritos, 1 presente, receita')
-
-    // ---- o painel do evento depois de recarregar: vagas e comparação (inscritos, presentes, arrecadado, resultado)
-    await page.reload()
-    await expect(
-      page.getByRole('heading', { name: TITULO, level: 2 }),
-    ).toBeVisible()
-    const ocupadas = await lerVagas(page)
-    // inscritos que ocupam vaga: 1 gratuita + 3 do grupo; a cancelada devolve a vaga (o defeito de não devolver já foi anotado em C e não se repete aqui)
-    conferir(
-      'Vagas ocupadas no painel (a gratuita, a presente e a ausente, mais a cancelada se o sistema não a devolve e mais as vagas gastas por repetidas)',
-      ocupadas,
-      4 + vagasVazadas - (vagaDevolvidaNoCancelamento ? 1 : 0),
-    )
-    // a comparação das edições fica na parte "Edições recorrentes", na aba Programação (v9.3c)
-    await abrirAbaDoEvento(page, 'Programação')
-    const linhaDoEvento = page.getByRole('row').filter({ hasText: TITULO })
-    await expect(linhaDoEvento).toHaveCount(1)
-    const celulas = linhaDoEvento.getByRole('cell')
-    await expect(celulas.nth(2)).toHaveText('3')
-    await expect(celulas.nth(3)).toHaveText('1')
-    await expect(celulas.nth(4)).toHaveText(new RegExp(padraoReais(VALOR)))
-    await expect(celulas.nth(5)).toHaveText(new RegExp(padraoReais(VALOR)))
-    await expect(celulas.nth(6)).toHaveText('—')
-    const inscritos = await secao(page, SECAO_INSCRITOS)
-    await expect(statusDe(cartaoDe(inscritos, P_PRESENTE))).toHaveText(
-      'Presente',
-    )
-    await expect(statusDe(cartaoDe(inscritos, P_AUSENTE))).toHaveText(
-      'Pré-inscrito',
-    )
-    await expect(statusDe(cartaoDe(inscritos, P_CANCELADA))).toHaveText(
-      'Cancelado',
-    )
-    await ver(
-      page,
-      info,
-      'painel do evento: inscritos, presentes, vagas e receita',
-    )
-
-    expect(await abrirAuditoria(page, 'fechamentos_evento')).toBe(
-      fechamentosAntes + 1,
-    )
-    await expect(
-      linhaDaAuditoria(page, 'CREATE', { quem: PRESIDENTE }),
-    ).toBeVisible()
-    await ver(page, info, 'auditoria: fechamento gerado')
     expect(vigia.problemas()).toEqual([])
   })
 })

@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { z } from 'zod'
 
 import { Paginador } from '@/components/data/Paginador'
+import { SaldoInicial } from '@/components/financeiro/SaldoInicial'
 import { ErroCampo, FormShell } from '@/components/forms/FormShell'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
@@ -261,6 +262,7 @@ export function ContasFinanceirasPage() {
                   {cf.agencia && ` · Ag. ${cf.agencia}`}
                   {cf.numero_conta && ` · Conta ${cf.numero_conta}`}
                 </p>
+                <SaldoInicial conta={cf} />
               </div>
               <p className="font-medium">{formatarReais(cf.saldo)}</p>
             </div>

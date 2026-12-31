@@ -31,6 +31,7 @@ from app.models.projetos import AlocacaoVoluntario, EquipeProjeto, ProjetoEvento
 from app.security import hash_senha
 from app.nomes_das_permissoes import nome_da_permissao
 from app.services import comunicacao, retencao
+from tests.apoio_mensalidade import id_de_um_plano
 from tests.test_conselho_fiscal import _criar_associado, _headers
 
 HOJE = comunicacao.hoje()
@@ -126,7 +127,7 @@ def test_a_situacao_e_calculada_na_hora_e_o_desligado_nunca_recebe(client, db, a
     licenciado, _ = _criar_associado(db, _nome("Licenciado"))
     desligado, _ = _criar_associado(db, _nome("Desligado"))
     # o rótulo guardado diz "em dia" para os três: a conta e a licença mandam
-    db.add(TituloFinanceiro(tipo_titulo="A Receber", id_associado=devedor.id_associado, descricao="Mensalidade", valor_original=50, saldo_devedor=50,
+    db.add(TituloFinanceiro(tipo_titulo="A Receber", id_associado=devedor.id_associado, descricao="Mensalidade", id_plano_contribuicao=id_de_um_plano(db), valor_original=50, saldo_devedor=50,
                             data_vencimento=datetime.utcnow() - timedelta(days=120), status="Aberto"))
     db.get(Associado, licenciado.id_associado).data_fim_licenca = datetime.utcnow() + timedelta(days=30)
     db.get(Associado, desligado.id_associado).status_arrolamento = "Desligado"
@@ -453,7 +454,7 @@ def _so_comunicar(db):
 
 def test_quem_so_tem_comunicar_nao_filtra_pela_situacao_nem_ve_os_nomes_de_um_grupo_por_situacao(client, db, auth_headers):
     devedor, _ = _criar_associado(db, _nome("Devedor Sigiloso"))
-    db.add(TituloFinanceiro(tipo_titulo="A Receber", id_associado=devedor.id_associado, descricao="Mensalidade", valor_original=50, saldo_devedor=50,
+    db.add(TituloFinanceiro(tipo_titulo="A Receber", id_associado=devedor.id_associado, descricao="Mensalidade", id_plano_contribuicao=id_de_um_plano(db), valor_original=50, saldo_devedor=50,
                             data_vencimento=datetime.utcnow() - timedelta(days=120), status="Aberto"))
     db.commit()
     projeto = _projeto(db, equipe=[devedor])
@@ -482,11 +483,11 @@ def test_calcular_categorias_em_lote_da_o_mesmo_que_uma_a_uma(client, db):
     experiencia, _ = _criar_associado(db, _nome("Lote Experiencia"))
     dentro_da_tolerancia, _ = _criar_associado(db, _nome("Lote Atraso Curto"))
     vencido = datetime.utcnow() - timedelta(days=120)
-    db.add(TituloFinanceiro(tipo_titulo="A Receber", id_associado=dentro_da_tolerancia.id_associado, descricao="M", valor_original=1, saldo_devedor=1,
+    db.add(TituloFinanceiro(tipo_titulo="A Receber", id_associado=dentro_da_tolerancia.id_associado, descricao="M", id_plano_contribuicao=id_de_um_plano(db), valor_original=1, saldo_devedor=1,
                             data_vencimento=datetime.utcnow() - timedelta(days=5), status="Aberto"))
-    db.add(TituloFinanceiro(tipo_titulo="A Receber", id_associado=devedor.id_associado, descricao="M", valor_original=1, saldo_devedor=1, data_vencimento=vencido, status="Aberto"))
-    db.add(TituloFinanceiro(tipo_titulo="A Receber", id_associado=pago.id_associado, descricao="M", valor_original=1, saldo_devedor=0, data_vencimento=vencido, status="Pago"))
-    db.add(TituloFinanceiro(tipo_titulo="A Receber", id_associado=licenca.id_associado, descricao="M", valor_original=1, saldo_devedor=1, data_vencimento=vencido, status="Aberto"))
+    db.add(TituloFinanceiro(tipo_titulo="A Receber", id_associado=devedor.id_associado, descricao="M", id_plano_contribuicao=id_de_um_plano(db), valor_original=1, saldo_devedor=1, data_vencimento=vencido, status="Aberto"))
+    db.add(TituloFinanceiro(tipo_titulo="A Receber", id_associado=pago.id_associado, descricao="M", id_plano_contribuicao=id_de_um_plano(db), valor_original=1, saldo_devedor=0, data_vencimento=vencido, status="Pago"))
+    db.add(TituloFinanceiro(tipo_titulo="A Receber", id_associado=licenca.id_associado, descricao="M", id_plano_contribuicao=id_de_um_plano(db), valor_original=1, saldo_devedor=1, data_vencimento=vencido, status="Aberto"))
     db.get(Associado, licenca.id_associado).data_fim_licenca = datetime.utcnow() + timedelta(days=5)
     db.get(Associado, experiencia.id_associado).data_fim_experiencia = datetime.utcnow() + timedelta(days=5)
     db.commit()

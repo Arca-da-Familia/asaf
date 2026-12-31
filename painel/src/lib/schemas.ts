@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
 import { validarCpf } from '@/lib/cpf'
+import { hojeParaCampoDeData } from '@/lib/atendimentos'
 import { paraUtcIso } from '@/lib/datas'
 import { lerValorEmReais } from '@/lib/valores'
 
@@ -18,6 +19,15 @@ const inteiroPositivoOpcional = z.preprocess(
   z.coerce.number().int().positive().optional(),
 )
 const textoOpcional = z.preprocess(emBrancoVira, z.string().optional())
+// data do campo de data (aaaa-mm-dd), que se compara como texto
+const naoNoFuturo = (dia: string) => dia <= hojeParaCampoDeData()
+const dataDeEntrada = z.preprocess(
+  emBrancoVira,
+  z
+    .string()
+    .refine(naoNoFuturo, 'A data de entrada não pode estar no futuro.')
+    .optional(),
+)
 
 // v0.2.8 — schemas Zod compartilhados entre formulário (validação de entrada) e contrato de
 // API (validação da resposta em lib/api.ts). O objetivo: se o backend mudar/remover um campo,
@@ -54,6 +64,7 @@ export const associadoMasterSchema = z.object({
   cidade: z.string().min(1, 'Informe a cidade.'),
   estado: z.string().length(2, 'UF com 2 letras.'),
   data_nascimento: textoOpcional,
+  data_admissao: dataDeEntrada,
   estado_civil: z.string().optional(),
   profissao: z.string().optional(),
   naturalidade: z.string().optional(),
@@ -68,24 +79,46 @@ export const concederAcessoSchema = z.object({
     .min(8, 'A senha deve ter pelo menos 8 caracteres.'),
 })
 
+const CAMPOS_DO_ENDERECO = [
+  'cep',
+  'logradouro',
+  'numero',
+  'bairro',
+  'cidade',
+  'estado',
+] as const
+
 // Usado pelo formulário "Editar associado" (pages/AssociadoDetalhe.tsx, v2.5.1) - mesmos campos
-// de associadoMasterSchema, sem CPF (nunca editável depois do cadastro).
-export const associadoEditarSchema = z.object({
-  nome_completo: z.string().min(3, 'Informe o nome completo.'),
-  email_contato: z.string().email('E-mail inválido.'),
-  telefone_whatsapp: z.string().min(10, 'Informe um telefone válido.'),
-  categoria: z.string().min(1, 'Selecione uma categoria.'),
-  cep: z.string().min(8, 'CEP deve ter 8 dígitos.').max(9),
-  logradouro: z.string().min(1, 'Informe o logradouro.'),
-  numero: z.string().min(1, 'Informe o número.'),
-  bairro: z.string().min(1, 'Informe o bairro.'),
-  cidade: z.string().min(1, 'Informe a cidade.'),
-  estado: z.string().length(2, 'UF com 2 letras.'),
-  data_nascimento: textoOpcional,
-  estado_civil: z.string().optional(),
-  profissao: z.string().optional(),
-  naturalidade: z.string().optional(),
-})
+// de associadoMasterSchema, sem CPF (nunca editável depois do cadastro). Quem veio da planilha pode não ter contato nem endereço: em branco passa, e a
+// data de entrada se corrige sem eles. O que a pessoa já tem não fica em branco, e o endereço começado vai até o fim.
+export const associadoEditarSchema = (antes: {
+  email_contato: string | null
+  telefone_whatsapp: string | null
+  endereco: Record<(typeof CAMPOS_DO_ENDERECO)[number], string | null>
+}) =>
+  z.preprocess(
+    (v: Record<string, unknown>) => {
+      const dados = { ...v }
+      const liberar = (campos: readonly string[]) => {
+        for (const c of campos) if (dados[c] === '') delete dados[c]
+      }
+      if (!antes.email_contato) liberar(['email_contato'])
+      if (!antes.telefone_whatsapp) liberar(['telefone_whatsapp'])
+      if (!CAMPOS_DO_ENDERECO.some((c) => antes.endereco[c] || dados[c]))
+        liberar(CAMPOS_DO_ENDERECO)
+      return dados
+    },
+    associadoMasterSchema.omit({ cpf: true }).partial({
+      email_contato: true,
+      telefone_whatsapp: true,
+      cep: true,
+      logradouro: true,
+      numero: true,
+      bairro: true,
+      cidade: true,
+      estado: true,
+    }),
+  )
 
 export const cargoCriarSchema = z.object({
   titulo_cargo: z.string().min(1, 'Informe o cargo.'),
@@ -620,7 +653,7 @@ export const isencaoContribuicaoCriarSchema = z.object({
 // Usado por "Gerar Cobranças" (pages/GerarCobrancas.tsx, v3.2) - sempre roda como prévia
 // primeiro (confirmar=false); "Confirmar" é uma ação separada, nunca o mesmo clique.
 export const gerarCobrancasSchema = z.object({
-  competencia: z.string().regex(/^\d{4}-\d{2}$/, 'Use o formato AAAA-MM.'),
+  competencia: z.string().regex(/^\d{4}-\d{2}$/, 'Escolha o mês.'),
 })
 
 // Usado por "Campanha de Desconto por Pagamento Antecipado" (pages/PlanosContribuicao.tsx,
@@ -656,9 +689,7 @@ export const gerarCobrancaBlocoSchema = z.object({
     .number()
     .int({ message: 'Selecione o plano.' })
     .positive({ message: 'Selecione o plano.' }),
-  competencia_inicio: z
-    .string()
-    .regex(/^\d{4}-\d{2}$/, 'Use o formato AAAA-MM.'),
+  competencia_inicio: z.string().regex(/^\d{4}-\d{2}$/, 'Escolha o mês.'),
 })
 
 // Usado por "Negociação de Dívida" (pages/NegociacaoDivida.tsx, v3.2.2) - a seleção de títulos
@@ -676,6 +707,23 @@ export const negociacaoDividaCriarSchema = z.object({
 
 // Usado por "Razão Contábil" (pages/RazaoContabil.tsx, v2.5.10) - o backend também recusa
 // motivo com menos de 5 caracteres e lançamento já estornado (mensagem real é mostrada).
+export const saldoInicialSchema = z.object({
+  valor: z
+    .string()
+    .refine(
+      (v) => lerValorEmReais(v) !== null,
+      'Informe o saldo da conta, maior que zero (ex.: 1.250,40).',
+    ),
+  data: z
+    .string()
+    .min(1, 'Informe a data.')
+    .refine(naoNoFuturo, 'A data não pode estar no futuro.'),
+  id_conta_patrimonio: z.coerce
+    .number()
+    .positive({ message: 'Escolha a conta de patrimônio.' }),
+  origem: z.string().trim().min(3, 'Diga de onde vem este valor.').max(200),
+})
+
 export const estornoCriarSchema = z.object({
   motivo: z.string().min(5, 'Informe o motivo (mínimo 5 caracteres).'),
 })

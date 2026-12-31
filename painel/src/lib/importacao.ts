@@ -1,5 +1,8 @@
 import Papa from 'papaparse'
 
+import { formatarCpf, somenteDigitos, validarCpf } from '@/lib/cpf'
+import { simplificar } from '@/lib/texto'
+
 // v1.3 - parsing acontece no navegador (o arquivo bruto nunca sobe pro servidor). Só CSV por
 // enquanto: a única biblioteca client-side madura para .xlsx (SheetJS `xlsx` via npm) tem duas
 // vulnerabilidades de alta severidade sem correção disponível (prototype pollution + ReDoS) -
@@ -8,22 +11,43 @@ import Papa from 'papaparse'
 export type PlanilhaParseada = {
   cabecalhos: string[]
   linhas: Record<string, string>[]
+  /** O número que cada linha tem na planilha aberta (a dos nomes das colunas é a 1). */
+  numeros: number[]
 }
 
-export function parseArquivoCsv(arquivo: File): Promise<PlanilhaParseada> {
-  return new Promise((resolve, reject) => {
-    Papa.parse<Record<string, string>>(arquivo, {
-      header: true,
-      skipEmptyLines: true,
-      complete: (resultado) => {
-        resolve({
-          cabecalhos: resultado.meta.fields ?? [],
-          linhas: resultado.data,
-        })
-      },
-      error: (erro: Error) => reject(erro),
-    })
+/** O "CSV (separado por vírgulas)" do Excel em português sai no formato antigo do Windows, e não em UTF-8: sem reconhecer, "João" viraria "Jo�o". */
+function lerTexto(conteudo: Uint8Array): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(conteudo)
+  } catch {
+    return new TextDecoder('windows-1252').decode(conteudo)
+  }
+}
+
+export async function parseArquivoCsv(
+  arquivo: File,
+): Promise<PlanilhaParseada> {
+  const texto = lerTexto(new Uint8Array(await arquivo.arrayBuffer()))
+  // a linha em branco é pulada aqui, e não pelo leitor: ela conta no número que a pessoa vê na planilha
+  // (o separador é descoberto antes, sem as linhas em branco, que atrapalham a conta do leitor numa planilha pequena)
+  const { delimiter } = Papa.parse(texto, {
+    preview: 10,
+    skipEmptyLines: true,
+  }).meta
+  const [titulos, ...linhas] = Papa.parse<string[]>(texto, { delimiter })
+    .data.map((celulas, i) => ({ celulas, numero: i + 1 }))
+    .filter(({ celulas }) => celulas.some((c) => c.trim()))
+  const cabecalhos = (titulos?.celulas ?? []).map((titulo, i, todos) => {
+    if (!titulo.trim()) return `Coluna ${i + 1}`
+    return todos.indexOf(titulo) < i ? `${titulo} (coluna ${i + 1})` : titulo
   })
+  return {
+    cabecalhos,
+    linhas: linhas.map(({ celulas }) =>
+      Object.fromEntries(cabecalhos.map((c, i) => [c, celulas[i] ?? ''])),
+    ),
+    numeros: linhas.map(({ numero }) => numero),
+  }
 }
 
 export const CAMPOS_SISTEMA = [
@@ -38,6 +62,11 @@ export const CAMPOS_SISTEMA = [
   {
     chave: 'data_nascimento',
     rotulo: 'Data de nascimento (dia/mês/ano)',
+    obrigatorio: false,
+  },
+  {
+    chave: 'data_admissao',
+    rotulo: 'Data de entrada na associação (dia/mês/ano)',
     obrigatorio: false,
   },
   { chave: 'categoria', rotulo: 'Categoria', obrigatorio: false },
@@ -57,6 +86,14 @@ export function sugerirMapeamento(cabecalhos: string[]): MapeamentoColunas {
     email_contato: ['email', 'e-mail'],
     telefone_whatsapp: ['telefone', 'whatsapp', 'celular'],
     data_nascimento: ['nascimento', 'data de nascimento', 'data nasc'],
+    data_admissao: [
+      'data de entrada',
+      'data da entrada',
+      'data de entrada na associacao',
+      'admissao',
+      'data de admissao',
+      'associado desde',
+    ],
     categoria: ['categoria'],
   }
   const mapeamento: MapeamentoColunas = {}
@@ -88,9 +125,105 @@ export function aplicarMapeamento(
       const coluna = mapeamento[campo.chave]
       const valor = coluna ? (linha[coluna] ?? '').trim() : ''
       resultado[campo.chave] =
-        campo.chave === 'data_nascimento' ? dataParaOSistema(valor) : valor
+        campo.chave === 'data_nascimento' || campo.chave === 'data_admissao'
+          ? dataParaOSistema(valor)
+          : valor
     }
     return resultado
+  })
+}
+
+export type LinhaDaPlanilha = Record<ChaveCampoSistema, string>
+
+const CATEGORIA_DE_QUEM_NAO_INFORMA = 'Efetivo'
+
+/** A data da linha como a pessoa a escreveu, mesmo quando ela não existe no calendário (31/02/1980). */
+export function dataDaPlanilha(dia: string): string {
+  return dia.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3/$2/$1')
+}
+
+/** O dia existe no calendário e está no formato do sistema (31/02 não existe). */
+function diaExiste(dia: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) return false
+  const lido = new Date(`${dia}T12:00:00Z`)
+  return !Number.isNaN(lido.getTime()) && lido.toISOString().startsWith(dia)
+}
+
+/** O que há de errado no CPF, com o conserto quando foi o Excel que o estragou (ou `null`). */
+function erroDoCpf(cpf: string): string | null {
+  if (validarCpf(cpf)) return null
+  if (!cpf) return 'Falta o CPF.'
+  if (/\dE\+\d/i.test(cpf))
+    return 'O Excel abreviou este CPF. Deixe a coluna do CPF como Texto e escreva o número inteiro.'
+  const comZero = somenteDigitos(cpf).padStart(11, '0')
+  if (/^\d{9,10}$/.test(cpf) && validarCpf(comZero))
+    return `CPF sem o zero do começo, que o Excel tira. Deixe a coluna do CPF como Texto e escreva ${formatarCpf(comZero)}.`
+  return 'CPF inválido.'
+}
+
+/**
+ * Confere uma linha antes de gravar: devolve o que há de errado nela (ou `null`) e a linha com a categoria escrita como no cadastro ("EFETIVO" e
+ * "efetivo" viram "Efetivo"). A categoria que não existe é apontada, nunca trocada: a cobrança compara a categoria letra por letra com a do plano.
+ */
+export function conferirLinha(
+  linha: LinhaDaPlanilha,
+  categorias: string[],
+  hoje: string,
+): { linha: LinhaDaPlanilha; erro: string | null } {
+  const informada = linha.categoria || CATEGORIA_DE_QUEM_NAO_INFORMA
+  const categoria = categorias.find(
+    (c) => simplificar(c) === simplificar(informada),
+  )
+  const datas = [
+    ['Data de nascimento', linha.data_nascimento],
+    ['Data de entrada', linha.data_admissao],
+  ] as const
+  const dataRuim = datas.find(([, d]) => d && !diaExiste(d))
+  const cpfRuim = erroDoCpf(linha.cpf)
+  const dataFutura = datas.find(([, d]) => d > hoje)
+  let erro: string | null = null
+  if (linha.nome_completo.length < 3) erro = 'Nome incompleto.'
+  else if (cpfRuim) erro = cpfRuim
+  else if (dataRuim)
+    erro = `${dataRuim[0]} inválida: “${dataDaPlanilha(dataRuim[1])}”. Escreva como 22/07/1975.`
+  else if (dataFutura) erro = `${dataFutura[0]} não pode estar no futuro.`
+  else if (linha.data_admissao && linha.data_admissao < linha.data_nascimento)
+    erro = 'Data de entrada antes do nascimento.'
+  else if (!categoria)
+    erro = `A categoria “${informada}” não existe. Use uma destas: ${categorias.join(', ')}.`
+  return { linha: { ...linha, categoria: categoria ?? informada }, erro }
+}
+
+/**
+ * Procura a mesma pessoa duas vezes na planilha e devolve o que há de errado em cada linha (ou `null`). Repetida igual, só a primeira entra. Com o nome
+ * ou o CPF diferente, uma das duas está errada e não dá para saber qual: nenhuma entra (o CPF não se corrige depois do cadastro).
+ */
+export function apontarRepetidas(
+  linhas: (Pick<
+    LinhaDaPlanilha,
+    'nome_completo' | 'cpf' | 'data_nascimento'
+  > & {
+    numero: number
+  })[],
+): (string | null)[] {
+  const chaves = linhas.map((l) => ({
+    numero: l.numero,
+    cpf: somenteDigitos(l.cpf),
+    nome: simplificar(l.nome_completo),
+    nascimento: l.data_nascimento,
+  }))
+  return chaves.map((l, i) => {
+    for (const [j, outra] of chaves.entries()) {
+      if (i === j) continue
+      const mesmoNome = l.nome === outra.nome
+      if (l.cpf === outra.cpf) {
+        if (!mesmoNome)
+          return `O mesmo CPF está na linha ${outra.numero}, com outro nome.`
+        if (j < i) return `É a mesma pessoa da linha ${outra.numero}.`
+      } else if (mesmoNome && l.nascimento && l.nascimento === outra.nascimento)
+        return `A mesma pessoa está na linha ${outra.numero}, com outro CPF.`
+    }
+    return null
   })
 }
 
@@ -104,6 +237,7 @@ export const COLUNAS_DA_PLANILHA_MODELO = [
   'Telefone',
   'Data de nascimento',
   'Categoria',
+  'Data de entrada',
 ]
 
 export function planilhaModeloCsv(): string {

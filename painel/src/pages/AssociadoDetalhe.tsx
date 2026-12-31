@@ -37,6 +37,7 @@ import {
   removerDependente,
   urlArquivo,
 } from '@/lib/api'
+import { hojeParaCampoDeData } from '@/lib/atendimentos'
 import { PERMISSAO_VER_CPF_COMPLETO } from '@/lib/cpf-protegido'
 import { formatarData } from '@/lib/datas'
 import { useMenuDoModuloRecolhido } from '@/lib/menu-do-modulo'
@@ -48,7 +49,7 @@ import {
   dependenteCriarSchema,
 } from '@/lib/schemas'
 
-type AssociadoEditarForm = z.infer<typeof associadoEditarSchema>
+type AssociadoEditarForm = z.infer<ReturnType<typeof associadoEditarSchema>>
 
 // v2.5.1 (FASE 2.5 - Painel) - completa o módulo Associados: editar dados/foto, gerenciar
 // cargos e vínculos familiares. Antes disso só existia via `/admin/secretaria` (removida em
@@ -198,6 +199,7 @@ function DadosEFotoTab({
 }) {
   const queryClient = useQueryClient()
   const [erroFoto, setErroFoto] = useState<string | null>(null)
+  const temEndereco = Object.values(associado.endereco).some(Boolean)
 
   const { data: categorias } = useQuery({
     queryKey: ['opcoes-legado', 'categoria_associado'],
@@ -213,6 +215,7 @@ function DadosEFotoTab({
       editarAssociado(idAssociado, {
         ...v,
         data_nascimento: v.data_nascimento || undefined,
+        data_admissao: v.data_admissao || undefined,
         estado_civil: v.estado_civil || undefined,
         profissao: v.profissao || undefined,
         naturalidade: v.naturalidade || undefined,
@@ -289,11 +292,11 @@ function DadosEFotoTab({
       <section className="min-w-0 rounded-2xl border border-border bg-card p-5 shadow-card sm:p-6">
         <h2 className="mb-4 font-semibold">Dados cadastrais</h2>
         <FormShell<AssociadoEditarForm>
-          schema={associadoEditarSchema}
+          schema={associadoEditarSchema(associado)}
           defaultValues={{
             nome_completo: associado.nome_completo,
-            email_contato: associado.email_contato,
-            telefone_whatsapp: associado.telefone_whatsapp,
+            email_contato: associado.email_contato ?? '',
+            telefone_whatsapp: associado.telefone_whatsapp ?? '',
             categoria: associado.categoria,
             cep: associado.endereco.cep,
             logradouro: associado.endereco.logradouro,
@@ -302,6 +305,7 @@ function DadosEFotoTab({
             cidade: associado.endereco.cidade,
             estado: associado.endereco.estado,
             data_nascimento: associado.data_nascimento ?? '',
+            data_admissao: associado.data_admissao ?? '',
             estado_civil: associado.estado_civil ?? '',
             profissao: associado.profissao ?? '',
             naturalidade: associado.naturalidade ?? '',
@@ -322,7 +326,9 @@ function DadosEFotoTab({
                   />
                 </div>
                 <div>
-                  <label className="text-sm font-medium">E-mail *</label>
+                  <label className="text-sm font-medium">
+                    E-mail{associado.email_contato && ' *'}
+                  </label>
                   <input
                     {...form.register('email_contato')}
                     className="mt-1 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
@@ -333,7 +339,7 @@ function DadosEFotoTab({
                 </div>
                 <div>
                   <label className="text-sm font-medium">
-                    Telefone (WhatsApp) *
+                    Telefone (WhatsApp){associado.telefone_whatsapp && ' *'}
                   </label>
                   <input
                     {...form.register('telefone_whatsapp')}
@@ -370,6 +376,29 @@ function DadosEFotoTab({
                   />
                 </div>
                 <div>
+                  <label htmlFor="data-entrada" className="text-sm font-medium">
+                    Data de entrada na associação
+                  </label>
+                  <input
+                    id="data-entrada"
+                    type="date"
+                    max={hojeParaCampoDeData()}
+                    aria-describedby="data-entrada-dica"
+                    {...form.register('data_admissao')}
+                    className="mt-1 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
+                  />
+                  <p
+                    id="data-entrada-dica"
+                    className="mt-1 text-xs text-muted-foreground"
+                  >
+                    A contribuição é cobrada a partir do mês da entrada. A
+                    mudança fica na Auditoria.
+                  </p>
+                  <ErroCampo
+                    mensagem={form.formState.errors.data_admissao?.message}
+                  />
+                </div>
+                <div>
                   <label className="text-sm font-medium">Estado civil</label>
                   <select
                     {...form.register('estado_civil')}
@@ -400,9 +429,17 @@ function DadosEFotoTab({
               </div>
 
               <h3 className="pt-2 text-sm font-semibold">Endereço</h3>
+              {!temEndereco && (
+                <p className="text-xs text-muted-foreground">
+                  Esta pessoa ainda não tem endereço. Pode ficar em branco; se
+                  começar a preencher, complete todos os campos.
+                </p>
+              )}
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="text-sm font-medium">CEP *</label>
+                  <label className="text-sm font-medium">
+                    CEP{temEndereco && ' *'}
+                  </label>
                   <input
                     {...form.register('cep')}
                     className="mt-1 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
@@ -410,7 +447,9 @@ function DadosEFotoTab({
                   <ErroCampo mensagem={form.formState.errors.cep?.message} />
                 </div>
                 <div>
-                  <label className="text-sm font-medium">Logradouro *</label>
+                  <label className="text-sm font-medium">
+                    Logradouro{temEndereco && ' *'}
+                  </label>
                   <input
                     {...form.register('logradouro')}
                     className="mt-1 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
@@ -420,7 +459,9 @@ function DadosEFotoTab({
                   />
                 </div>
                 <div>
-                  <label className="text-sm font-medium">Número *</label>
+                  <label className="text-sm font-medium">
+                    Número{temEndereco && ' *'}
+                  </label>
                   <input
                     {...form.register('numero')}
                     className="mt-1 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
@@ -428,7 +469,9 @@ function DadosEFotoTab({
                   <ErroCampo mensagem={form.formState.errors.numero?.message} />
                 </div>
                 <div>
-                  <label className="text-sm font-medium">Bairro *</label>
+                  <label className="text-sm font-medium">
+                    Bairro{temEndereco && ' *'}
+                  </label>
                   <input
                     {...form.register('bairro')}
                     className="mt-1 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
@@ -436,7 +479,9 @@ function DadosEFotoTab({
                   <ErroCampo mensagem={form.formState.errors.bairro?.message} />
                 </div>
                 <div>
-                  <label className="text-sm font-medium">Cidade *</label>
+                  <label className="text-sm font-medium">
+                    Cidade{temEndereco && ' *'}
+                  </label>
                   <input
                     {...form.register('cidade')}
                     className="mt-1 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
@@ -444,7 +489,9 @@ function DadosEFotoTab({
                   <ErroCampo mensagem={form.formState.errors.cidade?.message} />
                 </div>
                 <div>
-                  <label className="text-sm font-medium">Estado (UF) *</label>
+                  <label className="text-sm font-medium">
+                    Estado (UF){temEndereco && ' *'}
+                  </label>
                   <input
                     {...form.register('estado')}
                     maxLength={2}

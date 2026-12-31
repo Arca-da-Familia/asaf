@@ -35,8 +35,8 @@ from app.models.associados import Associado
 from app.models.core import ConfiguracaoInstitucional
 from app.models.financeiro import LembreteMensalidadeEnviado, TituloFinanceiro
 from app.models.preferencias_de_comunicacao import LEMBRETES_DE_MENSALIDADE
-from app.services import comunicacao, envio_de_avisos, notificacoes, pix, preferencias_de_comunicacao
-from app.services.categoria_associado import _ESTADOS_CALCULAVEIS
+from app.services import comunicacao, divida_de_quem_saiu, envio_de_avisos, notificacoes, pix, preferencias_de_comunicacao
+from app.services.categoria_associado import _ESTADOS_CALCULAVEIS, torna_inadimplente
 from app.services.formato import reais
 
 LOG = logging.getLogger("asaf.lembretes")
@@ -108,6 +108,7 @@ def _corpo_lembrete(titulo: TituloFinanceiro, payload_pix: str, tipo_lembrete: s
         f"{reais(titulo.saldo_devedor)}.\n\n"
         f"Pix copia e cola (abra o app do seu banco, Pix > Pix Copia e Cola):\n{payload_pix}\n"
         f"{aviso_atraso}\n"
+        f"Se você já pagou, desconsidere este aviso.\n\n"
         f"Este é um lembrete automático - nenhum valor foi debitado, o pagamento continua "
         f"sendo feito por você, quando quiser.\n"
     )
@@ -158,6 +159,8 @@ def rodada_de_lembretes(db: Session, hoje: Optional[datetime] = None) -> dict:
             .all()
         )
         for titulo in titulos:
+            if divida_de_quem_saiu.faleceu(db, titulo.id_associado):
+                continue  # do falecido nada é lembrado (decisão do Presidente, 30/12/2026)
             ja_enviados = {
                 t for (t,) in db.query(LembreteMensalidadeEnviado.tipo_lembrete).filter(LembreteMensalidadeEnviado.id_titulo == titulo.id_titulo).all()
             }
@@ -179,6 +182,10 @@ def rodada_de_lembretes(db: Session, hoje: Optional[datetime] = None) -> dict:
 
             try:
                 payload_pix = pix.payload_pix_do_titulo(db, titulo)
+                # só a mensalidade tira direitos: na conta de evento ou de reserva, a frase da reabilitação não cabe
+                pagar_reabilita = associado.status_arrolamento in _ESTADOS_CALCULAVEIS and db.query(
+                    db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == titulo.id_titulo, *torna_inadimplente(db)).exists()
+                ).scalar()
                 rodape, cabecalhos = preferencias_de_comunicacao.rodape(db, associado.id_pessoa, LEMBRETES_DE_MENSALIDADE)
                 db.add(LembreteMensalidadeEnviado(id_titulo=titulo.id_titulo, tipo_lembrete=tipo_lembrete))
                 db.flush()
@@ -186,7 +193,7 @@ def rodada_de_lembretes(db: Session, hoje: Optional[datetime] = None) -> dict:
                     email,
                     assunto=f"Lembrete de {'mensalidade' if _e_contribuicao(titulo) else 'pagamento'} - {titulo.descricao}",
                     corpo_texto=_corpo_lembrete(
-                        titulo, payload_pix, tipo_lembrete, hoje_data, pagar_reabilita=associado.status_arrolamento in _ESTADOS_CALCULAVEIS,
+                        titulo, payload_pix, tipo_lembrete, hoje_data, pagar_reabilita=pagar_reabilita,
                     ) + rodape,
                     cabecalhos=cabecalhos,
                 )

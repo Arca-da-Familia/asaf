@@ -39,7 +39,7 @@ class ConfiguracaoInstitucional(Base):
     id_config = Column(Integer, primary_key=True, index=True)
     chave_configuracao = Column(String, unique=True)
     valor_configuracao = Column(String, nullable=True)
-    tipo = Column(String(20), default="texto")  # texto, numero, booleano, email, cor, data
+    tipo = Column(String(20), default="texto")  # texto, numero, booleano, email, cor, data, mes
     categoria = Column(String(50), default="geral")
     descricao = Column(String, nullable=True)
     atualizado_em = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

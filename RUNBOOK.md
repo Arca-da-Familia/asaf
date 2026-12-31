@@ -254,3 +254,34 @@ associados raramente estão todos clicando no mesmo instante; o que custa é a A
 é o maior degrau: o B2s só entra se a revisão trimestral mostrar que o B1ms não dá conta (seção 11.1), e ela avisa antes. Até 500 associados com o banco
 B1ms, a conta fica dentro do teto de US$ 100/mês da FASE 8; com o B2s, passa dele, e é decisão da Diretoria. Os pedidos à API (cota grátis de 2 milhões por
 mês, depois US$ 0,40 por milhão) e os arquivos custam centavos nessa escala.
+
+## 13. A primeira carga: contas do banco e associados
+
+Quando: uma vez só, na produção, antes de a secretaria e a tesouraria começarem a usar o sistema. Faça antes, com dados inventados, na homologação.
+
+### 13.1 O saldo inicial das contas (tesouraria)
+
+O sistema começa vazio: sem o saldo inicial, a Conciliação nunca fecha com o extrato. O valor é o do relatório de dezembro aprovado pelo Conselho Fiscal.
+
+1. Abra o exercício do ano (Financeiro → Exercícios; ver 10.1).
+2. Em **Plano de contas**, cadastre a conta de cada banco e do caixa (tipo **Ativo**) e uma conta do tipo **Patrimônio Líquido** (por exemplo, "Patrimônio
+   social"). Em **Contas financeiras**, cadastre cada caixa e conta do banco.
+3. Em **Contas financeiras**, em cada uma, **Lançar saldo inicial**: o valor, a data de início dos lançamentos (01/01 do ano), a conta de patrimônio e de onde
+   vem o valor. Confira na segunda tela e confirme. É uma vez por conta; conta sem dinheiro nenhum não precisa.
+4. **Confira:** o saldo de cada conta é igual ao do extrato no fim de 31/12.
+
+Errou? **Corrigir**, na própria conta: diga o motivo e lance de novo. Só dá para corrigir enquanto o primeiro mês não foi fechado na Conciliação. O saldo inicial
+não aparece como receita nem como despesa em nenhum relatório; no balancete do mês em que entrou, ele está nas colunas de débitos (conta) e créditos (patrimônio).
+
+### 13.2 Os associados que já existem (secretaria)
+
+1. **Associados → Importar em lote → Baixar planilha modelo.** Uma pessoa por linha. A coluna **Data de entrada** é o dia em que a pessoa entrou na
+   associação: sem ela, vale o dia da importação, e a credencial, os gráficos e o relatório anual mostram a data errada. Antes de preencher, deixe a coluna do
+   CPF como **Texto** (o Excel tira o zero do começo). Salve como CSV: serve qualquer um dos formatos CSV do Excel ou do Google Planilhas.
+2. Na revisão, cada linha tem o número que ela tem na planilha. Fica de fora, com o motivo: CPF, nome ou data errada, categoria que não existe, quem já está no
+   cadastro e quem se repete na planilha. E-mail ou telefone que não vale não impede: a pessoa entra sem ele. Corrija na planilha e envie de novo antes de
+   confirmar.
+3. **Confira** duas ou três fichas. A data de entrada se corrige na ficha, mesmo de quem ainda não tem contato nem endereço, e a mudança fica na Auditoria.
+4. **Cobrança:** a contribuição é cobrada a partir do mês da entrada, e nunca de mês anterior ao **início da cobrança**: janeiro de 2027. Esse mês está em
+   **Regras do sistema** ("Primeiro mês cobrado pelo sistema") e vale para a tela, a prévia e a rotina do dia 1. Na homologação ele é mais antigo, porque lá há
+   cobranças de 2026.

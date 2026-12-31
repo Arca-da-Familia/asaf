@@ -6,6 +6,7 @@ Secretário (outra pessoa) aprova. Só de ano encerrado e em que o sistema já e
 import json
 import uuid
 from datetime import datetime
+from unittest.mock import patch
 
 import pytest
 
@@ -49,6 +50,8 @@ def ano_com_atividades(db):
     """Monta, uma vez só (o banco de teste é da sessão inteira), um ano de atividades em 2015 (e ruídos que NÃO podem entrar)."""
     if _MONTADO:
         return _MONTADO
+    with patch.object(relatorio_anual, "MINIMO_PUBLICAVEL", 1):  # o número de verdade, também quando são menos de 5
+        associados_antes = relatorio_anual.montar(db, ANO)["associados_no_fim_do_ano"]  # outros testes deixam no banco quem entrou antes de 2016
     m = uuid.uuid4().hex[:6]
 
     def projeto(nome, visibilidade, status, inicio, fim=None):
@@ -156,6 +159,7 @@ def ano_com_atividades(db):
              "antigo": antigo, "sem_fim": sem_fim, "realizado": realizado, "cancelado_ev": cancelado_ev, "interno_ev": interno_ev, "virada": virada,
              "esquecido": esquecido, "com_presenca": com_presenca}
     _MONTADO.update({k: (v.nome_projeto if isinstance(v, ProjetoEvento) else v.titulo) for k, v in nomes.items()})
+    _MONTADO["associados_antes"] = associados_antes
     return _MONTADO
 
 
@@ -188,7 +192,7 @@ def test_os_numeros_do_ano_sem_nome_e_sem_o_que_e_interno(db, ano_com_atividades
     assert eventos[n["com_presenca"]]["presentes"] == "menos de 5"  # 1 pessoa: não se publica o número
     assert dados["beneficiarios"] == {"pessoas": "menos de 5", "atendimentos": 6}  # ATENDIDAS no ano (3), não o vínculo (4)
     assert dados["voluntariado"] == {"horas": "30.5", "voluntarios": 5}
-    assert dados["associados_no_fim_do_ano"] == 6
+    assert dados["associados_no_fim_do_ano"] == n["associados_antes"] + 6
     assert dados["indicadores"] == [{"projeto": n["publico"], "indicador": "Crianças atendidas", "periodo": "2015-12", "valor": "35.00",
                                      "unidade": "crianças", "meta": "40.00"}]
     assert dados["contas"] is None and dados["apresentacao"] == "" and dados["registros_desde"] is None

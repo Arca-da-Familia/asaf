@@ -11,6 +11,7 @@ import {
 } from '@playwright/test'
 
 import {
+  API_HML,
   arrumarPlanosAtivos,
   autorizacaoDaSessao,
   garantirExercicio,
@@ -794,7 +795,7 @@ test.describe('A. Quem pode e o que cada tela da receita oferece', () => {
     }
 
     await page.goto('/financeiro/gerar-cobrancas')
-    await expect(campo(page, 'Competência (AAAA-MM)')).toBeVisible()
+    await expect(campo(page, 'Mês da cobrança')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Ver prévia' })).toBeVisible()
     await expect(
       page.getByRole('heading', {
@@ -1441,14 +1442,17 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     const vigia = vigiar(page)
     const a = exigirApoio()
     await entrarNoFinanceiro(page, 'tesoureiro')
-    await page.goto('/financeiro/gerar-cobrancas')
+    const autorizacao = await autorizacaoDaSessao(
+      page,
+      '/financeiro/gerar-cobrancas',
+    )
     await expect(
       page.getByRole('heading', { name: 'Gerar Cobranças', level: 1 }),
     ).toBeVisible()
     const formulario = page.locator('form').filter({
       has: page.getByRole('button', { name: 'Ver prévia' }),
     })
-    const competencia = campo(page, 'Competência (AAAA-MM)')
+    const competencia = campo(page, 'Mês da cobrança')
     const verPrevia = formulario.getByRole('button', { name: 'Ver prévia' })
     const painel = (c: string) =>
       page.locator('div.rounded-md.border').filter({
@@ -1473,55 +1477,32 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
       }
     }
 
-    // recusa 1: vazia e fora do formato (a tela barra, nem chega ao servidor)
+    // recusa 1: sem mês (a tela barra, nem chega ao servidor)
     await verPrevia.click()
     await expect(
-      formulario
-        .getByRole('alert')
-        .filter({ hasText: 'Use o formato AAAA-MM.' }),
+      formulario.getByRole('alert').filter({ hasText: 'Escolha o mês.' }),
     ).toHaveCount(1)
-    await competencia.fill('2026/10')
-    await verPrevia.click()
-    await expect(
-      formulario
-        .getByRole('alert')
-        .filter({ hasText: 'Use o formato AAAA-MM.' }),
-    ).toHaveCount(1)
-    await ver(page, info, 'competencia fora do formato: recusada')
+    await ver(page, info, 'sem escolher o mes: recusado')
 
-    // recusa 2: mês 13 (passa no formato, o servidor recusa)
-    await competencia.fill('2027-13')
-    const mesImpossivel = await disparar(
-      page,
-      chamada('POST', '/api/contribuicoes/gerar-cobrancas/'),
-      () => verPrevia.click(),
-    )
-    expect(mesImpossivel.status, resumo(mesImpossivel)).toBe(400)
-    await expect(
-      formulario
-        .getByRole('alert')
-        .filter({ hasText: 'Competência inválida - use o formato AAAA-MM.' }),
-    ).toHaveCount(1)
-    await ver(page, info, 'competencia 2027-13: recusada pelo servidor')
-
-    // recusa 3: competência de um ano distante (só se cobra do ano passado ao ano que vem)
-    await competencia.fill('1999-01')
-    const antiga = await disparar(
-      page,
-      chamada('POST', '/api/contribuicoes/gerar-cobrancas/'),
-      () => verPrevia.click(),
-    )
-    expect(antiga.status, resumo(antiga)).toBe(400)
-    await expect(
-      formulario.getByRole('alert').filter({
-        hasText:
-          /Competência 1999-01 fora do período aceito: use um mês de \d{4} a \d{4}\./,
-      }),
-    ).toHaveCount(1)
-    await ver(page, info, 'competencia de um ano distante: recusada')
+    // recusa 2: a lista só oferece mês de verdade e perto de hoje; quem mandar outro direto ao servidor é recusado
+    await expect(competencia.locator('option[value="1999-01"]')).toHaveCount(0)
+    for (const [mes, motivo] of [
+      ['2027-13', 'Competência inválida - use o formato AAAA-MM.'],
+      ['1999-01', 'Competência 1999-01 fora do período aceito'],
+    ] as const) {
+      const recusado = await page.request.post(
+        `${API_HML}/api/contribuicoes/gerar-cobrancas/`,
+        {
+          headers: { Authorization: autorizacao },
+          data: { competencia: mes, confirmar: false },
+        },
+      )
+      expect(recusado.status(), mes).toBe(400)
+      expect(await recusado.text()).toContain(motivo)
+    }
 
     // prévia da competência C1 (antes do reajuste): nada é gravado
-    await competencia.fill(C1)
+    await competencia.selectOption(C1)
     const previaDeC1 = await disparar(
       page,
       chamada('POST', '/api/contribuicoes/gerar-cobrancas/'),
@@ -1561,7 +1542,7 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     const outra = await page.context().newPage()
     const vigiaOutra = vigiar(outra)
     await outra.goto('/financeiro/gerar-cobrancas')
-    await campo(outra, 'Competência (AAAA-MM)').fill(C1)
+    await campo(outra, 'Mês da cobrança').selectOption(C1)
     await outra.getByRole('button', { name: 'Ver prévia' }).click()
     const confirmarOutra = outra.getByRole('button', {
       name: /^Confirmar geração de \d+ cobrança\(s\)$/,
@@ -1686,14 +1667,14 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     const gerar = form.getByRole('button', { name: 'Gerar cobrança em bloco' })
     const alerta = (texto: string) =>
       form.getByRole('alert').filter({ hasText: texto })
-    const mes = form.getByPlaceholder(/^Mês-gatilho/)
+    const mes = form.getByLabel('Primeiro mês do bloco')
     const escolherAssociadoEPlano = async () => {
       await escolher(seletorCom(form, 'Selecione o associado…'), a.bloco.nome)
       await escolher(seletorCom(form, 'Selecione o plano…'), PLANO)
     }
     const tentarGerar = (competencia: string) =>
       mes
-        .fill(competencia)
+        .selectOption(competencia)
         .then(() =>
           disparar(
             page,
@@ -1706,7 +1687,7 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     await gerar.click()
     await expect(alerta('Selecione o associado.')).toHaveCount(1)
     await expect(alerta('Selecione o plano.')).toHaveCount(1)
-    await expect(alerta('Use o formato AAAA-MM.')).toHaveCount(1)
+    await expect(alerta('Escolha o mês.')).toHaveCount(1)
     await ver(page, info, 'bloco vazio: recusado')
 
     // recusa 2: um mês que não é gatilho da campanha
@@ -1863,7 +1844,7 @@ test.describe('B. Planos, cobranças em lote e em bloco, com desconto por pagame
     const formulario = page.locator('form').filter({
       has: page.getByRole('button', { name: 'Ver prévia' }),
     })
-    await campo(page, 'Competência (AAAA-MM)').fill(CB)
+    await campo(page, 'Mês da cobrança').selectOption(CB)
     await formulario.getByRole('button', { name: 'Ver prévia' }).click()
     const painel = page.locator('div.rounded-md.border').filter({
       hasText: `Prévia — competência ${CB}`,
@@ -2084,7 +2065,7 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
   let avisoDaBaixaMaior = ''
   let auditoriaDosCreditosAntes = 0
 
-  test('lançar títulos pela tela: campos vazios e conta do tipo errado são recusados; o devedor com título vencido há mais de 30 dias vira Inadimplente', async ({
+  test('lançar títulos pela tela: campos vazios e conta do tipo errado são recusados; a conta avulsa vencida há mais de 30 dias não deixa ninguém inadimplente (só a mensalidade)', async ({
     page,
   }, info) => {
     test.setTimeout(480_000)
@@ -2202,14 +2183,15 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
       cartaoDeTitulo(page, D.t4),
     )
 
-    // inadimplência: o título vencido há mais de 30 dias muda a situação do devedor; o pagador (títulos a vencer) continua em dia
+    // inadimplência: só a mensalidade em atraso muda a situação (decisão do Presidente, 30/12/2026); a conta avulsa vencida há mais de 30 dias se
+    // cobra, mas o devedor continua em dia, como o pagador (títulos a vencer)
     await page.goto('/associados')
     await page.getByLabel('Filtrar').fill(a.devedor.nome)
     const linhaDoDevedor = page
       .getByRole('row')
       .filter({ hasText: a.devedor.nome })
-    await expect(linhaDoDevedor).toContainText('Ativo - Inadimplente')
-    await ver(page, info, 'devedor com titulo vencido: Ativo - Inadimplente')
+    await expect(linhaDoDevedor).toContainText('Ativo - Em Dia')
+    await ver(page, info, 'devedor com conta avulsa vencida: Ativo - Em Dia')
     await page.getByLabel('Filtrar').fill(a.pagador.nome)
     await expect(
       page.getByRole('row').filter({ hasText: a.pagador.nome }),
@@ -2603,7 +2585,7 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
     expect(vigia.problemas()).toEqual([])
   })
 
-  test('negociação de dívida: seleção e total ao centavo, recusas, 3 parcelas de R$ 50,17 / 50,17 / 50,16, refazer o que já foi renegociado é recusado, o devedor volta a Em Dia e a Auditoria registra tudo', async ({
+  test('negociação de dívida: seleção e total ao centavo, recusas, 3 parcelas de R$ 50,17 / 50,17 / 50,16, refazer o que já foi renegociado é recusado, o devedor segue Em Dia e a Auditoria registra tudo', async ({
     page,
   }, info) => {
     test.setTimeout(480_000)
@@ -2785,7 +2767,7 @@ test.describe('C. Títulos, baixa, pagamento a maior, crédito e negociação de
       ),
     )
 
-    // sem título vencido pendente, o devedor volta a Em Dia
+    // sem título vencido pendente, o devedor segue Em Dia
     await page.goto('/associados')
     await page.getByLabel('Filtrar').fill(a.devedor.nome)
     await expect(
@@ -3403,7 +3385,9 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
   const BANCO = `Banco da conciliação de teste do robô ${ETIQUETA}`
   const vencimento = diaEmBelem(2)
   const competenciaAtual = competenciaDaqui(0)
-  const competenciaEncerrada = competenciaDaqui(-1)
+  const mesPassado = competenciaDaqui(-1)
+  // o mês passado só fecha a partir do dia combinado deste mês; o anterior a ele já fecha em qualquer dia
+  const competenciaEncerrada = competenciaDaqui(-2)
   let conta: Conta | undefined
   let idContaFinanceira = 0
   let idTitulo = 0
@@ -3652,7 +3636,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     expect(vigia.problemas()).toEqual([])
   })
 
-  test('a baixa que o extrato sugere, na conta de banco do teste, com competência no 1º dia do mês: o saldo da Conta Financeira passa a R$ 321,09 e o razão mostra a competência', async ({
+  test('a baixa que o extrato sugere, na conta de banco do teste, com competência no 1º dia de um mês que já pode ser fechado: o saldo da Conta Financeira passa a R$ 321,09 e o razão mostra a competência', async ({
     page,
   }, info) => {
     test.setTimeout(420_000)
@@ -3663,7 +3647,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     await page.goto('/financeiro/titulos?periodo=todos')
     const cartao = cartaoDeTitulo(page, DESCRICAO)
     await expect(cartao).toBeVisible()
-    const primeiroDoMes = `${competenciaAtual}-01`
+    const primeiroDoMes = `${competenciaEncerrada}-01`
     const baixa = await baixarPelaTela(
       page,
       cartao,
@@ -3692,11 +3676,9 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     await expect(razao).toContainText(
       `Crédito ${CONTA_RECEITA} ${reais(CENTAVOS)}`,
     )
-    if (new Date().toISOString().slice(0, 10) !== `${competenciaAtual}-01`) {
-      await expect(razao).toContainText(
-        `Competência: ${brDaCompetencia(competenciaAtual, 1)}`,
-      )
-    }
+    await expect(razao).toContainText(
+      `Competência: ${brDaCompetencia(competenciaEncerrada, 1)}`,
+    )
     await verNaTela(
       page,
       info,
@@ -3732,13 +3714,12 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const saldoDoExtrato = form.getByPlaceholder('Saldo do extrato (R$)')
     const alerta = (texto: string) =>
       form.getByRole('alert').filter({ hasText: texto })
-    // a tela propõe o último mês encerrado; no mês corrente (o dos lançamentos desta rodada) ela pergunta antes, dizendo o que trava
-    await expect(competencia).toHaveValue(competenciaEncerrada)
-    const janela = page.getByRole('alertdialog')
-    const fecharMesCorrente = async () => {
-      await fechar.click()
-      await janela.getByRole('button', { name: 'Fechar mesmo assim' }).click()
-    }
+    // a tela propõe o último mês encerrado e diz a partir de quando ele fecha; o que ainda corre, o servidor recusa
+    await expect(secao).toContainText(
+      /O mês só se fecha a partir do dia \d+ do mês seguinte/,
+    )
+    await expect(competencia).toHaveValue(mesPassado)
+    await competencia.fill(competenciaEncerrada)
 
     // recusa 1: sem conta financeira; recusa 2: competência fora do formato
     await fechar.click()
@@ -3757,19 +3738,24 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
       contaDoBanco.descricao,
     )
 
-    await fechar.click()
-    await expect(janela).toContainText(contaDoBanco.descricao)
-    await expect(janela).toContainText('não dá para reabrir o mês')
-    await ver(page, info, 'fechar o mes corrente: a tela pergunta antes')
-    await janela.getByRole('button', { name: 'Cancelar' }).click()
-    await expect(janela).toHaveCount(0)
+    const corrente = await disparar(
+      page,
+      chamada('POST', '/api/fechamentos-mensais/'),
+      () => fechar.click(),
+    )
+    expect(corrente.status, resumo(corrente)).toBe(400)
+    await expect(
+      alerta(`A competência ${competenciaAtual} ainda não acabou`),
+    ).toHaveCount(1)
+    await ver(page, info, 'fechar o mes corrente: recusado')
+    await competencia.fill(competenciaEncerrada)
 
     // recusa 3: o extrato diz R$ 300,00 e o sistema tem R$ 321,09 (diferença de R$ 21,09)
     await saldoDoExtrato.fill('300.00')
     const abaixo = await disparar(
       page,
       chamada('POST', '/api/fechamentos-mensais/'),
-      fecharMesCorrente,
+      () => fechar.click(),
     )
     expect(abaixo.status, resumo(abaixo)).toBe(400)
     await expect(
@@ -3789,7 +3775,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const acima = await disparar(
       page,
       chamada('POST', '/api/fechamentos-mensais/'),
-      fecharMesCorrente,
+      () => fechar.click(),
     )
     expect(acima.status, resumo(acima)).toBe(400)
     await expect(
@@ -3799,7 +3785,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     ).toHaveCount(1)
     await expect(
       secao.getByText(
-        `${competenciaAtual} — conta financeira #${idContaFinanceira}`,
+        `${competenciaEncerrada} — conta financeira #${idContaFinanceira}`,
       ),
     ).toHaveCount(0)
 
@@ -3808,7 +3794,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const certo = await disparar(
       page,
       chamada('POST', '/api/fechamentos-mensais/'),
-      fecharMesCorrente,
+      () => fechar.click(),
     )
     exigirOk(certo, 'fechar o mês com o saldo exato')
     const fechamento = dadosDe<{
@@ -3820,7 +3806,7 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     expect(Math.round(fechamento.saldo_sistema * 100)).toBe(CENTAVOS)
     expect(Math.round(fechamento.divergencia * 100)).toBe(0)
     const linha = secao.locator('div.rounded-md.border').filter({
-      hasText: `${competenciaAtual} — conta financeira #${idContaFinanceira}`,
+      hasText: `${competenciaEncerrada} — conta financeira #${idContaFinanceira}`,
     })
     await expect(linha).toHaveCount(1)
     await expect(linha).toContainText(`conferido, divergência ${reais(0)}`)
@@ -3830,12 +3816,12 @@ test.describe('E. Conciliação bancária e fechamento do mês', () => {
     const denovo = await disparar(
       page,
       chamada('POST', '/api/fechamentos-mensais/'),
-      fecharMesCorrente,
+      () => fechar.click(),
     )
     expect(denovo.status, resumo(denovo)).toBe(400)
     await expect(
       form.getByRole('alert').filter({
-        hasText: `A competência ${competenciaAtual} desta conta financeira já está fechada.`,
+        hasText: `A competência ${competenciaEncerrada} desta conta financeira já está fechada.`,
       }),
     ).toHaveCount(1)
     await expect(linha).toHaveCount(1)

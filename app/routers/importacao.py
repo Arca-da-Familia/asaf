@@ -10,14 +10,17 @@ from sqlalchemy.orm import Session
 from app.auditoria import registrar_auditoria
 from app.database import get_db
 from app.models.associados import Associado, DependenteFamiliar, DocumentoAnexo, Endereco, HistoricoCargo
+from app.models.core import Catalogo, OpcaoCatalogo
 from app.models.financeiro import TituloFinanceiro
 from app.models.importacao import LoteImportacao
 from app.models.pessoas import Papel, Pessoa
-from app.schemas.importacao import ImportarLoteRequest, VerificarDuplicidadeRequest
+from app.schemas.importacao import ImportarLoteRequest, VerificarDuplicidadeRequest, conferir_linha
 from app.security import exigir_permissao, usuario_tem_permissao
 from app.services import cpf_protegido
-from app.services.duplicidade import verificar_duplicidade
+from app.services.duplicidade import normalizar_nome, verificar_duplicidade
+from app.services.fuso import ao_meio_dia
 from app.services.matricula import proximo_numero_matricula
+from app.validadores import somente_digitos
 
 router = APIRouter()
 LOG = logging.getLogger(__name__)
@@ -40,15 +43,24 @@ _COLUNAS_EXPORTAVEIS = {
 }
 
 
-@router.post("/api/associados/verificar-duplicidade", summary="Checar duplicidade de linhas antes de importar")
+def _categorias(db: Session) -> dict[str, str]:
+    """{nome sem acento e em minúsculas: nome do catálogo} das categorias ativas: a cobrança compara a categoria com a do plano letra por letra."""
+    rotulos = (
+        db.query(OpcaoCatalogo.rotulo).join(Catalogo, Catalogo.id_catalogo == OpcaoCatalogo.id_catalogo)
+        .filter(Catalogo.chave == "categoria_associado", OpcaoCatalogo.ativo.is_(True)).order_by(OpcaoCatalogo.ordem)
+    )
+    return {normalizar_nome(rotulo): rotulo for (rotulo,) in rotulos}
+
+
+@router.post("/api/associados/verificar-duplicidade", summary="Conferir as linhas antes de importar: o que a gravação recusaria e a duplicidade")
 def verificar_duplicidade_lote(
     dados: VerificarDuplicidadeRequest, db: Session = Depends(get_db), _usuario=Depends(_permissao_associados)
 ):
     resultado = []
     for i, linha in enumerate(dados.linhas):
         data_nasc = datetime.combine(linha.data_nascimento, datetime.min.time()) if linha.data_nascimento else None
-        veredito = verificar_duplicidade(db, linha.nome_completo, linha.cpf, data_nasc)
-        resultado.append({"indice": i, **veredito})
+        veredito = verificar_duplicidade(db, linha.nome_completo, somente_digitos(linha.cpf), data_nasc)
+        resultado.append({"indice": i, **veredito, **conferir_linha(linha)})
     return {"resultados": resultado}
 
 
@@ -60,6 +72,7 @@ def importar_lote(
     db.add(lote)
     db.flush()
 
+    categorias = _categorias(db)
     criados, ignorados, erros = 0, 0, []
     for i, linha in enumerate(dados.linhas):
         if linha.resolucao == "ignorar":
@@ -69,7 +82,12 @@ def importar_lote(
         data_nasc = datetime.combine(linha.data_nascimento, datetime.min.time()) if linha.data_nascimento else None
         veredito = verificar_duplicidade(db, linha.nome_completo, linha.cpf, data_nasc)
         if veredito["tipo"] is not None:
-            erros.append({"indice": i, "motivo": f"Duplicidade não resolvida ({veredito['tipo']}) - use 'ignorar' ou resolva antes de reenviar."})
+            erros.append({"indice": i, "motivo": f"Já está no cadastro: {veredito['nome_encontrado']}."})
+            continue
+
+        categoria = categorias.get(normalizar_nome(linha.categoria))
+        if categoria is None:
+            erros.append({"indice": i, "motivo": f'A categoria "{linha.categoria}" não existe. Use uma destas: {", ".join(categorias.values())}.'})
             continue
 
         # SAVEPOINT por linha: uma linha com erro (ex.: colisão de matrícula numa corrida rara)
@@ -80,9 +98,11 @@ def importar_lote(
             with db.begin_nested():
                 novo = Associado(
                     nome_completo=linha.nome_completo, cpf=linha.cpf, email_contato=linha.email_contato,
-                    telefone_whatsapp=linha.telefone_whatsapp, data_nascimento=data_nasc, categoria=linha.categoria,
+                    telefone_whatsapp=linha.telefone_whatsapp, data_nascimento=data_nasc, categoria=categoria,
                     numero_matricula=proximo_numero_matricula(db), id_lote_importacao=lote.id_lote,
                 )
+                if linha.data_admissao:
+                    novo.data_admissao = ao_meio_dia(linha.data_admissao)
                 db.add(novo)
                 db.flush()
                 db.add(Papel(id_pessoa=novo.id_pessoa, tipo_papel="associado"))

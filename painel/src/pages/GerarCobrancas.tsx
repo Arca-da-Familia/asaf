@@ -9,9 +9,12 @@ import {
   gerarCobrancaBloco,
   gerarCobrancas,
   listarAssociadosParaSelecao,
+  listarMesesDeCobranca,
   listarPlanosContribuicao,
   type PrevisaoCobranca,
 } from '@/lib/api'
+import { isoParaDataBr } from '@/lib/datas'
+import { nomeDoMes } from '@/lib/meses'
 import { gerarCobrancaBlocoSchema, gerarCobrancasSchema } from '@/lib/schemas'
 
 // v3.2 (FASE 3 - Financeiro) - Geração de cobrança em lote SEMPRE com prévia obrigatória antes
@@ -23,6 +26,24 @@ function formatarReais(valor: number): string {
     style: 'currency',
     currency: 'BRL',
   }).format(valor)
+}
+
+/** Os meses que o servidor aceita cobrar, a partir do início da cobrança. */
+function OpcoesDeMes() {
+  const { data } = useQuery({
+    queryKey: ['meses-de-cobranca'],
+    queryFn: listarMesesDeCobranca,
+  })
+  return (
+    <>
+      <option value="">Selecione o mês…</option>
+      {(data?.meses ?? []).map((mes) => (
+        <option key={mes} value={mes}>
+          {nomeDoMes(mes)}
+        </option>
+      ))}
+    </>
+  )
 }
 
 // v3.2.3 - Gerar cobrança em BLOCO (pagamento antecipado com desconto, semestral/anual…): ação
@@ -92,11 +113,13 @@ function FormularioCobrancaBloco() {
             />
           </div>
           <div>
-            <input
+            <select
               {...form.register('competencia_inicio')}
-              placeholder="Mês-gatilho (ex.: 2026-07)"
+              aria-label="Primeiro mês do bloco"
               className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-            />
+            >
+              <OpcoesDeMes />
+            </select>
             <ErroCampo
               mensagem={form.formState.errors.competencia_inicio?.message}
             />
@@ -194,14 +217,19 @@ export function GerarCobrancasPage() {
           {(form) => (
             <>
               <div>
-                <label className="mb-1 block text-xs text-muted-foreground">
-                  Competência (AAAA-MM)
+                <label
+                  htmlFor="mes-da-cobranca"
+                  className="mb-1 block text-xs text-muted-foreground"
+                >
+                  Mês da cobrança
                 </label>
-                <input
+                <select
+                  id="mes-da-cobranca"
                   {...form.register('competencia')}
-                  placeholder="2026-10"
-                  className="h-9 w-40 rounded-md border border-input bg-background px-3 text-sm"
-                />
+                  className="h-9 w-48 rounded-md border border-input bg-background px-3 text-sm"
+                >
+                  <OpcoesDeMes />
+                </select>
                 <ErroCampo
                   mensagem={form.formState.errors.competencia?.message}
                 />
@@ -224,6 +252,10 @@ export function GerarCobrancasPage() {
                 {formatarReais(previa.valor_total)}
               </li>
               <li>
+                a cobrança gerada depois do dia do plano vence 10 dias depois de
+                gerada
+              </li>
+              <li>
                 {previa.total_ja_existentes} já existente(s) para esta
                 competência (não serão duplicadas)
               </li>
@@ -239,6 +271,12 @@ export function GerarCobrancasPage() {
                 {previa.total_cobertos_por_bloco} já coberto(s) por título-bloco
                 (semestre ou pagamento antecipado)
               </li>
+              {previa.total_antes_da_entrada > 0 && (
+                <li>
+                  {previa.total_antes_da_entrada} fora desta cobrança: a data de
+                  entrada é depois deste mês
+                </li>
+              )}
             </ul>
             <AvisosDaCobranca resultado={previa} />
             {previa.detalhes.length > 0 && (
@@ -257,7 +295,8 @@ export function GerarCobrancasPage() {
                           {d.meses < d.meses_do_periodo &&
                             ` (proporcional: ${d.meses} de ${d.meses_do_periodo} meses)`}
                         </span>
-                      )}
+                      )}{' '}
+                      · vence em {isoParaDataBr(d.data_vencimento.slice(0, 10))}
                     </span>
                     <span>{formatarReais(d.valor)}</span>
                   </div>

@@ -8,6 +8,7 @@ import {
   enfileirarCheckin,
   HORAS_NO_APARELHO,
   listarFilaPortaria,
+  reenviarItemComErro,
   soOFimDaCredencial,
   sincronizarFilaPortaria,
 } from '@/lib/portaria-queue'
@@ -100,6 +101,51 @@ describe('Fila da portaria (v9.5i)', () => {
     const [item] = await listarFilaPortaria()
     expect(item!.status).toBe('pendente')
     expect(item!.payload.token_carteirinha).toBe(LIDO)
+  })
+
+  // decisão do Presidente (30/12/2026): quem não pagou entra se a equipe liberar
+  it('sem pagar: recusado até a equipe liberar, e a liberação vai no mesmo registro', async () => {
+    vi.mocked(apiPortaria.registrarCheckin).mockRejectedValueOnce(
+      new ErroPortaria(apiPortaria.STATUS_FALTA_PAGAR, 'Não foi paga.'),
+    )
+    await enfileirarCheckin('token-da-portaria', {
+      metodo: 'codigo',
+      codigo: 'ABCD1234',
+    })
+    const [recusado] = await esperarTerminar()
+    expect([recusado!.status, recusado!.falta_pagar]).toEqual(['erro', true])
+    vi.mocked(apiPortaria.registrarCheckin).mockResolvedValue({
+      falta_pagar: true,
+    } as never)
+    await reenviarItemComErro(recusado!.chave_idempotencia, 'equipe')
+    const [liberado] = await listarFilaPortaria()
+    expect([liberado!.status, liberado!.falta_pagar]).toEqual([
+      'sincronizado',
+      true,
+    ])
+    expect(apiPortaria.registrarCheckin).toHaveBeenLastCalledWith(
+      'token-da-portaria',
+      expect.objectContaining({
+        chave_idempotencia: recusado!.chave_idempotencia,
+        liberacao: 'equipe',
+      }),
+    )
+  })
+
+  it('sem internet: a pessoa já entrou, e o registro vai com essa marca', async () => {
+    vi.mocked(apiPortaria.registrarCheckin).mockRejectedValueOnce(
+      new ErroPortaria(apiPortaria.STATUS_FALHA_DE_REDE, 'sem rede'),
+    )
+    await enfileirarCheckin('token-da-portaria', {
+      metodo: 'codigo',
+      codigo: 'ABCD1234',
+    })
+    vi.mocked(apiPortaria.registrarCheckin).mockResolvedValue({} as never)
+    await esperarTerminar()
+    expect(apiPortaria.registrarCheckin).toHaveBeenLastCalledWith(
+      'token-da-portaria',
+      expect.objectContaining({ liberacao: 'sem_conexao' }),
+    )
   })
 
   it(`o que terminou sai do aparelho depois de ${HORAS_NO_APARELHO} horas; o que não foi enviado fica`, async () => {

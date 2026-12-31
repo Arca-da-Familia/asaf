@@ -22,6 +22,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   obterContribuicaoDoAssociado: vi.fn(),
   mudarContribuicaoDoAssociado: vi.fn(),
   gerarCobrancas: vi.fn(),
+  listarMesesDeCobranca: vi.fn(),
   gerarCobrancaBloco: vi.fn(),
   listarAssociadosParaSelecao: vi.fn(),
   listarPlanosContribuicao: vi.fn(),
@@ -241,6 +242,7 @@ const PREVIA: PrevisaoCobranca = {
   total_dependentes_pulados: 0,
   total_isentos_totais: 0,
   total_cobertos_por_bloco: 0,
+  total_antes_da_entrada: 0,
   valor_total: 370,
   detalhes: [
     {
@@ -253,6 +255,7 @@ const PREVIA: PrevisaoCobranca = {
       periodo: '01/2027',
       meses: 1,
       meses_do_periodo: 1,
+      data_vencimento: '2027-05-04T00:00:00',
     },
     {
       id_associado: 2,
@@ -264,6 +267,7 @@ const PREVIA: PrevisaoCobranca = {
       periodo: '04/2027 a 06/2027',
       meses: 3,
       meses_do_periodo: 6,
+      data_vencimento: '2027-05-04T00:00:00',
     },
   ],
   avisos: [
@@ -280,23 +284,55 @@ const PREVIA: PrevisaoCobranca = {
   reconhecimentos_receita_diferida: [],
 }
 
+async function escolherOMes(u: ReturnType<typeof userEvent.setup>) {
+  const mes = await screen.findByRole('combobox', { name: 'Mês da cobrança' })
+  await within(mes).findByRole('option', { name: 'Janeiro de 2027' })
+  await u.selectOptions(mes, '2027-01')
+  return mes
+}
+
 describe('Gerar cobranças com a periodicidade (v9.6a)', () => {
+  beforeEach(() => {
+    vi.mocked(api.listarMesesDeCobranca).mockResolvedValue({
+      meses: ['2027-01', '2027-02'],
+    })
+  })
+
+  it('o mês é escolhido numa lista, que começa no primeiro mês cobrado', async () => {
+    const u = userEvent.setup()
+    vi.mocked(api.gerarCobrancas).mockResolvedValue(PREVIA)
+    desenhar(<GerarCobrancasPage />)
+    const mes = await escolherOMes(u)
+    expect(
+      within(mes)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Selecione o mês…', 'Janeiro de 2027', 'Fevereiro de 2027'])
+    expect(
+      screen.getByRole('combobox', { name: 'Primeiro mês do bloco' }),
+    ).toHaveTextContent('Fevereiro de 2027')
+    await u.selectOptions(mes, '')
+    await u.click(screen.getByRole('button', { name: 'Ver prévia' }))
+    expect(await screen.findByText('Escolha o mês.')).toBeVisible()
+    expect(api.gerarCobrancas).not.toHaveBeenCalled()
+  })
+
   it('a linha do semestral mostra o período e a proporção; o mensal fica como sempre; os avisos aparecem com quem ficou de fora', async () => {
     const u = userEvent.setup()
     vi.mocked(api.gerarCobrancas).mockResolvedValue(PREVIA)
     desenhar(<GerarCobrancasPage />)
-    await u.type(screen.getByPlaceholderText('2026-10'), '2027-01')
+    await escolherOMes(u)
     await u.click(screen.getByRole('button', { name: 'Ver prévia' }))
     const linhaSemestral = (await screen.findByText(/Bia Semestral/)).closest(
       'div',
     )!
     expect(linhaSemestral).toHaveTextContent(
-      'Bia Semestral — Semestralidade · semestral de 04/2027 a 06/2027 (proporcional: 3 de 6 meses)',
+      'Bia Semestral — Semestralidade · semestral de 04/2027 a 06/2027 (proporcional: 3 de 6 meses) · vence em 04/05/2027',
     )
     expect(linhaSemestral).toHaveTextContent('R$ 270,00')
     const linhaMensal = screen.getByText(/Ana Mensal/).closest('div')!
     expect(linhaMensal.textContent?.replace(/\s/g, ' ')).toBe(
-      'Ana Mensal — MensalidadeR$ 100,00',
+      'Ana Mensal — Mensalidade · vence em 04/05/2027R$ 100,00',
     )
     expect(
       screen.getByText('Atenção: nem todos foram cobrados'),
@@ -323,7 +359,7 @@ describe('Gerar cobranças com a periodicidade (v9.6a)', () => {
       associados_sem_plano: [],
     })
     desenhar(<GerarCobrancasPage />)
-    await u.type(screen.getByPlaceholderText('2026-10'), '2027-01')
+    await escolherOMes(u)
     await u.click(screen.getByRole('button', { name: 'Ver prévia' }))
     await screen.findByText(/Bia Semestral/)
     expect(screen.queryByText('Atenção: nem todos foram cobrados')).toBeNull()
