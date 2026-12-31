@@ -14,3 +14,8 @@ O tempo real de cada frente, em horas de relógio dos agentes. As estimativas co
 | 30/12/2026 | v9.6u, componentes e histórico do encarregado | não havia | cerca de 8 h, de 9h até 16h55, com 2 h 30 min sem cota no meio | em produção (`9873e92`) |
 | 30/12/2026 | v9.6v, correções de tela | não havia | cerca de 1 h 30 min | código entregue, em revisão |
 | 30/12/2026 | v9.6d, Títulos, correções da revisão | não havia | cerca de 1 h 45 min | aprovado para a homologação; faltam as respostas do Presidente |
+| 31/12/2026 | Dinheiro e cobrança, rotinas e dinheiro dos eventos: homologação e publicação | não havia | cerca de 6 h, com espera das conferências | em produção (`7205447`) |
+| 31/12/2026 | v9.6v e v9.6w, homologação e publicação | não havia | cerca de 2 h 30 min, com espera das conferências | em produção (`3f772ac`) |
+| 31/12/2026 | Entrada em uso (saldo inicial, data de entrada, planilha) | não havia | 1 h 05 min na primeira parte; a correção ficou no meio | código em correção, falta homologar |
+| 31/12/2026 | Regras de dinheiro e de eventos | não havia | cerca de 2 h 30 min | código entregue, falta homologar |
+| 31/12/2026 | Rotinas no Azure | não havia | cerca de 1 h | código entregue, nada criado no Azure |

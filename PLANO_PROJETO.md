@@ -2669,6 +2669,19 @@ Antes de seguir adiante: aplicar o checklist padrão da seção 4.1 e conferir e
       **Produção**: `9873e92` (PR 6) — Deploy API, Painel e Site verdes, com o login no Azure pela ação nova nos três e na sincronização do
       site; `version.json` do painel e do site = `9873e92`; `GET` e `HEAD /api/publico/eventos` = 200; `openapi.json` = 200; `/auth/me` sem
       login = 401. Só leitura. Falta o Presidente entrar com o código do aplicativo.
+- [x] CORREÇÕES DO DINHEIRO, DAS ROTINAS E DOS EVENTOS **[FEITO (2026-12-31)]**
+      **O que muda**: três entregas, uma por vez: dinheiro e cobrança (PR 5), rotinas, lembretes e Pix (PR 12) e dinheiro dos eventos (PR 13).
+      O detalhe está no `CHANGELOG.md`. Sem migração nos PRs 12 e 13.
+      **Homologação**: `52ae513` e `fa2a273`/`1dab54d` (as frentes juntas, com os cargos), robôs verdes. Os que dependem de nova publicação
+      foram refeitos na ordem certa (v5.5d-01 a 04, por exemplo), e dois roteiros atrás da tela foram corrigidos.
+      **Produção**: `fbc40e5`, `6f6403f` e `7205447` — Deploy API verde nos três; rotas novas no `openapi.json`; `/auth/me` sem login = 401;
+      Tarefa Periódica verde com a conferência do link de descadastro. Só leitura.
+- [x] v9.6v e v9.6w — CORREÇÕES DE TELA, FILTROS SEGUIDOS E FINANCEIRO MAIS RÁPIDO **[FEITO (2026-12-31)]**
+      **O que muda**: o segundo filtro não apaga o primeiro; a Visão geral e as Contas financeiras leem o banco de uma vez; gráfico das
+      categorias no celular e campos no tema escuro. Sem migração.
+      **Homologação**: `1f78fc5`, os 17 roteiros previstos verdes, inclusive o v9.2b-01 (tempo de resposta), que era a exceção da v9.6u.
+      **Produção**: `3f772ac` (PR 15) — Deploy API 53028575186 e Deploy Painel verdes; `version.json` do painel = `3f772ac`; `/auth/me` sem login =
+      401. Só leitura.
 - [ ] Etapa 3 · módulo a módulo: cada módulo numa rodada própria de escolha, com todas as telas dele. As escolhas da rodada 2 estão guardadas
       no artefato para quando cada módulo chegar: Financeiro (notebook "saldo em destaque e botões de ação", celular "saldo verde e atalhos"),
       Associados (tabela com abas; cartões no celular), Ficha (cabeçalho, abas e três colunas; abas no alto no celular), Formulário (passo a
