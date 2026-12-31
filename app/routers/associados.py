@@ -321,8 +321,8 @@ def admin_editar_associado(id_associado: int, dados: AssociadoAdminUpdate, db: S
         dados_antes["data_admissao"] = entrada
         associado.data_admissao = ao_meio_dia(dados.data_admissao)
     associado.nome_completo = dados.nome_completo
-    associado.email_contato = dados.email_contato
-    associado.telefone_whatsapp = dados.telefone_whatsapp
+    associado.email_contato = dados.email_contato or associado.email_contato
+    associado.telefone_whatsapp = dados.telefone_whatsapp or associado.telefone_whatsapp
     associado.categoria = dados.categoria
     # v1.1 - status_arrolamento saiu do schema de propósito: não é mais editável à mão aqui,
     # vira função (app/services/categoria_associado.py), disparada por evento financeiro.
@@ -332,15 +332,12 @@ def admin_editar_associado(id_associado: int, dados: AssociadoAdminUpdate, db: S
     associado.data_nascimento = datetime.combine(dados.data_nascimento, datetime.min.time()) if dados.data_nascimento else None
 
     endereco = db.query(Endereco).filter(Endereco.id_associado == id_associado).first()
-    if not endereco:
+    preenchidos = {campo: valor for campo in ("cep", "logradouro", "numero", "bairro", "cidade", "estado") if (valor := getattr(dados, campo))}
+    if preenchidos and not endereco:
         endereco = Endereco(id_associado=id_associado)
         db.add(endereco)
-    endereco.cep = dados.cep
-    endereco.logradouro = dados.logradouro
-    endereco.numero = dados.numero
-    endereco.bairro = dados.bairro
-    endereco.cidade = dados.cidade
-    endereco.estado = dados.estado
+    for campo, valor in preenchidos.items():
+        setattr(endereco, campo, valor)
 
     db.commit()
     registrar_auditoria(

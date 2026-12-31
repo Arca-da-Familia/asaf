@@ -143,5 +143,8 @@ def estornar(db: Session, *, id_lancamento: int, motivo: str, id_usuario: Option
     elif original.tipo_origem == "DOACAO":
         desfeito.update(_desfazer_doacao(db, titulo, motivo, id_usuario))
 
-    na_data = original.data_competencia if original.tipo_origem == saldo_inicial.TIPO_ORIGEM else None
+    na_data = None
+    if original.tipo_origem == saldo_inicial.TIPO_ORIGEM:
+        na_data = original.data_competencia
+        contabilidade.exigir_mes_em_aberto(db, [p.id_conta for p in original.partidas], na_data, "O saldo inicial desse mês não pode mais ser corrigido.")
     return original, contabilidade.estornar_lancamento(db, original=original, motivo=motivo, id_usuario=id_usuario, data_competencia=na_data), desfeito

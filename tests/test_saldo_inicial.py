@@ -7,11 +7,13 @@ from decimal import Decimal
 
 import pytest
 
+from app.database import engine
 from app.models.core import AuditLog
-from app.models.financeiro import LancamentoContabil
+from app.models.financeiro import ContaFinanceira, LancamentoContabil
 from app.services import contabilidade, relatorios
 from tests.test_antifraude import _criar_conta
 from tests.test_catalogos_permissao import _criar_usuario_com_permissao, _headers
+from tests.test_razao_corrida_postgres import _juntos
 
 pytestmark = pytest.mark.usefixtures("exercicio_financeiro_aberto")
 ORIGEM = "Relatório de dezembro aprovado pelo Conselho Fiscal"
@@ -118,7 +120,7 @@ def test_com_o_mes_ja_fechado_o_saldo_inicial_nao_entra_nem_sai(banco):
     lancamento = banco.lancar().json()["id_lancamento"]
     assert banco.fechar(1, "1250.40").status_code == 200
     r = banco.estornar(lancamento)
-    assert r.status_code == 400 and "fechada" in r.json()["detail"]
+    assert r.status_code == 400 and "fechada" in r.json()["detail"] and "Use a data" not in r.json()["detail"], "o estorno dele não tem outra data"
     assert banco.na_lista()["saldo_inicial"]["id_lancamento"] == lancamento
 
 
@@ -137,6 +139,8 @@ def test_recusa_valor_data_e_conta_errados_sem_gravar_nada(client, auth_headers,
     assert banco.lancar(id_conta_patrimonio=banco.receita).status_code == 400, "contra receita ele viraria receita"
     assert banco.lancar(id_conta_patrimonio=99999999).status_code == 404
     assert banco.lancar(financeira=99999999).status_code == 404
+    assert banco.lancar(financeira=2**70).status_code == 404 and banco.lancar(financeira=2**31).status_code == 404
+    assert banco.lancar(id_conta_patrimonio=2**70).status_code == 404
     assert banco.lancar(data=f"{banco.ano - 60}-01-01").status_code == 400, "o exercício desse ano não está aberto"
     assert banco.na_lista()["saldo_inicial"] is None and Decimal(str(banco.na_lista()["saldo"])) == 0
 
@@ -158,3 +162,26 @@ def test_fica_na_auditoria(banco, db):
     depois = json.loads(registro.dados_depois)
     assert (depois["valor"], depois["data"], depois["origem"]) == ("1250.40", f"{banco.ano}-01-01", ORIGEM)
     db.rollback()
+
+
+def test_no_dia_do_primeiro_lancamento_o_saldo_inicial_entra_e_vem_primeiro_no_extrato(client, auth_headers, banco):
+    banco.receber(f"{banco.ano}-01-01", 50)
+    assert banco.lancar().status_code == 200
+    extrato = client.get(f"/api/relatorios/extrato-conta-financeira/{banco.financeira}", headers=auth_headers).json()
+    assert [Decimal(str(m["saldo_apos"])) for m in extrato["movimentos"]] == [Decimal("1250.40"), Decimal("1300.40")]
+
+
+def test_conta_inativa_nao_recebe_saldo_inicial(banco, db):
+    db.query(ContaFinanceira).filter(ContaFinanceira.id_conta_financeira == banco.financeira).update({"ativo": False})
+    db.commit()
+    r = banco.lancar()
+    assert r.status_code == 400 and "inativa" in r.json()["detail"], r.text
+
+
+@pytest.mark.skipif(engine.dialect.name != "postgresql", reason="o SQLite não tem trava de linha")
+def test_dois_envios_ao_mesmo_tempo_gravam_um_saldo_inicial_so(banco):
+    for _ in range(5):
+        respostas = _juntos(banco.lancar, banco.lancar)
+        assert sorted(r.status_code for r in respostas) == [200, 409], respostas
+        assert Decimal(str(banco.na_lista()["saldo"])) == Decimal("1250.40")
+        assert banco.estornar(banco.na_lista()["saldo_inicial"]["id_lancamento"]).status_code == 200

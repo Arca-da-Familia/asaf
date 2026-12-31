@@ -10,8 +10,14 @@ from sqlalchemy.orm import Session
 
 from app.models.financeiro import ContaFinanceira, LancamentoContabil, PartidaContabil, PlanoDeContas
 from app.services import contabilidade
+from app.services.busca import LIMITE_DO_INTEIRO_DO_BANCO
 
 TIPO_ORIGEM = "SALDO_INICIAL"
+
+
+def numero_do_banco(numero: int) -> int:
+    """O número que não cabe na coluna do banco vira o 0, que não é de nenhuma conta: a resposta é "não encontrada", nunca um erro do servidor."""
+    return numero if abs(numero) <= LIMITE_DO_INTEIRO_DO_BANCO else 0
 
 
 def _validos_da_conta(db: Session, id_conta: int):
@@ -44,10 +50,12 @@ def lancar(
 ) -> LancamentoContabil:
     """Não confirma a transação: quem chama confirma junto com a Auditoria."""
     # a linha da conta fica travada: dois envios ao mesmo tempo não gravam dois saldos iniciais
-    conta = db.query(ContaFinanceira).filter(ContaFinanceira.id_conta_financeira == id_conta_financeira).with_for_update().first()
+    conta = db.query(ContaFinanceira).filter(ContaFinanceira.id_conta_financeira == numero_do_banco(id_conta_financeira)).with_for_update().first()
     if conta is None:
         raise HTTPException(status_code=404, detail="Conta financeira não encontrada.")
-    patrimonio = db.query(PlanoDeContas).filter(PlanoDeContas.id_conta == id_conta_patrimonio).first()
+    if not conta.ativo:
+        raise HTTPException(status_code=400, detail="Esta conta financeira está inativa e não recebe lançamento.")
+    patrimonio = db.query(PlanoDeContas).filter(PlanoDeContas.id_conta == numero_do_banco(id_conta_patrimonio)).first()
     if patrimonio is None:
         raise HTTPException(status_code=404, detail="Conta de patrimônio não encontrada.")
     contabilidade.exigir_tipo_conta(patrimonio, ["Patrimônio Líquido"], "A contrapartida do saldo inicial")

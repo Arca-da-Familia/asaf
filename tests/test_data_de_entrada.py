@@ -75,6 +75,41 @@ def test_a_correcao_fica_na_auditoria_e_sem_a_data_nada_muda(client, auth_header
     db.rollback()
 
 
+def _da_planilha(client, auth_headers, db, **linha):
+    return _do_lote(db, _importar(client, auth_headers, linha).json()["id_lote"])[0][0]
+
+
+def test_quem_veio_da_planilha_sem_contato_tem_a_entrada_corrigida_so_com_a_data(client, auth_headers, db):
+    pessoa = _da_planilha(client, auth_headers, db)
+    for contato in ({"email_contato": None, "telefone_whatsapp": None}, {"email_contato": "", "telefone_whatsapp": ""}):
+        r = _corrigir(client, auth_headers, pessoa, data_admissao="2016-03-31", **contato)
+        assert r.status_code == 200, r.text
+    ficha = _ficha(client, auth_headers, pessoa)
+    assert (ficha["data_admissao"], ficha["email_contato"] or "", ficha["telefone_whatsapp"] or "") == ("2016-03-31", "", "")
+    assert _corrigir(client, auth_headers, pessoa, email_contato="nao tem", telefone_whatsapp=None).status_code == 422, "o que for preenchido continua conferido"
+
+
+def test_campo_em_branco_nunca_apaga_o_contato_nem_o_endereco_que_ja_existe(client, auth_headers):
+    pessoa = _criar_associado(client)["id_associado"]
+    antes = _ficha(client, auth_headers, pessoa)
+    assert antes["email_contato"] and antes["telefone_whatsapp"] and antes["endereco"]["cep"]
+    r = _corrigir(client, auth_headers, pessoa, data_admissao="2016-03-31", email_contato="", telefone_whatsapp="", cep="", logradouro="", numero="", bairro="", cidade="", estado="")
+    assert r.status_code == 200, r.text
+    depois = _ficha(client, auth_headers, pessoa)
+    assert {c: depois[c] for c in ("email_contato", "telefone_whatsapp", "endereco")} == {c: antes[c] for c in ("email_contato", "telefone_whatsapp", "endereco")}
+    assert _corrigir(client, auth_headers, pessoa, bairro="Bairro Novo").status_code == 200
+    assert _ficha(client, auth_headers, pessoa)["endereco"] == {**antes["endereco"], "bairro": "Bairro Novo"}
+
+
+def test_a_credencial_e_a_ficha_mostram_o_mesmo_dia_de_entrada(client, auth_headers, db):
+    """Cadastro antigo feito às 22h de Belém: no relógio do servidor (UTC) já era o dia seguinte."""
+    pessoa = _criar_associado(client)["id_associado"]
+    db.query(Associado).filter(Associado.id_associado == pessoa).update({"data_admissao": datetime(2016, 4, 1, 1, 0)}, synchronize_session=False)
+    db.commit()
+    [cartao] = client.get("/api/credenciais/para-imprimir", params={"ids": str(pessoa)}, headers=auth_headers).json()
+    assert cartao["associado_desde"] == _ficha(client, auth_headers, pessoa)["data_admissao"] == "2016-03-31"
+
+
 def test_a_data_de_entrada_nao_muda_a_situacao_a_experiencia_nem_quem_vota(client, auth_headers, db):
     pessoa = _criar_associado(client)["id_associado"]
 
@@ -148,7 +183,7 @@ def test_a_entrada_nao_passa_para_depois_de_um_mes_ja_cobrado(client, auth_heade
     pessoa = _criar_associado(client, categoria=categoria, data_admissao="2002-01-10")["id_associado"]
     _gerar(client, auth_headers, "2002-02")
     r = _corrigir(client, auth_headers, pessoa, data_admissao="2002-03-01")
-    assert r.status_code == 409 and "02/2002" in r.json()["detail"], r.text
+    assert r.status_code == 409 and "02/2002" in r.json()["detail"] and "cancele" not in r.json()["detail"], r.text  # não há como cancelar uma cobrança
     assert _ficha(client, auth_headers, pessoa)["data_admissao"] == "2002-01-10"
     assert _corrigir(client, auth_headers, pessoa, data_admissao="2002-02-28").status_code == 200, "fevereiro continua dentro"
 

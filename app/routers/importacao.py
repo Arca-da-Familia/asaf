@@ -14,12 +14,13 @@ from app.models.core import Catalogo, OpcaoCatalogo
 from app.models.financeiro import TituloFinanceiro
 from app.models.importacao import LoteImportacao
 from app.models.pessoas import Papel, Pessoa
-from app.schemas.importacao import ImportarLoteRequest, VerificarDuplicidadeRequest
+from app.schemas.importacao import ImportarLoteRequest, VerificarDuplicidadeRequest, conferir_linha
 from app.security import exigir_permissao, usuario_tem_permissao
 from app.services import cpf_protegido
 from app.services.duplicidade import normalizar_nome, verificar_duplicidade
 from app.services.fuso import ao_meio_dia
 from app.services.matricula import proximo_numero_matricula
+from app.validadores import somente_digitos
 
 router = APIRouter()
 LOG = logging.getLogger(__name__)
@@ -51,15 +52,15 @@ def _categorias(db: Session) -> dict[str, str]:
     return {normalizar_nome(rotulo): rotulo for (rotulo,) in rotulos}
 
 
-@router.post("/api/associados/verificar-duplicidade", summary="Checar duplicidade de linhas antes de importar")
+@router.post("/api/associados/verificar-duplicidade", summary="Conferir as linhas antes de importar: o que a gravação recusaria e a duplicidade")
 def verificar_duplicidade_lote(
     dados: VerificarDuplicidadeRequest, db: Session = Depends(get_db), _usuario=Depends(_permissao_associados)
 ):
     resultado = []
     for i, linha in enumerate(dados.linhas):
         data_nasc = datetime.combine(linha.data_nascimento, datetime.min.time()) if linha.data_nascimento else None
-        veredito = verificar_duplicidade(db, linha.nome_completo, linha.cpf, data_nasc)
-        resultado.append({"indice": i, **veredito})
+        veredito = verificar_duplicidade(db, linha.nome_completo, somente_digitos(linha.cpf), data_nasc)
+        resultado.append({"indice": i, **veredito, **conferir_linha(linha)})
     return {"resultados": resultado}
 
 

@@ -25,6 +25,9 @@ LOG = logging.getLogger("tarefa-mensal")
 
 def _cobrancas_do_mes(db: Session, competencia: str) -> bool:
     """Devolve se ficou tudo certo: ninguém sem a cobrança que devia ter, nem receita por reconhecer. O registro é público: só contagens e motivos."""
+    if motivo := contribuicoes.recusa_antes_do_inicio(db, competencia):
+        print(f"[tarefa-mensal] nada a cobrar: {motivo}")
+        return True
     resultado = contribuicoes.gerar_cobrancas(db, competencia=competencia, confirmar=True, id_usuario=None)
     print(f"[tarefa-mensal] cobrancas geradas: {resultado['total_gerados']} (competencia {competencia})")
     # v9.6a - o que não pôde ser cobrado (categoria sem plano da forma de pagamento escolhida, plano sem a conta de receita a reconhecer...)

@@ -788,6 +788,9 @@ def _validar_valor_configuracao(config: ConfiguracaoInstitucional, valor: Option
             datetime.strptime(valor, "%Y-%m-%d")
         except ValueError:
             raise HTTPException(status_code=422, detail=f"'{config.chave_configuracao}' precisa ser uma data (AAAA-MM-DD).")
+    elif config.tipo == "mes":
+        if not re.fullmatch(r"(19|20)[0-9]{2}-(0[1-9]|1[0-2])", valor):
+            raise HTTPException(status_code=422, detail="Escreva o ano e o mês assim: 2027-01.")
     return valor
 
 

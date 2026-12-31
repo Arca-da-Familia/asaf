@@ -84,7 +84,7 @@ def exigir_exercicio_aberto(db: Session, data: Optional[datetime] = None, *, tra
     )
 
 
-def exigir_mes_em_aberto(db: Session, ids_contas: Sequence[int], competencia: datetime) -> None:
+def exigir_mes_em_aberto(db: Session, ids_contas: Sequence[int], competencia: datetime, saida: str = "Use a data de um mês ainda aberto.") -> None:
     """O mês conferido com o extrato e fechado (`FechamentoMensal`) não recebe mais lançamento naquela conta do caixa ou do banco, nem os meses antes dele:
     o saldo assinado por quem conferiu deixaria de valer. É por conta: a receita e a despesa, e a conta que ninguém conferiu, seguem livres."""
     fechado = (
@@ -98,8 +98,7 @@ def exigir_mes_em_aberto(db: Session, ids_contas: Sequence[int], competencia: da
         ano, mes = fechado[0].split("-")
         raise HTTPException(
             status_code=400,
-            detail=f"A conta {fechado[1]} já foi conferida e fechada até {int(mes):02d}/{ano}, e este lançamento é de {competencia.month:02d}/{competencia.year:04d}. "
-                   "Use a data de um mês ainda aberto.",
+            detail=f"A conta {fechado[1]} já foi conferida e fechada até {int(mes):02d}/{ano}, e este lançamento é de {competencia.month:02d}/{competencia.year:04d}. {saida}",
         )
 
 

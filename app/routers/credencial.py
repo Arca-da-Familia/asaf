@@ -33,6 +33,7 @@ from app.models.credencial import PERDA_OU_TROCA, Credencial
 from app.models.modelo_credencial import ModeloCredencial
 from app.services import credencial as credenciais
 from app.services import modelo_credencial as modelos
+from app.services.fuso import para_belem
 
 router = APIRouter()
 _permissao_associados = exigir_permissao("associados")
@@ -62,7 +63,7 @@ def minha_credencial(db: Session = Depends(get_db), usuario: Usuario = Depends(g
         "matricula": associado.numero_matricula,
         "categoria": associado.categoria,
         "situacao": credenciais.situacao_de_agora(db, associado),
-        "associado_desde": associado.data_admissao.date().isoformat() if associado.data_admissao else None,
+        "associado_desde": para_belem(associado.data_admissao).date().isoformat() if associado.data_admissao else None,
         "foto": pessoa.foto if pessoa and _arquivo_da_foto(pessoa) else None,
         # v9.5k: o desenho em uso (a impressão da Minha carteirinha e as cores do cabeçalho no celular)
         "desenho": _modelo_em_uso(db)["desenho"],
@@ -238,7 +239,7 @@ def credenciais_para_imprimir(
             "nome_completo": pessoa.nome_completo,
             "matricula": associado.numero_matricula,
             "categoria": associado.categoria,
-            "associado_desde": associado.data_admissao.date().isoformat() if associado.data_admissao else None,
+            "associado_desde": para_belem(associado.data_admissao).date().isoformat() if associado.data_admissao else None,
             "foto": pessoa.foto if _arquivo_da_foto(pessoa) else None,
             "pagina": f"{credenciais.CAMINHO_DA_PAGINA}{c.codigo}",
             "impressa_em": c.impressa_em.isoformat() if c.impressa_em else None,

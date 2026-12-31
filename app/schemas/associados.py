@@ -83,8 +83,9 @@ class AssociadoAdminUpdate(BaseModel):
         return self
 
     nome_completo: str
-    email_contato: EmailStr
-    telefone_whatsapp: str
+    # em branco, fica o que já está no cadastro: quem veio da planilha pode não ter contato nem endereço, e nada do que existe se apaga por aqui
+    email_contato: Optional[EmailStr] = None
+    telefone_whatsapp: Optional[str] = None
     categoria: str
     cep: str = ""
     logradouro: str = ""
@@ -97,6 +98,7 @@ class AssociadoAdminUpdate(BaseModel):
     profissao: Optional[str] = None
     naturalidade: Optional[str] = None
 
+    _em_branco = field_validator("email_contato", mode="before")(classmethod(lambda cls, v: v or None))
     _validar_telefone = field_validator("telefone_whatsapp")(classmethod(lambda cls, v: _validar_telefone_campo(v)))
     _validar_nascimento = field_validator("data_nascimento")(classmethod(lambda cls, v: _validar_nascimento_campo(v)))
 

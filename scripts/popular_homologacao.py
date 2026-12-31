@@ -139,7 +139,7 @@ def popular(client, db, admin_headers: dict | None = None, admin_senha: str | No
     from app.models.associados import Associado
     from app.models.core import Usuario
     from app.models.financeiro import CentroDeCusto, Exercicio, PlanoDeContas
-    from app.services import contabilidade
+    from app.services import contabilidade, contribuicoes
 
     roteiro = Roteiro(escrever)
     contexto: dict = {"usuarios": {}}
@@ -240,7 +240,9 @@ def popular(client, db, admin_headers: dict | None = None, admin_senha: str | No
                 db.add(conta)
                 db.commit()
             contas[chave] = conta
-        return "exercício 2026 e plano de contas de teste"
+        # na produção a cobrança começa em janeiro de 2027; o banco de teste tem cobranças de 2026
+        _ok(client.put(f"/api/configuracoes/{contribuicoes.CHAVE_INICIO_DA_COBRANCA}", headers=admin_headers, json={"valor": "2026-01"}))
+        return f"exercício {ano}, plano de contas de teste e cobrança desde 01/2026"
 
     roteiro.area("Exercício contábil e plano de contas", financeiro)
 

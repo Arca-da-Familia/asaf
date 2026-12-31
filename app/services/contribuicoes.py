@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.auditoria import registrar_auditoria
 from app.models.associados import Associado, DependenteFamiliar
-from app.models.core import Usuario
+from app.models.core import ConfiguracaoInstitucional, Usuario
 from app.models.financeiro import (
     CampanhaDescontoAntecipado, CreditoAssociado, Exercicio, IsencaoContribuicao,
     PlanoDeContribuicao, ReconhecimentoReceitaDiferida, TituloFinanceiro, ValorPlanoContribuicao,
@@ -48,7 +48,7 @@ def exigir_entrada_sem_cobranca_anterior(db: Session, associado: Associado, entr
     if primeira:
         raise HTTPException(
             status_code=409,
-            detail=f"Já existe cobrança de {_mes_ano_br(primeira)}, anterior a essa data de entrada. Confira a data; se ela estiver certa, cancele antes a cobrança no Financeiro.",
+            detail=f"Já existe cobrança de {_mes_ano_br(primeira)}, anterior a essa data de entrada. A entrada não pode ficar depois de um mês já cobrado: confira a data.",
         )
 
 
@@ -67,8 +67,39 @@ def _mes_ano(competencia: str) -> tuple[int, int]:
 ANOS_EM_VOLTA_DE_HOJE = 1
 
 
-def exigir_competencia_em_uso(competencia: str) -> None:
-    """Recusa (400) a competência que não existe ou que está longe demais de hoje para ser de verdade."""
+# O primeiro mês cobrado pelo sistema: a associação começa do zero, e quem já era associado não deve nada de antes. É uma regra do sistema, que a presidência
+# ajusta na tela (o banco de teste usa um mês mais antigo).
+CHAVE_INICIO_DA_COBRANCA = "INICIO_DA_COBRANCA"
+INICIO_DA_COBRANCA_PADRAO = "2027-01"
+
+
+def inicio_da_cobranca(db: Session) -> str:
+    """ "AAAA-MM", lido do banco a cada vez (sem o cache das configurações): a mudança vale na hora, também para as rotinas."""
+    valor = db.query(ConfiguracaoInstitucional.valor_configuracao).filter(ConfiguracaoInstitucional.chave_configuracao == CHAVE_INICIO_DA_COBRANCA).scalar()
+    return valor or INICIO_DA_COBRANCA_PADRAO
+
+
+def recusa_antes_do_inicio(db: Session, competencia: str) -> Optional[str]:
+    """A frase de quem não é cobrado porque o mês é anterior ao início da cobrança; `None` quando o mês pode ser cobrado."""
+    inicio = inicio_da_cobranca(db)
+    if _mes_ano(competencia) >= _mes_ano(inicio):
+        return None
+    return f"a cobrança pelo sistema começa em {_mes_ano_br(inicio)}, e {_mes_ano_br(competencia)} é anterior: ninguém é cobrado por esse mês."
+
+
+def meses_de_cobranca(db: Session) -> list[str]:
+    """Os meses que a geração aceita, do início da cobrança ao fim do ano que vem: é a lista da tela."""
+    este_ano = datetime.utcnow().year
+    mes, fim = max(inicio_da_cobranca(db), f"{este_ano - ANOS_EM_VOLTA_DE_HOJE:04d}-01"), f"{este_ano + ANOS_EM_VOLTA_DE_HOJE:04d}-12"
+    meses = []
+    while mes <= fim:
+        meses.append(mes)
+        mes = _somar_meses(mes, 1)
+    return meses
+
+
+def exigir_competencia_em_uso(db: Session, competencia: str) -> None:
+    """Recusa (400) a competência que não existe, a que está longe demais de hoje para ser de verdade e a anterior ao início da cobrança."""
     ano, _ = _mes_ano(competencia)
     este_ano = datetime.utcnow().year
     if abs(ano - este_ano) > ANOS_EM_VOLTA_DE_HOJE:
@@ -76,6 +107,8 @@ def exigir_competencia_em_uso(competencia: str) -> None:
             status_code=400,
             detail=f"Competência {competencia} fora do período aceito: use um mês de {este_ano - ANOS_EM_VOLTA_DE_HOJE} a {este_ano + ANOS_EM_VOLTA_DE_HOJE}.",
         )
+    if recusa := recusa_antes_do_inicio(db, competencia):
+        raise HTTPException(status_code=400, detail=recusa[0].upper() + recusa[1:])
 
 
 def data_vencimento_da_competencia(competencia: str, dia_vencimento: int) -> datetime:
@@ -206,7 +239,7 @@ def gerar_cobranca_bloco(
     diferida da campanha, não pra Receita do plano - é assim que `baixar_titulo` (sem precisar de
     nenhuma mudança nele) credita a conta certa quando o associado pagar. Sempre uma ação
     explícita (nunca detecção automática de "associado pagou adiantado")."""
-    exigir_competencia_em_uso(competencia_inicio)
+    exigir_competencia_em_uso(db, competencia_inicio)
     plano = db.query(PlanoDeContribuicao).filter(PlanoDeContribuicao.id_plano == id_plano_contribuicao, PlanoDeContribuicao.ativo.is_(True)).first()
     if not plano:
         raise HTTPException(status_code=404, detail="Plano de contribuição não encontrado ou inativo.")
@@ -483,7 +516,7 @@ def gerar_cobrancas(
     quem escolheu uma forma de pagamento que a categoria dele não tem, e o dependente cuja família não teve ninguém cobrado. O problema de um
     plano nunca impede a cobrança dos outros.
     Quem entrou depois do mês gerado fica de fora (`total_antes_da_entrada`): o mês da entrada é o primeiro cobrado."""
-    exigir_competencia_em_uso(competencia)
+    exigir_competencia_em_uso(db, competencia)
     data_referencia = data_vencimento_da_competencia(competencia, 1)  # só pra achar o valor vigente do mês
     planos = db.query(PlanoDeContribuicao).filter(PlanoDeContribuicao.ativo.is_(True)).order_by(PlanoDeContribuicao.id_plano).all()
 

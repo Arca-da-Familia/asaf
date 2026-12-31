@@ -1274,6 +1274,11 @@ def gerar_cobranca_bloco_endpoint(dados: GerarCobrancaBlocoRequest, request: Req
 # ==========================================
 # GERAÇÃO DE COBRANÇAS EM LOTE (idempotente por competência)
 # ==========================================
+@router.get("/api/contribuicoes/meses-de-cobranca", summary="Os meses que dá para cobrar, do início da cobrança ao fim do ano que vem")
+def listar_meses_de_cobranca(db: Session = Depends(get_db), _usuario=Depends(_permissao_financeiro)):
+    return {"meses": contribuicoes.meses_de_cobranca(db)}
+
+
 @router.post("/api/contribuicoes/gerar-cobrancas/", summary="Gerar Cobranças em lote (com prévia)")
 def gerar_cobrancas_endpoint(dados: GerarCobrancasRequest, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
     """v3.2 - `confirmar=false` (padrão) é só a PRÉVIA obrigatória (quantas, para quem, total) -

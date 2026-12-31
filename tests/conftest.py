@@ -50,6 +50,13 @@ from app.services import armazenamento, contribuicoes
 # Os testes de cobrança usam anos distantes (2079 a 2099), um por teste, para não se misturarem; a trava de verdade é provada em
 # tests/test_correcao_cobranca.py, que devolve o valor de produção.
 contribuicoes.ANOS_EM_VOLTA_DE_HOJE = 100
+# ... e o mês em que o sistema começa a cobrar fica antes de todos eles (a trava é provada em tests/test_inicio_da_cobranca.py)
+from app.database import SessaoLocal as _SessaoDosTestes
+from app.models.core import ConfiguracaoInstitucional as _Configuracao
+
+with _SessaoDosTestes() as _sessao:
+    _sessao.query(_Configuracao).filter(_Configuracao.chave_configuracao == "INICIO_DA_COBRANCA").update({"valor_configuracao": "1900-01"})
+    _sessao.commit()
 
 # Uploads de teste vão para uma pasta temporária descartável (não poluem `uploads/` do repositório).
 # O backend de verdade (Blob) é coberto em tests/test_armazenamento.py com um cliente falso.

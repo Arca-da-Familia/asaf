@@ -518,6 +518,7 @@ def seed_configuracoes_institucionais():
     em produção com RUN_DB_MIGRATION=false (mesmo raciocínio de seed_catalogos/
     seed_niveis_e_permissoes - achado real desta sessão foi seeds amarrados à flag errada)."""
     from app.models.core import ConfiguracaoInstitucional  # import local, mesmo motivo dos seeds acima
+    from app.services import contribuicoes
 
     configs_padrao = [
         {"chave": "NOME_INSTITUICAO", "valor": "ASAF - Associação Arca da Família", "tipo": "texto", "categoria": "identidade", "descricao": "Nome oficial da instituição, usado no cabeçalho de documentos."},
@@ -537,6 +538,7 @@ def seed_configuracoes_institucionais():
         {"chave": "TEXTO_PADRAO_DOCUMENTO", "valor": "", "tipo": "texto", "categoria": "documentos", "descricao": "Texto padrão (rodapé/aviso legal) incluído nos documentos gerados."},
         {"chave": "PRAZO_CONVOCACAO_DIAS", "valor": "15", "tipo": "numero", "categoria": "regras", "descricao": "Dias mínimos de antecedência para convocação de assembleia (Art. 8º do Estatuto)."},
         {"chave": "DIAS_TOLERANCIA_INADIMPLENCIA", "valor": "30", "tipo": "numero", "categoria": "regras", "descricao": "Dias de atraso tolerados antes de marcar associado como inadimplente."},
+        {"chave": contribuicoes.CHAVE_INICIO_DA_COBRANCA, "valor": contribuicoes.INICIO_DA_COBRANCA_PADRAO, "tipo": "mes", "categoria": "regras", "descricao": "Primeiro mês cobrado pelo sistema (ano-mês, como 2027-01). Nenhuma contribuição de mês anterior é gerada."},
         {"chave": "TETO_ALCADA_FINANCEIRA", "valor": "1000", "tipo": "numero", "categoria": "regras", "descricao": "Valor máximo (R$) que a Diretoria aprova sem submeter à Assembleia."},
         {"chave": "PRAZO_EXPERIENCIA_DIAS", "valor": "90", "tipo": "numero", "categoria": "regras", "descricao": "Dias de experiência de um novo associado antes de virar Ativo pleno (0 = sem período de experiência)."},
         {"chave": "PRAZO_RETENCAO_DESLIGADO_DIAS", "valor": "1825", "tipo": "numero", "categoria": "regras", "descricao": "Dias após o desligamento antes do dado pessoal sensível ser anonimizado (padrão 5 anos - LGPD; ajustar conforme orientação contábil/jurídica real da associação). Nome, matrícula e todo dado financeiro nunca são apagados."},

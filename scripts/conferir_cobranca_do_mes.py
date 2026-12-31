@@ -19,6 +19,9 @@ def main() -> int:
     db = SessaoLocal()
     try:
         competencia = hoje.strftime("%Y-%m")
+        if motivo := contribuicoes.recusa_antes_do_inicio(db, competencia):
+            print(f"[conferir-cobranca] nada a cobrar: {motivo}")
+            return 0
         # o sinal é o registro da própria geração em lote: um título do mês pode ser de uma pessoa só (quem pagou adiantado, por exemplo)
         ultima = db.query(AuditLog.dados_depois).filter(
             AuditLog.acao == "GERACAO_COBRANCAS_LOTE", AuditLog.dados_depois.contains(f'"competencia": "{competencia}"'),

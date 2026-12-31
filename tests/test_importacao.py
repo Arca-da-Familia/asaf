@@ -1,5 +1,7 @@
 """v1.3 - importação em lote (dedup por CPF exato e nome+nascimento, lote desfazível) e
 exportação de dados pessoais (permissão própria, auditada)."""
+import pytest
+
 from tests.test_pessoas import _cpf_unico
 from tests.apoio_auth import cabecalho_admin
 
@@ -146,3 +148,41 @@ def test_erro_interno_numa_linha_nao_vai_para_a_tela(client, auth_headers, monke
     motivo = corpo["erros"][0]["motivo"]
     assert "Não foi possível cadastrar esta linha" in motivo
     assert "psycopg" not in motivo and "pessoas_cpf_key" not in motivo and "DETAIL" not in motivo
+
+
+# ------------------------------------------------------------------ v9.6x: a prévia confere o mesmo que a gravação
+def _conferir(client, auth_headers, *linhas):
+    r = client.post("/api/associados/verificar-duplicidade", headers=auth_headers, json={
+        "linhas": [{"nome_completo": f"Pessoa Conferida {cpf}", "cpf": cpf, **linha} for linha in linhas for cpf in [_cpf_unico()]]})
+    assert r.status_code == 200, r.text
+    return r.json()["resultados"]
+
+
+def _importar(client, auth_headers, **linha):
+    return client.post("/api/associados/importar-lote", headers=auth_headers, json={"linhas": [{"nome_completo": "Pessoa Conferida", "cpf": _cpf_unico(), **linha}]})
+
+
+@pytest.mark.parametrize("campo,valor", [
+    ("email_contato", "nao tem"), ("email_contato", "joao@gmail"), ("email_contato", "a..b@example.org"), ("telefone_whatsapp", "99123-4567"), ("telefone_whatsapp", "não tem"),
+])
+def test_contato_ruim_e_apontado_na_previa_e_a_pessoa_entra_sem_ele(client, auth_headers, campo, valor):
+    [linha] = _conferir(client, auth_headers, {campo: valor, "data_admissao": "2016-03-31"})
+    assert (linha["erro"], linha["descartados"]) == (None, [campo])
+    assert _importar(client, auth_headers, **{campo: valor}).status_code == 422, "a prévia e a gravação têm de concordar"
+
+
+@pytest.mark.parametrize("linha,motivo", [
+    ({"data_admissao": "0201-06-15"}, "antiga demais"), ({"data_nascimento": "1875-01-01"}, "nascimento"), ({"cpf": "11144477700"}, "CPF"), ({"nome_completo": " A "}, "nome"),
+    ({"email_contato": "nao tem", "data_admissao": "0201-06-15"}, "antiga demais"),
+])
+def test_data_cpf_e_nome_ruins_continuam_recusados_e_a_previa_diz_o_motivo(client, auth_headers, linha, motivo):
+    [conferida] = _conferir(client, auth_headers, linha)
+    assert motivo in conferida["erro"] and "Value error" not in conferida["erro"]
+    assert _importar(client, auth_headers, **linha).status_code == 422
+
+
+def test_a_previa_acha_o_cpf_ja_cadastrado_escrito_com_pontos(client, auth_headers):
+    cpf = _cpf_unico()
+    assert _importar(client, auth_headers, cpf=cpf).json()["criados"] == 1
+    [linha] = _conferir(client, auth_headers, {"cpf": f"{cpf[:3]}.{cpf[3:6]}.{cpf[6:9]}-{cpf[9:]}"})
+    assert linha["tipo"] == "cpf_exato"
