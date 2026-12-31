@@ -1,7 +1,8 @@
 """Antes de uma rotina enviar e-mails: o link "não quero mais receber" que ela vai assinar é aceito pela API no ar? A chave da rotina vem do cofre e a da API vem do
 Container App; se um dia forem diferentes, os e-mails sairiam com um link que não funciona, e nenhuma outra conferência acusaria.
 
-Pergunta à API pelo link da pessoa nº 0, que não existe: 200 = a mesma chave; qualquer outra resposta = não enviar. É só leitura e não leva dado de ninguém."""
+Pergunta à API pelo link da pessoa nº 0, que não existe: 200 = a mesma chave; qualquer outra resposta = não enviar. Não leva dado de ninguém; na API, fica só a
+linha de costume das tentativas públicas."""
 import os
 import time
 
@@ -30,6 +31,6 @@ def motivo_para_nao_enviar() -> str | None:
         if situacao == 200:
             return None
         if situacao == 404:
-            return "a API não reconhece o link de descadastro: a chave JWT-SECRET do cofre é diferente da chave da API"
+            return "a API não reconhece o link de descadastro: confira se a chave JWT-SECRET do cofre é a mesma que a API usa"
         motivo = f"a API respondeu {situacao} à conferência do link de descadastro"
     return motivo
