@@ -7,8 +7,17 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - Compras virou um quadro do mês com três colunas: o que espera assinatura, o que foi aprovado e o que foi reprovado. Cada pedido diz o que falta, e o botão "Aprovar" só aparece para quem pode assinar.
 - Um pedido de mês anterior que ainda espera assinatura continua aparecendo, numa faixa amarela, até ser decidido.
 - No celular, Compras abre no que espera a sua assinatura, com "Reprovar" e "Aprovar" no próprio cartão.
+- Quem pede, quem assina e quem delega uma compra aparecem com nome e cargo.
 - As alçadas aparecem numa régua de valores, da menor para a maior faixa, que avisa quando um valor fica sem quem aprove. Agora dá para editar uma faixa.
-- A delegação de aprovação passa a valer até o fim do último dia escolhido.
+- A delegação de aprovação vale o dia inteiro: do começo do primeiro dia ao fim do último, no horário de Belém.
+- Quem pede uma compra não a aprova, nem por meio de quem recebeu a delegação dele.
+- As duas assinaturas de uma compra são de pessoas diferentes: quem delega e quem recebe a delegação contam como uma só.
+- Se a faixa muda e o pedido já tem a assinatura que precisa, quem pode aprovar conclui, sem assinar de novo.
+- Duas pessoas decidindo a mesma compra ao mesmo tempo: vale a primeira decisão, e a outra pessoa é avisada.
+- Ao escrever uma faixa de alçada, a tela avisa se ela repete valores de outra, ou se pede duas assinaturas com um cargo só marcado.
+- Valor maior do que o sistema guarda é recusado com a explicação.
+- A caixa de busca de Compras acompanha o endereço da tela, inclusive ao voltar e avançar.
+- Em todas as telas: o título com descrição comprida quebra em duas linhas, e os botões do alto continuam ao lado dele no computador e no tablet.
 
 ## v9.6t, ainda não publicada: cargos e mandatos
 
