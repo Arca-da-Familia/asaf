@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import security
-from app.services import envio_de_avisos, lembretes
+from app.services import envio_de_avisos, falha_de_rotina, lembretes
 from scripts import conferir_link_de_descadastro
 from tests.test_registro_seguro import _bloco_run
 
@@ -40,6 +40,7 @@ EXIGE = {
     "publicar_avisos_agendados.py": BANCO,
     "tarefa_mensal_financeiro.py": BANCO,
     "fechar_eventos_encerrados.py": BANCO,
+    "avisar_falha_de_rotina.py": BANCO | EMAIL,
 }
 QUE_ASSINAM = [
     ("tarefa-diaria-lembretes.yml", "Enviar os lembretes de mensalidade do dia", "scripts/enviar_lembretes_de_mensalidade.py"),
@@ -113,7 +114,19 @@ def test_sem_o_segredo_no_cofre_o_passo_falha_sem_enviar(tmp_path, arquivo, pass
     assert ler("python.txt") is None
 
 
-@pytest.mark.parametrize("arquivo", [a for a, _, _ in QUE_ASSINAM])
+@pytest.mark.parametrize("arquivo", sorted(p.name for p in FLUXOS.glob("tarefa-*.yml")))
+def test_24_a_rotina_que_falha_avisa_antes_de_fechar_o_banco(arquivo):
+    """Decisão do Presidente (30/12/2026): toda rotina agendada, inclusive uma nova."""
+    passos = _passos(arquivo)
+    [aviso] = [i for i, p in enumerate(passos) if "scripts/avisar_falha_de_rotina.py" in p]
+    [fechar] = [i for i, p in enumerate(passos) if p.startswith("Fechar o banco")]
+    ultimo_roteiro = max(i for i, p in enumerate(passos) if "python scripts/" in p and i != aviso)
+    assert ultimo_roteiro < aviso < fechar
+    assert "if: ${{ failure() && env.DATABASE_URL != '' }}" in passos[aviso]
+    assert re.search(r"avisar_falha_de_rotina\.py (\w+)", passos[aviso]).group(1) in falha_de_rotina.ROTINAS
+
+
+@pytest.mark.parametrize("arquivo", sorted(p.name for p in FLUXOS.glob("tarefa-*.yml")))
 def test_o_trabalho_que_le_o_segredo_so_roda_na_main(arquivo):
     texto = (FLUXOS / arquivo).read_text(encoding="utf-8")
     assert re.search(r"(?m)^    if: github\.ref == 'refs/heads/main'$", texto)

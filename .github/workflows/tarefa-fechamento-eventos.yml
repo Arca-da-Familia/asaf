@@ -16,6 +16,7 @@ permissions:
 
 jobs:
   fechar-eventos-encerrados:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -70,6 +71,24 @@ jobs:
 
       - name: Rodar fechamento de eventos encerrados
         run: PYTHONPATH=. python scripts/fechar_eventos_encerrados.py
+
+      # Decisão do Presidente (30/12/2026): a rotina que falha avisa quem precisa saber, no máximo uma vez por dia. Sem o banco à mão não há como: aí só a execução vermelha acusa.
+      - name: Avisar que a rotina falhou (sino do Financeiro e e-mail ao Presidente)
+        if: ${{ failure() && env.DATABASE_URL != '' }}
+        # o acesso ao e-mail é lido só aqui, mascarado, e não vai para o $GITHUB_ENV; sem ele o aviso do sino sai do mesmo jeito
+        run: |
+          SMTP_HOST=$(az keyvault secret show --vault-name kv-asaf-arca --name SMTP-HOST --query value -o tsv) || SMTP_HOST=""
+          SMTP_PORTA=$(az keyvault secret show --vault-name kv-asaf-arca --name SMTP-PORTA --query value -o tsv) || SMTP_PORTA=""
+          SMTP_USUARIO=$(az keyvault secret show --vault-name kv-asaf-arca --name SMTP-USUARIO --query value -o tsv) || SMTP_USUARIO=""
+          SMTP_SENHA=$(az keyvault secret show --vault-name kv-asaf-arca --name SMTP-SENHA --query value -o tsv) || SMTP_SENHA=""
+          SMTP_REMETENTE=$(az keyvault secret show --vault-name kv-asaf-arca --name SMTP-REMETENTE --query value -o tsv) || SMTP_REMETENTE=""
+          for VALOR in "$SMTP_HOST" "$SMTP_PORTA" "$SMTP_USUARIO" "$SMTP_SENHA" "$SMTP_REMETENTE"; do if [ -n "$VALOR" ]; then echo "::add-mask::$VALOR"; fi; done
+          export SMTP_HOST
+          export SMTP_PORTA
+          export SMTP_USUARIO
+          export SMTP_SENHA
+          export SMTP_REMETENTE
+          PYTHONPATH=. python scripts/avisar_falha_de_rotina.py eventos
 
       - name: Fechar o banco para esta máquina (apaga a regra temporária)
         if: always()
