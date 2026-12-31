@@ -2,6 +2,39 @@
 
 Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão está no `PLANO_PROJETO.md`.
 
+## Regras de dinheiro e de eventos, a publicar (respostas do Presidente de 30/12/2026)
+
+- O ano só se fecha depois de acabar, e o mês, a partir do dia 15 do mês seguinte, para dar tempo às notas atrasadas. As telas dizem a partir de quando, e o dia do mês se muda em Regras do sistema.
+- Reserva paga em parte e cancelada: volta o que foi pago, pela regra do prazo, e o que faltava deixa de ser cobrado, também nas parcelas de um acordo. Se foi a ASAF que cancelou, volta tudo e não há taxa.
+- Mensalidade ou semestre gerado depois do dia de vencimento do plano vence 10 dias depois de gerado, e a prévia já mostra a data: ninguém nasce em atraso por causa da rotina.
+- Quem saiu continua devendo só o que já devia, e a devolução que a ASAF deve a ele não se perde. Do falecido, cobranças e lembretes param na hora, e nenhuma cobrança nova nasce em nome dele, nem a taxa de uma reserva cancelada; nada se apaga, e tudo volta se o falecimento foi lançado por engano.
+- Quem pagou uma inscrição, foi para a lista de espera e teve o pagamento desfeito não fica devendo nada.
+- No casal em que os dois são associados, cada um paga a sua contribuição, mesmo no plano com cobrança por família.
+- A isenção que começa ou acaba no meio do semestre vale só nos meses dela: a cobrança que ainda não venceu muda na hora, e a que já venceu não muda.
+- A baixa parcial errada de uma dívida já renegociada pode ser desfeita, com motivo: o valor volta como mais uma parcela do acordo, a vencer em 10 dias.
+- Na Visão geral do Financeiro, a parcela vencida de um acordo também conta como em atraso.
+- Todo lembrete de pagamento diz para desconsiderar se já pagou, e o alarme da cobrança do mês só apaga quando o cadastro estiver certo e todos cobrados.
+- Quando uma rotina automática falha (a cobrança do mês, os lembretes, os prazos ou o fechamento dos eventos), o Financeiro recebe um aviso no sino e o Presidente, um e-mail.
+- Só a mensalidade em atraso deixa o associado inadimplente e tira o voto. A dívida de evento, de reserva ou avulsa continua sendo cobrada, sem mexer na situação dele.
+- Evento com sessões cobra um valor só: quem se inscreve no evento e nas oficinas dele paga uma vez, e só recebe de volta quando sai de tudo.
+- Evento remarcado: quem já estava inscrito e não puder ir na nova data recebe o valor inteiro, e o e-mail da mudança diz isso.
+- Ao cancelar pelo painel a inscrição de quem pagou (tudo ou uma parte), quem cuida do evento já pede a devolução, e o Financeiro é avisado e confirma ao pagar. Se foi engano, a inscrição volta e o pedido é desfeito.
+- Quando é a ASAF que cancela uma inscrição ou uma reserva, a tela pede o motivo e confirma antes de devolver tudo. Isso só vale até o fim do evento ou da reserva.
+- A devolução passa por duas pessoas: quem a pediu, ou quem vai recebê-la, não registra o pagamento; outra pessoa do Financeiro registra.
+- O preço de associado nos eventos é só de quem está em dia: quem saiu e quem tem mensalidade em atraso pagam o preço comum.
+- Na portaria, quem não pagou a inscrição só entra se a equipe tocar em Liberar a entrada, e isso fica na Auditoria. O certificado só sai depois do pagamento.
+- Quem cuida do evento não consegue mais dar isenção de inscrição a si mesmo: outra pessoa da equipe concede.
+- Devolução já paga de um pagamento que não valia: o Presidente registra a perda, com o motivo e a conta, e nada fica escondido no Razão. Só é perda o que saiu além do que ainda se devia devolver.
+- Quem saiu da associação sem pagar a inscrição de um evento não entra como se tivesse pago: para continuar, a secretaria cancela e refaz a inscrição.
+
+## v9.6t, 31/12/2026: cargos e mandatos
+
+- Só o Presidente e o 1º Secretário em exercício registram e encerram mandatos (o 2º Secretário, quando não há 1º), e ninguém registra o próprio.
+- A Presidência nunca fica vaga: o mandato do Presidente só se encerra dizendo, no mesmo ato, quem assume.
+- Quem tem cargo na Diretoria ou no Conselho Fiscal só usa o sistema com o segundo passo do login cadastrado.
+- Antes de registrar um mandato que passa a outra pessoa o poder de registrar, a tela avisa, diz se ela já tem acesso e mostra a ordem certa.
+- Cinco tentativas erradas de entrar bloqueiam a conta por 15 minutos.
+
 ## Correção do dinheiro e da cobrança, 31/12/2026
 
 - Cada lançamento entra no exercício do ano da data dele. Na virada do ano, o que termina e o seguinte ficam abertos juntos.

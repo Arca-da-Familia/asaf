@@ -37,6 +37,20 @@ def usuarios_com_permissao(db: Session, codigo_permissao: str) -> list[int]:
     return sorted({linha[0] for linha in linhas})
 
 
+def usuarios_que_podem(db: Session, codigo_permissao: str) -> list[int]:
+    """Como `usuarios_com_permissao`, contando também a permissão que vem do cargo em mandato vigente."""
+    from app.models.associados import Associado
+    from app.models.core import Usuario
+    from app.models.mandatos import Mandato
+    from app.services.mandatos import permissoes_por_mandatos_vigentes
+
+    com_cargo = db.query(Associado.id_associado, Associado.id_usuario).join(Usuario, Usuario.id_usuario == Associado.id_usuario).filter(
+        Usuario.ativo.is_(True), Associado.id_associado.in_(db.query(Mandato.id_associado)),
+    ).all()
+    pelo_cargo = {id_usuario for id_associado, id_usuario in com_cargo if codigo_permissao in permissoes_por_mandatos_vigentes(db, id_associado)}
+    return sorted(pelo_cargo | set(usuarios_com_permissao(db, codigo_permissao)))
+
+
 def listar_do_usuario(db: Session, id_usuario: int) -> list[NotificacaoPainel]:
     """Mais novas primeiro; as não lidas aparecem antes das lidas."""
     return (

@@ -292,6 +292,7 @@ class BaixarTitulo(BaseModel):
 
 class EstornoCriar(BaseModel):
     motivo: str
+    id_conta_perda: Optional[int] = None  # só o Presidente: a devolução deste pagamento já foi paga, e o que saiu vira perda
 
     @field_validator("motivo")
     @classmethod

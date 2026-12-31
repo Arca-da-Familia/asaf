@@ -45,10 +45,11 @@ from app.schemas.financeiro import (
     TituloCriar, BaixarTitulo, SaidaRegistrar, TransferenciaCriar,
 )
 from app.security import exigir_alguma_permissao, exigir_permissao
-from app.services import armazenamento, auditoria_financeira, cpf_protegido, conciliacao, contabilidade, contribuicoes, estorno, lancamento_tardio, negociacao, pix as pix_service
+from app.services import armazenamento, auditoria_financeira, cpf_protegido, conciliacao, contabilidade, contribuicoes, divida_de_quem_saiu, estorno, lancamento_tardio, negociacao, pix as pix_service, reembolso_cancelamento
 from app.services.busca import numero_que_cabe_no_banco
 from app.services.categoria_associado import recalcular_categoria_associado
 from app.services.formato import reais
+from app.services.mandatos import e_o_presidente
 
 router = APIRouter()
 _permissao_financeiro = exigir_permissao("financeiro")
@@ -103,6 +104,8 @@ def fechar_exercicio(id_exercicio: int, request: Request, db: Session = Depends(
         raise HTTPException(status_code=404, detail="Exercício não encontrado.")
     if exercicio.status != "Aberto":
         raise HTTPException(status_code=400, detail="Este exercício já está fechado.")
+    if exercicio.ano >= contabilidade.data_de_competencia(db).year:
+        raise HTTPException(status_code=400, detail=f"O ano de {exercicio.ano} ainda não acabou: o exercício só se fecha depois de 31/12/{exercicio.ano}.")
     from datetime import datetime
     exercicio.status = "Fechado"
     exercicio.data_fechamento = datetime.utcnow()
@@ -566,6 +569,9 @@ def lancar_titulo(dados: TituloCriar, request: Request, db: Session = Depends(ge
     if dados.id_fornecedor and not db.query(Fornecedor).filter(Fornecedor.id_fornecedor == dados.id_fornecedor).first():
         raise HTTPException(status_code=404, detail="Fornecedor não encontrado.")
 
+    if dados.id_associado and dados.tipo_titulo == "A Receber" and divida_de_quem_saiu.faleceu(db, dados.id_associado):
+        raise HTTPException(status_code=400, detail=divida_de_quem_saiu.RECUSA)
+
     novo_titulo = TituloFinanceiro(
         tipo_titulo=dados.tipo_titulo, id_conta_contabil=dados.id_conta_contabil,
         id_associado=dados.id_associado, id_fornecedor=dados.id_fornecedor,
@@ -829,6 +835,8 @@ def _dar_baixa(db: Session, dados: BaixarTitulo, usuario, ip_origem: Optional[st
     if not titulo:
         raise HTTPException(status_code=404, detail="Título não encontrado.")
     _exigir_titulo_em_aberto(titulo)
+    if titulo.id_titulo_reembolso_de is not None:
+        reembolso_cancelamento.exigir_outra_pessoa(db, titulo, usuario)
     excedente = Decimal("0")
     conta_adiantamento = None
     if dados.valor_pago > titulo.saldo_devedor:
@@ -915,7 +923,13 @@ def estornar_lancamento_endpoint(id_lancamento: int, dados: EstornoCriar, reques
     estorno motivado (novo lançamento com cada partida invertida, mesmo valor) + o lançamento
     original marcado `estornado`, nunca removido - ambos ficam visíveis no razão contábil. O que nasceu do lançamento (crédito, receita reconhecida,
     doação) é desfeito junto, conforme a origem dele: app/services/estorno.py."""
-    original, lancado, desfeito = estorno.estornar(db, id_lancamento=id_lancamento, motivo=dados.motivo, id_usuario=usuario.id_usuario, ip_origem=_ip_origem(request))
+    if dados.id_conta_perda is not None:
+        if not e_o_presidente(db, usuario):
+            raise HTTPException(status_code=403, detail="Só o Presidente registra a perda de uma devolução já paga.")
+        contabilidade.exigir_tipo_conta(contabilidade.exigir_conta_analitica(db, dados.id_conta_perda), ["Despesa"], "A conta da perda")
+    original, lancado, desfeito = estorno.estornar(
+        db, id_lancamento=id_lancamento, motivo=dados.motivo, id_usuario=usuario.id_usuario, ip_origem=_ip_origem(request), id_conta_perda=dados.id_conta_perda,
+    )
     registrar_auditoria(
         db, usuario, "lancamentos_contabeis", "ESTORNO", id_registro_afetado=original.id_lancamento,
         dados_antes={"estornado": False},
@@ -1153,14 +1167,7 @@ def cadastrar_isencao_contribuicao(dados: IsencaoCriar, request: Request, db: Se
         percentual_desconto=dados.percentual_desconto, data_inicio=dados.data_inicio or datetime.utcnow(),
         data_fim=dados.data_fim, id_usuario_aprovador=usuario.id_usuario,
     )
-    db.add(nova_isencao)
-    db.commit()
-    db.refresh(nova_isencao)
-    registrar_auditoria(
-        db, usuario, "isencoes_contribuicao", "CREATE", id_registro_afetado=nova_isencao.id_isencao,
-        dados_depois={"id_associado": nova_isencao.id_associado, "motivo": nova_isencao.motivo, "percentual_desconto": str(nova_isencao.percentual_desconto)},
-        ip_origem=_ip_origem(request),
-    )
+    contribuicoes.registrar_isencao(db, nova_isencao, usuario=usuario, ip_origem=_ip_origem(request))
     return {"mensagem": "Isenção cadastrada.", "id_isencao": nova_isencao.id_isencao}
 
 
@@ -1403,12 +1410,13 @@ def pendencias_do_financeiro(db: Session = Depends(get_db), usuario=Depends(_per
     resumo_pix = doacao_online.resumo(db)
     pix_do_site = {"a_conferir": resumo_pix["a_conferir"], "vencidos": resumo_pix["expiradas"]}
 
-    # mensalidades em atraso: só contagens e a soma do que falta pagar, sem nome
+    # mensalidades em atraso, e a parcela vencida de um acordo (decisão do Presidente, 30/12/2026): só contagens e a soma do que falta pagar, sem nome
     em_atraso = db.query(
         func.count(TituloFinanceiro.id_titulo), func.count(func.distinct(TituloFinanceiro.id_associado)),
         func.coalesce(func.sum(TituloFinanceiro.saldo_devedor), 0),
     ).filter(
-        TituloFinanceiro.tipo_titulo == "A Receber", TituloFinanceiro.status == "Pendente", TituloFinanceiro.id_plano_contribuicao.isnot(None),
+        TituloFinanceiro.tipo_titulo == "A Receber", TituloFinanceiro.status == "Pendente",
+        TituloFinanceiro.id_plano_contribuicao.isnot(None) | TituloFinanceiro.id_negociacao_parcela.isnot(None),
         TituloFinanceiro.data_vencimento < inicio_de_hoje,
     ).one()
     mensalidades_em_atraso = {"titulos": em_atraso[0], "associados": em_atraso[1], "soma": Decimal(em_atraso[2] or 0)}

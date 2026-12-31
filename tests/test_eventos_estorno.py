@@ -9,13 +9,15 @@ import pytest
 from fastapi import HTTPException
 
 from app.models.core import AuditLog
+from app.models.eventos import Evento
 from app.models.financeiro import CreditoAssociado, LancamentoContabil
-from app.models.motores import PRE_INSCRITO
+from app.models.motores import CONFIRMADO, LISTA_DE_ESPERA, PRE_INSCRITO
 from app.services import contabilidade, status_do_evento
+from tests.apoio_mandatos import DIRETORIA, dar_posse_direto, liberar_cargo, nova_pessoa
 from tests.test_auditoria_financeira import _conselho, _decidir
 from tests.test_espacos import _criar_espaco
 from tests.test_eventos_dinheiro import (
-    _ISO, EM_DIA, _associado_com_acesso, _baixar, _cancelar_pelo_link, _categoria, _contas, _evento_pago, _insc, _inscrever, _passaram_31_dias_do_vencimento, _reembolsos_de, _titulo,
+    _ISO, EM_DIA, _associado_com_acesso, _baixar, _cancelar_pelo_link, _categoria, _contas, _evento_pago, _insc, _inscrever, _mudar_status, _passaram_31_dias_do_vencimento, _reembolsos_de, _titulo,
 )
 from tests.test_financeiro import _criar_conta
 
@@ -23,8 +25,8 @@ pytestmark = pytest.mark.usefixtures("exercicio_financeiro_aberto")
 MOTIVO = "O Pix não era desta inscrição"
 
 
-def _estornar(client, auth_headers, id_lancamento, esperado=200):
-    r = client.post(f"/api/lancamentos/{id_lancamento}/estornar", json={"motivo": MOTIVO}, headers=auth_headers)
+def _estornar(client, auth_headers, id_lancamento, esperado=200, **outros):
+    r = client.post(f"/api/lancamentos/{id_lancamento}/estornar", json={"motivo": MOTIVO, **outros}, headers=auth_headers)
     assert r.status_code == esperado, r.text
     return r.json()
 
@@ -131,16 +133,18 @@ def test_estorno_quando_o_cancelamento_nao_devolvia_nada_tambem_nao_cria_divida(
     assert _situacao(db, inscricao.id_titulo) == ("Cancelado", 100, 0) and _reembolsos_de(db, inscricao.id_titulo) == []
 
 
-def test_quem_voltou_ao_evento_com_cobranca_nova_so_tem_a_antiga_encerrada(client, auth_headers, db):
+def test_quem_voltou_ao_evento_antes_da_devolucao_fica_com_o_pagamento_que_ja_fez(client, auth_headers, db):
     receita, caixa = _contas(client, auth_headers)
     _ev, inscricao, (baixa,) = _inscrito(client, auth_headers, db, receita, caixa, 100)
     _cancelar_pelo_link(client, inscricao.token)
+    ((id_devolucao, *_),) = _reembolsos_de(db, inscricao.id_titulo)
     r = client.put(f"/api/inscricoes/{inscricao.id}/status", json={"status": PRE_INSCRITO}, headers=auth_headers)
-    nova = _insc(db, inscricao.id).id_titulo
-    assert r.status_code == 200 and nova != inscricao.id_titulo, r.text
+    assert r.status_code == 200 and _insc(db, inscricao.id).id_titulo == inscricao.id_titulo, "a inscrição volta paga, sem cobrança nova"
+    assert _situacao(db, inscricao.id_titulo) == ("Pago", 100, 0) and _devolucao(db, inscricao.id_titulo)[0] == "Cancelado"
+    da_volta = db.query(AuditLog.dados_depois).filter(AuditLog.tabela_afetada == "inscricoes", AuditLog.id_registro_afetado == inscricao.id).order_by(AuditLog.id_log.desc()).first()[0]
+    assert json.loads(da_volta)["id_titulo_reembolso_cancelado"] == id_devolucao
     _estornar(client, auth_headers, baixa)
-    assert _situacao(db, inscricao.id_titulo) == ("Cancelado", 100, 0) and _devolucao(db, inscricao.id_titulo)[0] == "Cancelado"
-    assert _situacao(db, nova) == ("Pendente", 100, 100)
+    assert _situacao(db, inscricao.id_titulo) == ("Pendente", 100, 100), "a inscrição vale: sem o pagamento, volta a dever"
 
 
 # ------------------------------------------------------------------ evento cancelado pela ASAF
@@ -196,6 +200,24 @@ def test_estorno_do_credito_usado_na_inscricao_devolve_o_credito_sem_recriar_a_d
     assert _categoria(db, id_associado) == EM_DIA
 
 
+@pytest.mark.parametrize("pago", [100, 40], ids=["pagou tudo", "pagou uma parte"])
+def test_13_quem_foi_para_a_espera_e_teve_o_pagamento_desfeito_nao_deve_nada(client, auth_headers, db, pago):
+    """Decisão do Presidente (30/12/2026): sem vaga, sem dívida. Quando a vaga vem, é cobrado como todos."""
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, inscricao, (baixa,) = _inscrito(client, auth_headers, db, receita, caixa, pago)
+    db.query(Evento).filter(Evento.id_evento == id_evento).update({Evento.vagas: 1, Evento.vagas_ocupadas: 2})  # cheio: quem volta para a fila fica nela
+    db.commit()
+    _mudar_status(client, auth_headers, inscricao.id, LISTA_DE_ESPERA)
+    assert _situacao(db, inscricao.id_titulo)[2] == 0, "na espera, ninguém é cobrado do que falta"
+    _estornar(client, auth_headers, baixa)
+    assert _situacao(db, inscricao.id_titulo) == ("Cancelado", 100, 0) and _reembolsos_de(db, inscricao.id_titulo) == []
+
+    db.query(Evento).filter(Evento.id_evento == id_evento).update({Evento.vagas_ocupadas: 0})
+    db.commit()
+    _mudar_status(client, auth_headers, inscricao.id, CONFIRMADO)
+    assert _situacao(db, _insc(db, inscricao.id).id_titulo) == ("Pendente", 100, 100)
+
+
 # ------------------------------------------------------------------ reserva cancelada
 def test_estorno_depois_de_cancelar_a_reserva_nao_deixa_divida_nem_devolucao(client, auth_headers, db):
     receita, caixa = _contas(client, auth_headers)
@@ -236,6 +258,109 @@ def test_com_a_devolucao_ja_paga_o_estorno_e_recusado_ate_desfazer_o_pagamento_d
     assert _situacao(db, inscricao.id_titulo) == ("Cancelado", 100, 0) and _situacao(db, id_devolucao) == ("Cancelado", 100, 0)
     db.rollback()
     assert contabilidade.saldo_conta(db, caixa) == 0
+
+
+@pytest.fixture()
+def presidente(client, auth_headers, db):
+    liberar_cargo(client, auth_headers, DIRETORIA, "PRESIDENTE")
+    associado, cabecalho = nova_pessoa(db, nome="Presidente")
+    dar_posse_direto(db, associado.id_associado, "PRESIDENTE")
+    yield cabecalho
+    liberar_cargo(client, auth_headers, DIRETORIA, "PRESIDENTE")
+
+
+@pytest.mark.parametrize("devolvido, valor_final", [(100, 100), (30, 30)], ids=["devolução paga", "devolução paga em parte"])
+def test_19_so_o_presidente_registra_como_perda_a_devolucao_que_ja_saiu(client, auth_headers, db, presidente, devolvido, valor_final):
+    """Decisão do Presidente (30/12/2026): o pagamento não valia e a devolução dele já saiu do banco. O que saiu vira perda, com motivo; o que faltava devolver não sai mais."""
+    receita, caixa = _contas(client, auth_headers)
+    perda = _criar_conta(client, auth_headers, f"4.8.{uuid.uuid4().hex[:6]}", "Perdas", "Despesa")
+    id_evento, inscricao, (baixa,) = _inscrito(client, auth_headers, db, receita, caixa, 100)
+    _cancelar_pelo_link(client, inscricao.token)
+    ((id_devolucao, *_),) = _reembolsos_de(db, inscricao.id_titulo)
+    pagamento = _baixar(client, auth_headers, id_devolucao, devolvido, caixa)["id_lancamento"]
+    assert "Presidente registra a perda" in _estornar(client, auth_headers, baixa, esperado=409)["detail"]
+    _estornar(client, auth_headers, baixa, esperado=403, id_conta_perda=perda)
+    _estornar(client, presidente, baixa, esperado=400, id_conta_perda=receita)  # a conta da perda é de despesa
+    assert _situacao(db, id_devolucao) == ("Pago" if devolvido == 100 else "Pendente", 100, 100 - devolvido), "recusado: nada mudou"
+
+    _estornar(client, presidente, baixa, id_conta_perda=perda)
+    assert _situacao(db, inscricao.id_titulo) == ("Cancelado", 100, 0), "ninguém volta a dever"
+    assert _situacao(db, id_devolucao) == ("Pago", valor_final, 0)
+    saldos = [contabilidade.saldo_conta(db, conta) for conta in (caixa, receita, perda)]
+    assert saldos == [-devolvido, 0, devolvido], "o caixa perdeu o que saiu, a receita não existiu e a perda aparece"
+    ((_quem, _antes, depois),) = _na_auditoria(db, id_devolucao, "PERDA")
+    assert depois["motivo"] == MOTIVO and Decimal(depois["valor"]) == devolvido
+
+    lancamento_da_perda = db.query(LancamentoContabil.id_lancamento).filter(
+        LancamentoContabil.id_titulo == id_devolucao, LancamentoContabil.tipo_origem == "PERDA_DE_DEVOLUCAO",
+    ).scalar()
+    for id_lancamento in (pagamento, lancamento_da_perda):  # se o dinheiro voltar, é uma entrada nova
+        assert "registrada como perda" in _estornar(client, presidente, id_lancamento, esperado=409)["detail"]
+
+
+@pytest.mark.parametrize("devolvido, resta", [(30, 20), (50, 0)])
+def test_19_o_que_saiu_nao_passa_do_que_ainda_se_deve_devolver_e_nao_ha_perda(client, auth_headers, db, presidente, devolvido, resta):
+    """De dois pagamentos de 50, um não valia: ainda se devem devolver 50. Se saiu até isso, o estorno é o comum, sem conta de perda, e a devolução passa a ser de 50."""
+    receita, caixa = _contas(client, auth_headers)
+    perda = _criar_conta(client, auth_headers, f"4.8.{uuid.uuid4().hex[:6]}", "Perdas", "Despesa")
+    _ev, inscricao, (baixa, _outra) = _inscrito(client, auth_headers, db, receita, caixa, 50, 50)
+    _cancelar_pelo_link(client, inscricao.token)
+    ((id_devolucao, *_),) = _reembolsos_de(db, inscricao.id_titulo)
+    _baixar(client, auth_headers, id_devolucao, devolvido, caixa)
+    recusa = _estornar(client, presidente, baixa, esperado=409, id_conta_perda=perda)["detail"]
+    assert "Não há perda" in recusa and "sem a conta da perda" in recusa
+    assert _situacao(db, id_devolucao) == ("Pendente", 100, 100 - devolvido), "recusado: nada mudou"
+    _estornar(client, auth_headers, baixa)
+    assert _situacao(db, id_devolucao) == ("Pendente" if resta else "Pago", 50, resta) and _na_auditoria(db, id_devolucao, "PERDA") == []
+
+
+@pytest.mark.parametrize("devolvido", [80, 100])
+def test_19_a_perda_e_so_o_que_saiu_a_mais(client, auth_headers, db, presidente, devolvido):
+    """O outro pagamento valia, e a devolução dele estava certa: perda é só o que passou dos 50."""
+    receita, caixa = _contas(client, auth_headers)
+    perda = _criar_conta(client, auth_headers, f"4.8.{uuid.uuid4().hex[:6]}", "Perdas", "Despesa")
+    _ev, inscricao, (baixa, _outra) = _inscrito(client, auth_headers, db, receita, caixa, 50, 50)
+    _cancelar_pelo_link(client, inscricao.token)
+    ((id_devolucao, *_),) = _reembolsos_de(db, inscricao.id_titulo)
+    _baixar(client, auth_headers, id_devolucao, devolvido, caixa)
+    recusa = _estornar(client, auth_headers, baixa, esperado=409)["detail"]
+    assert "Presidente registra a perda" in recusa and f"R$ {devolvido},00" in recusa and "R$ 50,00" in recusa
+    _estornar(client, presidente, baixa, id_conta_perda=perda)
+    assert _situacao(db, id_devolucao) == ("Pago", devolvido, 0)
+    ((_quem, _antes, depois),) = _na_auditoria(db, id_devolucao, "PERDA")
+    assert Decimal(depois["valor"]) == devolvido - 50
+    saldos = [contabilidade.saldo_conta(db, conta) for conta in (caixa, receita, perda)]
+    assert saldos == [50 - devolvido, 0, devolvido - 50]
+
+
+@pytest.mark.parametrize("pagamentos, percentual, perdas, receita_final", [
+    ((50, 50), None, ["50.00", "50.00"], "0"),
+    (("33.33", "33.33", "33.34"), 50, ["16.66", "16.67"], "16.67"),
+    (("33.33", "33.33", "33.34"), 50, ["16.66", "16.67", "16.67"], "0"),
+], ids=["dois de 50", "com centavos", "tres seguidos"])
+def test_19_o_segundo_estorno_so_registra_a_perda_que_ainda_nao_foi_registrada(client, auth_headers, db, presidente, pagamentos, percentual, perdas, receita_final):
+    """A devolução já saiu inteira e mais de um pagamento não valia: cada estorno registra só a sua parte, e a soma das perdas é o que saiu a mais."""
+    receita, caixa = _contas(client, auth_headers)
+    perda = _criar_conta(client, auth_headers, f"4.8.{uuid.uuid4().hex[:6]}", "Perdas", "Despesa")
+    _ev, inscricao, baixas = _inscrito(client, auth_headers, db, receita, caixa, *pagamentos, percentual=percentual)
+    _cancelar_pelo_link(client, inscricao.token)
+    ((id_devolucao, _tipo, _status, devolvido),) = _reembolsos_de(db, inscricao.id_titulo)
+    _baixar(client, auth_headers, id_devolucao, str(devolvido), caixa)
+    for baixa in baixas[:len(perdas)]:
+        _estornar(client, presidente, baixa, id_conta_perda=perda)
+    assert sorted(depois["valor"] for _quem, _antes, depois in _na_auditoria(db, id_devolucao, "PERDA")) == sorted(perdas)
+    entrou = sum(Decimal(str(p)) for p in pagamentos[len(perdas):])
+    saldos = [contabilidade.saldo_conta(db, conta) for conta in (caixa, receita, perda)]
+    assert saldos == [entrou - Decimal(devolvido), -Decimal(receita_final), sum(map(Decimal, perdas))]
+    assert _situacao(db, id_devolucao) == ("Pago", Decimal(devolvido), 0)
+
+
+def test_19_sem_devolucao_paga_nao_ha_perda_a_registrar(client, auth_headers, db, presidente):
+    receita, caixa = _contas(client, auth_headers)
+    perda = _criar_conta(client, auth_headers, f"4.8.{uuid.uuid4().hex[:6]}", "Perdas", "Despesa")
+    _ev, inscricao, (baixa,) = _inscrito(client, auth_headers, db, receita, caixa, 100)
+    _estornar(client, presidente, baixa, esperado=409, id_conta_perda=perda)
+    assert _situacao(db, inscricao.id_titulo) == ("Pago", 100, 0)
 
 
 def test_devolucao_aprovada_pelo_conselho_fiscal_nao_muda_sem_ele_reabrir(client, auth_headers, db):

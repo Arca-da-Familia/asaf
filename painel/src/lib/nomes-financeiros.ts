@@ -10,6 +10,7 @@ const ORIGEM_DO_LANCAMENTO: Record<string, string> = {
   BAIXA_TITULO: 'Pagamento de título',
   DOACAO: 'Doação',
   ESTORNO: 'Estorno',
+  PERDA_DE_DEVOLUCAO: 'Perda de devolução já paga',
   RECONHECIMENTO_RECEITA_DIFERIDA: 'Receita do mês (pagamento adiantado)',
   TRANSFERENCIA: 'Transferência entre contas',
 }

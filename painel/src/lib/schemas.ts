@@ -288,6 +288,17 @@ export const mandatoCriarSchema = z.object({
 export const mandatoEncerrarSchema = z.object({
   motivo: z.enum(['Renúncia', 'Destituição', 'Impedimento temporário']),
   referencia_ato: z.string().optional(),
+  // v9.6t - só no mandato do Presidente: a Presidência nunca fica vaga, quem assume entra no mesmo ato.
+  quem_assume: z
+    .object({
+      forma: z.enum(['INTERINO', 'ELEITO']),
+      id_associado: z.coerce
+        .number()
+        .int({ message: 'Selecione quem assume a Presidência.' })
+        .min(1, 'Selecione quem assume a Presidência.'),
+      data_fim_previsto: textoOpcional,
+    })
+    .optional(),
 })
 
 // Usado por "Declarar conflito de interesse" (pages/Mandatos.tsx, v2.5.5).
@@ -678,6 +689,10 @@ export const negociacaoDividaCriarSchema = z.object({
 // motivo com menos de 5 caracteres e lançamento já estornado (mensagem real é mostrada).
 export const estornoCriarSchema = z.object({
   motivo: z.string().min(5, 'Informe o motivo (mínimo 5 caracteres).'),
+  id_conta_perda: z.preprocess(
+    (v) => (v === '' || v == null ? undefined : Number(v)),
+    z.number().optional(),
+  ),
 })
 
 // v0.2.9 — presente só durante o modo "ver como" (impersonação de papel).

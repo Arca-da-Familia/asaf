@@ -20,7 +20,7 @@ on:
         required: true
         default: "v5.4c"
       fechar_exercicio:
-        description: "Rodar também o cenário que FECHA o exercício contábil aberto (sem volta; só no fim da bateria, e recrie a homologação depois)"
+        description: "Rodar também o cenário que FECHA o exercício contábil do ano passado (sem volta; só no fim da bateria, e recrie a homologação depois)"
         type: boolean
         default: false
       ref:

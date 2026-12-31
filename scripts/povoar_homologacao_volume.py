@@ -54,7 +54,8 @@ def _cnpj(raiz: int) -> str:
 def povoar(client, db, escrever=print) -> dict:
     from app.models.associados import Associado
     from app.models.core import Usuario
-    from app.models.financeiro import PlanoDeContas
+    from app.models.financeiro import PlanoDeContas, PlanoDeContribuicao, TituloFinanceiro
+    from app.services.categoria_associado import recalcular_categoria_associado
 
     ok, cabecalho, Roteiro = ph._ok, ph._cabecalho, ph.Roteiro
     roteiro = Roteiro(escrever)
@@ -223,11 +224,17 @@ def povoar(client, db, escrever=print) -> dict:
                 id_titulo = titulo("A Receber", contas["mensalidade"], f"Mensalidade {vence:%m/%Y} (teste)", 60.0, vence, id_associado=ids[i])
                 pagar(id_titulo, 60.0)
                 pagos += 1
-        for i in range(14, 20):  # os inadimplentes: 2 a 4 mensalidades vencidas e nunca pagas (a categoria é recalculada ao criar o título)
+        # os inadimplentes: 2 a 4 mensalidades vencidas e nunca pagas. Só a mensalidade (o título com o plano e o mês) torna inadimplente, e a cobrança de um mês que já passou
+        # nasce com vencimento novo: por isso o plano e o mês entram aqui direto no banco de teste
+        id_plano = db.query(PlanoDeContribuicao.id_plano).filter(PlanoDeContribuicao.ativo.is_(True), PlanoDeContribuicao.periodicidade == "Mensal").order_by(PlanoDeContribuicao.id_plano).first()[0]
+        for i in range(14, 20):
             for meses_atras in range(1, 3 + i % 3):
-                vence = hoje - timedelta(days=30 * meses_atras + 15)
-                titulo("A Receber", contas["mensalidade"], f"Mensalidade {vence:%m/%Y} (teste) - em atraso", 60.0, vence, id_associado=ids[i])
+                vence = hoje - timedelta(days=31 * meses_atras + 15)  # 31 dias: nunca duas no mesmo mês
+                id_titulo = titulo("A Receber", contas["mensalidade"], f"Mensalidade {vence:%m/%Y} (teste) - em atraso", 60.0, vence, id_associado=ids[i])
+                db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == id_titulo).update({"id_plano_contribuicao": id_plano, "competencia": f"{vence:%Y-%m}"})
+                db.commit()
                 vencidos += 1
+            recalcular_categoria_associado(db, ids[i])
         return f"{pagos} mensalidades pagas e {vencidos} vencidas"
 
     if len(ids) == 25 and contas.get("mensalidade"):

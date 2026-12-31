@@ -10,6 +10,7 @@ import {
   estornarLancamento,
   listarContasFinanceiras,
   listarLivroCaixaDaPagina,
+  listarPlanoContas,
   urlArquivo,
 } from '@/lib/api'
 import { formatarData } from '@/lib/datas'
@@ -40,11 +41,22 @@ function FormularioEstorno({
   const queryClient = useQueryClient()
   const estornar = useMutation({
     mutationFn: (v: z.infer<typeof estornoCriarSchema>) =>
-      estornarLancamento(idLancamento, v.motivo),
+      estornarLancamento(idLancamento, v),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['livro-caixa'] })
       onCancelar()
     },
+    // a devolução deste pagamento já foi paga (app/services/reembolso_cancelamento.py): o Presidente escolhe a conta e registra a perda
+    onError: (e) => {
+      if (/Presidente registra a perda/.test((e as Error).message))
+        setComPerda(true)
+    },
+  })
+  const [comPerda, setComPerda] = useState(false)
+  const { data: contas } = useQuery({
+    queryKey: ['plano-contas'],
+    queryFn: listarPlanoContas,
+    enabled: comPerda,
   })
 
   return (
@@ -63,6 +75,24 @@ function FormularioEstorno({
             className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
           />
           <ErroCampo mensagem={form.formState.errors.motivo?.message} />
+          {comPerda && (
+            <label className="block text-sm">
+              Conta da perda (só o Presidente registra)
+              <select
+                {...form.register('id_conta_perda')}
+                className="mt-1 h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+              >
+                <option value="">Sem registrar perda</option>
+                {(contas ?? [])
+                  .filter((c) => c.tipo === 'Despesa' && !c.sintetica)
+                  .map((c) => (
+                    <option key={c.id_conta} value={c.id_conta}>
+                      {c.codigo_contabil} — {c.descricao_conta}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
           <div className="flex gap-2">
             <Button type="submit" size="sm" disabled={estornar.isPending}>
               {estornar.isPending ? 'Estornando…' : 'Confirmar estorno'}

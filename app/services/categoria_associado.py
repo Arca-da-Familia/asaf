@@ -7,7 +7,7 @@ de `AssociadoAdminUpdate`): é calculada a partir de dado real e materializada e
 Só sabe transicionar entre os estados sustentados por dado real hoje (`Licenciado`, enquanto
 `Associado.data_fim_licenca` não passou - v1.4; `Em Experiência`, enquanto
 `Associado.data_fim_experiencia` não passou - v1.2; `Ativo - Em Dia` / `Ativo - Inadimplente`,
-derivados de `TituloFinanceiro` + `DIAS_TOLERANCIA_INADIMPLENCIA` - v1.1). NUNCA sobrescreve
+derivados das mensalidades em `TituloFinanceiro` + `DIAS_TOLERANCIA_INADIMPLENCIA` - v1.1). NUNCA sobrescreve
 `Suspenso (Estatuto)` ou `Desligado` - o primeiro não tem fluxo de saída automático definido
 ainda; o segundo é definitivo até uma READMISSÃO explícita (nunca "expira" sozinho - ver
 `app/routers/situacao.py`). Isso é intencional, não uma lacuna esquecida: categoria calculada
@@ -23,7 +23,8 @@ desatualizado - por isso o endpoint `/categoria-calculada` existe."""
 from datetime import datetime, timedelta
 from typing import Optional
 
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, aliased
 
 from app.auditoria import registrar_auditoria
 from app.config_cache import obter_configuracao
@@ -35,6 +36,26 @@ EM_EXPERIENCIA = "Em Experiência"
 ATIVO_EM_DIA = "Ativo - Em Dia"
 ATIVO_INADIMPLENTE = "Ativo - Inadimplente"
 _ESTADOS_CALCULAVEIS = {LICENCIADO, EM_EXPERIENCIA, ATIVO_EM_DIA, ATIVO_INADIMPLENTE, None, ""}
+
+
+def torna_inadimplente(db: Session) -> tuple:
+    """Os filtros do título em aberto que conta para a inadimplência: só a mensalidade e a parcela de um acordo que nasceu de uma (mesmo negociado de novo). A dívida de evento, de
+    reserva ou lançada à mão se cobra, mas não tira voto nem direito (decisão do Presidente, 30/12/2026). Falta quem chama dizer desde quando está vencido."""
+    original, parcela = aliased(TituloFinanceiro), aliased(TituloFinanceiro)
+    acordos = db.query(original.id_negociacao_origem.label("id")).filter(
+        original.id_plano_contribuicao.isnot(None), original.id_negociacao_origem.isnot(None),
+    ).cte("acordos_de_mensalidade", recursive=True)
+    acordos = acordos.union(
+        db.query(parcela.id_negociacao_origem).join(acordos, parcela.id_negociacao_parcela == acordos.c.id).filter(parcela.id_negociacao_origem.isnot(None))
+    )
+    return (
+        TituloFinanceiro.tipo_titulo == "A Receber",  # no "A Pagar" (uma devolução, por exemplo) quem deve é a ASAF
+        # v3.2.2 - "Renegociado" (ver NegociacaoDivida) é um título superado por parcelas
+        # novas, nunca mais cobrável por si - contar ele aqui de novo penalizaria duas vezes
+        # quem já regularizou via negociação (as parcelas novas, se vencerem, é que contam).
+        TituloFinanceiro.status.notin_(["Pago", "Renegociado", "Cancelado"]),
+        TituloFinanceiro.id_plano_contribuicao.isnot(None) | TituloFinanceiro.id_negociacao_parcela.in_(select(acordos.c.id)),
+    )
 
 
 def calcular_categoria(db: Session, id_associado: int) -> str:
@@ -52,11 +73,7 @@ def calcular_categoria(db: Session, id_associado: int) -> str:
         db.query(TituloFinanceiro)
         .filter(
             TituloFinanceiro.id_associado == id_associado,
-            TituloFinanceiro.tipo_titulo == "A Receber",  # no "A Pagar" (uma devolução, por exemplo) quem deve é a ASAF
-            # v3.2.2 - "Renegociado" (ver NegociacaoDivida) é um título superado por parcelas
-            # novas, nunca mais cobrável por si - contar ele aqui de novo penalizaria duas vezes
-            # quem já regularizou via negociação (as parcelas novas, se vencerem, é que contam).
-            TituloFinanceiro.status.notin_(["Pago", "Renegociado", "Cancelado"]),
+            *torna_inadimplente(db),
             TituloFinanceiro.data_vencimento < limite,
         )
         .first()
@@ -77,8 +94,7 @@ def calcular_categorias(db: Session, associados: list[Associado]) -> dict[int, s
         devedores |= {
             i for (i,) in db.query(TituloFinanceiro.id_associado).filter(
                 TituloFinanceiro.id_associado.in_(ids[inicio:inicio + 500]),
-                TituloFinanceiro.tipo_titulo == "A Receber",
-                TituloFinanceiro.status.notin_(["Pago", "Renegociado", "Cancelado"]),
+                *torna_inadimplente(db),
                 TituloFinanceiro.data_vencimento < limite,
             ).distinct().all()
         }

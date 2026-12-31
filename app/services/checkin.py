@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.models.eventos import SessaoEvento
 from app.models.motores import AUSENTE, CANCELADO, CONFIRMADO, LISTA_DE_ESPERA, PRESENTE, PRE_INSCRITO, Inscricao, RegistroPresenca
 from app.models.portaria import OperacaoPortariaIdempotente
-from app.services import carteirinha
+from app.services import carteirinha, cobranca_evento, status_do_evento, vagas
 from app.services import inscricao as servico_inscricao
 from app.services import presenca as servico_presenca
 from app.services.eventos import CONTEXTO_EVENTO, CONTEXTO_SESSAO_EVENTO
@@ -102,9 +102,19 @@ def _confirmar_presenca_na_inscricao(db: Session, inscricao_registro: Inscricao)
     servico_inscricao.alterar_status(db, id_inscricao=inscricao_registro.id_inscricao, novo_status=PRESENTE)
 
 
+def _exigir_pagamento_ou_liberacao(db: Session, *, id_evento: int, inscricao_registro: Inscricao, liberacao: Optional[str]) -> None:
+    """Quem não pagou entra só se a equipe liberar (decisão do Presidente, 30/12/2026). A resposta não diz o valor: quem opera a portaria não tem login. O que o aparelho registrou
+    sem internet entra (`sem_conexao`): a pessoa já passou."""
+    if inscricao_registro.status not in (PRE_INSCRITO, CONFIRMADO) or liberacao is not None:
+        return
+    evento = status_do_evento.travar_evento(db, CONTEXTO_EVENTO, id_evento)
+    if cobranca_evento.falta_pagar(db, evento, inscricao_registro.id_pessoa) > 0:
+        raise HTTPException(status_code=402, detail="A inscrição ainda não foi paga. A pessoa só entra se a equipe liberar.")
+
+
 def realizar_checkin(
     db: Session, *, id_evento: int, id_sessao: Optional[int], metodo: str, codigo: Optional[str],
-    token_carteirinha: Optional[str], chave_idempotencia: str,
+    token_carteirinha: Optional[str], chave_idempotencia: str, liberacao: Optional[str] = None,
 ) -> RegistroPresenca:
     existente = _operacao_existente(db, chave_idempotencia)
     if existente is not None:
@@ -119,6 +129,7 @@ def realizar_checkin(
         inscricao_registro = _resolver_pessoa_e_inscricao_por_codigo(db, codigo=codigo, id_evento=id_evento)
         contexto_tipo, id_contexto = inscricao_registro.contexto_tipo, inscricao_registro.id_contexto
         id_pessoa = inscricao_registro.id_pessoa
+        _exigir_pagamento_ou_liberacao(db, id_evento=id_evento, inscricao_registro=inscricao_registro, liberacao=liberacao)
     else:
         if not token_carteirinha:
             raise HTTPException(status_code=422, detail="Informe a carteirinha digital.")
@@ -126,14 +137,17 @@ def realizar_checkin(
         id_pessoa, inscricao_registro = _resolver_pessoa_e_inscricao_por_carteirinha(
             db, token_carteirinha=token_carteirinha, contexto_tipo=contexto_tipo, id_contexto=id_contexto,
         )
-        if inscricao_registro is None:
-            # Walk-in: apareceu na portaria sem inscrição prévia - inscrição nasce direto como
-            # PRESENTE (nunca passa pelo controle de vaga da v4.7; quem opera a portaria decidiu
-            # deixar entrar, isso já é a decisão).
-            inscricao_registro = servico_inscricao.inscrever(
-                db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, id_pessoa=id_pessoa,
-                respostas_formulario=None, status_inicial=PRESENTE,
-            )
+        with vagas.tudo_ou_nada(db):
+            if inscricao_registro is None:
+                # Walk-in: apareceu na portaria sem inscrição prévia - nunca passa pelo controle de vaga da v4.7 (quem opera a portaria decidiu deixar
+                # entrar, isso já é a decisão). No evento pago a cobrança nasce junto, e sem a liberação nada fica gravado.
+                evento = status_do_evento.travar_evento(db, CONTEXTO_EVENTO, id_evento)
+                inscricao_registro = servico_inscricao.inscrever(
+                    db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, id_pessoa=id_pessoa,
+                    respostas_formulario=None, status_inicial=CONFIRMADO, gravar=False,
+                )
+                cobranca_evento.cobrar_inscricao(db, evento=evento, inscricao=inscricao_registro)
+            _exigir_pagamento_ou_liberacao(db, id_evento=id_evento, inscricao_registro=inscricao_registro, liberacao=liberacao)
 
     _confirmar_presenca_na_inscricao(db, inscricao_registro)
 

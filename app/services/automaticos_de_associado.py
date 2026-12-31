@@ -76,16 +76,11 @@ def boas_vindas_no_sino(db: Session, id_usuario: int) -> None:
     )
 
 
-def _quem_cuida_de_associados(db: Session) -> list[int]:
-    from app.security import usuario_tem_permissao
-
-    return [u.id_usuario for u in db.query(Usuario).filter(Usuario.ativo.is_(True)).all() if usuario_tem_permissao(db, u, "associados")]
-
 
 def avisar_no_sino_o_fim_da_experiencia(db: Session, associado: Associado, nova: str) -> None:
     """Chamado por `recalcular_categoria_associado` ao tirar alguém de "Em Experiência" com o prazo vencido, ANTES do commit da situação nova (os dois vão juntos). Não faz commit."""
     notificacoes_painel.notificar(
-        db, _quem_cuida_de_associados(db), tipo="fim_de_experiencia",
+        db, notificacoes_painel.usuarios_que_podem(db, "associados"), tipo="fim_de_experiencia",
         titulo=f"Fim do período de experiência: matrícula nº {associado.numero_matricula}",
         texto=f"{associado.nome_completo or 'O associado'} terminou o período de experiência em {dia_em_belem(associado.data_fim_experiencia)}; a situação agora é: {nova}.",
         link=f"/associados/{associado.id_associado}",

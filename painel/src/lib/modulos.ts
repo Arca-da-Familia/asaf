@@ -514,31 +514,37 @@ export const modulos: Modulo[] = [
     area: 'associacao',
     descricao: 'Assembleias, atas e mandatos',
     permissao: 'governanca',
+    permissoesAlternativas: ['registrar_mandatos'], // v9.6t: quem só registra mandatos vê só o item "Mandatos"
     icone: Landmark,
     itens: [
       {
         rota: '/governanca',
+        permissao: 'governanca',
         rotulo: 'Assembleias',
         icone: Gavel,
         fim: true,
       },
       {
         rota: '/governanca/nova',
+        permissao: 'governanca',
         rotulo: 'Nova assembleia',
         icone: CalendarPlus,
       },
       {
         rota: '/governanca/peticoes',
+        permissao: 'governanca',
         rotulo: 'Petições de convocação',
         icone: Handshake,
       },
       {
         rota: '/governanca/atas',
+        permissao: 'governanca',
         rotulo: 'Atas',
         icone: FileText,
       },
       {
         rota: '/governanca/deliberacoes',
+        permissao: 'governanca',
         rotulo: 'Deliberações pendentes',
         icone: ListChecks,
       },
@@ -549,16 +555,19 @@ export const modulos: Modulo[] = [
       },
       {
         rota: '/governanca/estatuto',
+        permissao: 'governanca',
         rotulo: 'Regras do Estatuto',
         icone: Scale,
       },
       {
         rota: '/governanca/disciplina',
+        permissao: 'governanca',
         rotulo: 'Disciplina',
         icone: ShieldAlert,
       },
       {
         rota: '/governanca/dissolucao',
+        permissao: 'governanca',
         rotulo: 'Dissolução',
         icone: Building2,
       },

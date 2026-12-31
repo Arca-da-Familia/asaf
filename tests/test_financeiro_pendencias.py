@@ -16,7 +16,7 @@ from decimal import Decimal
 from app.models.compras import ReembolsoDespesa
 from app.models.conselho_fiscal import QuestionamentoLancamento
 from app.models.fechamento import FechamentoMensal
-from app.models.financeiro import ContaFinanceira, PlanoDeContas, PlanoDeContribuicao, TituloFinanceiro
+from app.models.financeiro import ContaFinanceira, NegociacaoDivida, PlanoDeContas, PlanoDeContribuicao, TituloFinanceiro
 from app.routers import financeiro as financeiro_router
 from app.services import compras as compras_service
 from app.services.lancamento_tardio import hoje_da_associacao
@@ -166,6 +166,13 @@ def test_mensalidades_e_contas_a_pagar_em_atraso(client, auth_headers, db):
     titulo(tipo_titulo="A Receber", id_associado=associado, id_plano_contribuicao=plano.id_plano, descricao="Paga", data_vencimento=meia_noite - timedelta(days=5),
            status="Pago", saldo_devedor=Decimal("0"))
     titulo(tipo_titulo="A Receber", id_associado=associado, descricao="Taxa avulsa vencida", data_vencimento=meia_noite - timedelta(days=5))
+    # a parcela vencida de um acordo também está em atraso (Presidente, 30/12/2026); a que vence hoje ainda não
+    acordo = NegociacaoDivida(id_associado=associado, valor_total=Decimal("30"), quantidade_parcelas=2, termo="Acordo de teste")
+    db.add(acordo)
+    db.flush()
+    for quando in (meia_noite - timedelta(days=1), meia_noite):
+        titulo(tipo_titulo="A Receber", id_associado=associado, id_negociacao_parcela=acordo.id_negociacao, descricao="Parcela", data_vencimento=quando,
+               valor_original=Decimal("15"), saldo_devedor=Decimal("15"))
     # a pagar: uma vencida bem antiga (fica sendo a mais antiga) e uma que vence amanhã (não conta)
     titulo(tipo_titulo="A Pagar", id_conta_contabil=despesa, id_fornecedor=fornecedor, descricao="Contador de março", data_vencimento=datetime(1971, 3, 4),
            valor_original=Decimal("300"), saldo_devedor=Decimal("300"))
@@ -174,9 +181,9 @@ def test_mensalidades_e_contas_a_pagar_em_atraso(client, auth_headers, db):
 
     depois = _pendencias(client, headers)
     mensalidades_antes, mensalidades = antes["mensalidades_em_atraso"], depois["mensalidades_em_atraso"]
-    assert mensalidades["titulos"] == mensalidades_antes["titulos"] + 2
+    assert mensalidades["titulos"] == mensalidades_antes["titulos"] + 3
     assert mensalidades["associados"] == mensalidades_antes["associados"] + 1
-    assert Decimal(str(mensalidades["soma"])) - Decimal(str(mensalidades_antes["soma"])) == Decimal("77.50")
+    assert Decimal(str(mensalidades["soma"])) - Decimal(str(mensalidades_antes["soma"])) == Decimal("92.50")
     assert set(mensalidades) == {"titulos", "associados", "soma"}  # sem nome de ninguém
 
     a_pagar_antes, a_pagar = antes["a_pagar_vencidas"], depois["a_pagar_vencidas"]
