@@ -241,6 +241,7 @@ const PREVIA: PrevisaoCobranca = {
   total_dependentes_pulados: 0,
   total_isentos_totais: 0,
   total_cobertos_por_bloco: 0,
+  total_antes_da_entrada: 0,
   valor_total: 370,
   detalhes: [
     {

@@ -957,6 +957,7 @@ export type LinhaImportacao = {
   email_contato?: string
   telefone_whatsapp?: string
   data_nascimento?: string
+  data_admissao?: string
   categoria?: string
   resolucao: 'nova' | 'ignorar'
 }
@@ -1322,6 +1323,7 @@ export type AssociadoMasterCriarInput = {
   cidade: string
   estado: string
   data_nascimento?: string
+  data_admissao?: string // a data de entrada; sem ela, vale o dia do cadastro
   estado_civil?: string
   profissao?: string
   naturalidade?: string
@@ -1370,6 +1372,7 @@ export type AssociadoDetalhe = {
   foto: string | null
   numero_matricula: number | null
   data_nascimento: string | null
+  data_admissao: string | null
   estado_civil: string | null
   profissao: string | null
   naturalidade: string | null
@@ -1399,6 +1402,7 @@ export type AssociadoAdminUpdateInput = {
   cidade: string
   estado: string
   data_nascimento?: string
+  data_admissao?: string // a data de entrada; sem ela, fica a que está
   estado_civil?: string
   profissao?: string
   naturalidade?: string
@@ -3103,6 +3107,32 @@ export type ContaFinanceira = {
   numero_conta: string | null
   ativo: boolean
   saldo: number
+  // o lançamento que abriu a conta, enquanto não for estornado
+  saldo_inicial: {
+    valor: number
+    data: string
+    id_lancamento: number
+    numero_sequencial: number
+  } | null
+}
+
+export function lancarSaldoInicial(
+  idContaFinanceira: number,
+  dados: {
+    valor: string
+    data: string
+    id_conta_patrimonio: number
+    origem: string
+  },
+): Promise<{
+  mensagem: string
+  id_lancamento: number
+  numero_sequencial: number
+}> {
+  return apiFetch(
+    `/api/contas-financeiras/${idContaFinanceira}/saldo-inicial`,
+    { method: 'POST', body: JSON.stringify(dados) },
+  )
 }
 
 export function listarContasFinanceiras(): Promise<ContaFinanceira[]> {
@@ -3889,6 +3919,8 @@ export type PrevisaoCobranca = {
   // v3.2.3 - associado já coberto por um título-bloco (pagamento antecipado) nesta competência -
   // geração mensal normal pula, pra nunca cobrar o mesmo mês duas vezes.
   total_cobertos_por_bloco: number
+  // entraram na associação depois do mês gerado
+  total_antes_da_entrada: number
   valor_total: number
   detalhes: {
     id_associado: number

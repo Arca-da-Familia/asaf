@@ -11,6 +11,7 @@ const ORIGEM_DO_LANCAMENTO: Record<string, string> = {
   DOACAO: 'Doação',
   ESTORNO: 'Estorno',
   RECONHECIMENTO_RECEITA_DIFERIDA: 'Receita do mês (pagamento adiantado)',
+  SALDO_INICIAL: 'Saldo inicial',
   TRANSFERENCIA: 'Transferência entre contas',
 }
 

@@ -144,6 +144,33 @@ describe('Novo associado em 4 passos (v9.5e, desenho aprovado na rodada 4)', () 
     expect(api.criarAssociadoMaster).not.toHaveBeenCalled()
   })
 
+  it('a data de entrada de quem já era associado: não aceita futuro, aparece no resumo e vai ao servidor', async () => {
+    const u = userEvent.setup()
+    vi.mocked(api.criarAssociadoMaster).mockResolvedValue({
+      mensagem: 'Ficha criada.',
+      id_associado: 99,
+    })
+    desenhar(['associados'])
+    const entrada = await screen.findByLabelText(
+      'Data de entrada na associação',
+    )
+    await u.type(entrada, `${new Date().getFullYear() + 1}-01-01`)
+    await continuar(u)
+    expect(
+      await screen.findByText('A data de entrada não pode estar no futuro.'),
+    ).toBeVisible()
+    await u.clear(entrada)
+    await u.type(entrada, '2015-03-31')
+    await preencher(u)
+    expect(screen.getByText('31/03/2015')).toBeVisible()
+    await u.click(screen.getByRole('button', { name: 'Cadastrar associado' }))
+    await waitFor(() =>
+      expect(
+        vi.mocked(api.criarAssociadoMaster).mock.calls[0]![0],
+      ).toMatchObject({ data_admissao: '2015-03-31' }),
+    )
+  })
+
   it('o último passo mostra o resumo de cada parte; "Corrigir" volta ao passo com o que foi digitado', async () => {
     const u = userEvent.setup()
     desenhar(['associados'])

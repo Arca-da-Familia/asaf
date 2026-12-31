@@ -284,3 +284,30 @@ o administrador sem cargo não vê. A página **/diretoria/** do site mostra os 
   encerra com quem assume no mesmo ato.
 - **Pessoa errada registrada como 1º Secretário no passo 4:** o administrador já não consegue corrigir. Não tente outro caminho: peça ajuda técnica.
 - Ninguém com cargo consegue entrar: peça ajuda técnica.
+
+## 13. A primeira carga: contas do banco e associados
+
+Quando: uma vez só, na produção, antes de a secretaria e a tesouraria começarem a usar o sistema. Faça antes, com dados inventados, na homologação.
+
+### 13.1 O saldo inicial das contas (tesouraria)
+
+O sistema começa vazio: sem o saldo inicial, a Conciliação nunca fecha com o extrato. O valor é o do relatório de dezembro aprovado pelo Conselho Fiscal.
+
+1. Abra o exercício do ano (Financeiro → Exercícios; ver 10.1).
+2. Em **Plano de contas**, cadastre a conta de cada banco e do caixa (tipo **Ativo**) e uma conta do tipo **Patrimônio Líquido** (por exemplo, "Patrimônio
+   social"). Em **Contas financeiras**, cadastre cada caixa e conta do banco.
+3. Em **Contas financeiras**, em cada uma, **Lançar saldo inicial**: o valor, a data de início dos lançamentos (01/01 do ano), a conta de patrimônio e de onde
+   vem o valor. Confira na segunda tela e confirme. É uma vez por conta; conta sem dinheiro nenhum não precisa.
+4. **Confira:** o saldo de cada conta é igual ao do extrato no fim de 31/12.
+
+Errou? **Corrigir**, na própria conta: diga o motivo e lance de novo. Só dá para corrigir enquanto o primeiro mês não foi fechado na Conciliação. O saldo inicial
+não aparece como receita nem como despesa em nenhum relatório; no balancete do mês em que entrou, ele está nas colunas de débitos (conta) e créditos (patrimônio).
+
+### 13.2 Os associados que já existem (secretaria)
+
+1. **Associados → Importar em lote → Baixar planilha modelo.** Uma pessoa por linha. A coluna **Data de entrada** é o dia em que a pessoa entrou na
+   associação: sem ela, vale o dia da importação, e a credencial, os gráficos e o relatório anual mostram a data errada.
+2. Na revisão, corrija na planilha as linhas com erro (CPF, datas, categoria que não existe) e envie de novo antes de confirmar.
+3. **Confira** duas ou três fichas. A data de entrada se corrige na ficha, e a mudança fica na Auditoria.
+4. **Cobrança:** a contribuição é cobrada a partir do mês da entrada. Não gere a cobrança de meses anteriores ao início do uso do sistema: quem já era associado
+   seria cobrado por eles, ficaria em atraso e perderia o voto.
