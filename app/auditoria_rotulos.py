@@ -345,6 +345,7 @@ ROTULO_DA_ACAO: dict[str, str] = {
     "RIPD_RASCUNHO_SALVO": "Rascunho do relatório de impacto salvo",
     "RIPD_SUSPENSO": "Relatório de impacto suspenso",
     "SAIDA": "Saída",
+    "SALDO_INICIAL": "Saldo inicial lançado",
     "SENHA_ALTERADA": "Senha trocada",
     "SENHA_TROCADA_PELO_CODIGO": "Senha trocada pelo código",
     "SESSAO_ABERTA": "Sessão aberta",
