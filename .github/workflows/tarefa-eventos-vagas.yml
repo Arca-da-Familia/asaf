@@ -6,8 +6,7 @@ name: Tarefa Periódica (expira promoções de lista de espera vencidas)
 # aconteceria de fato em produção. Roda como SISTEMA, mesmo mecanismo de confiança que já roda
 # migração Alembic e a tarefa mensal financeira em produção.
 on:
-  schedule:
-    - cron: "*/15 * * * *" # a cada 15 minutos
+  # só à mão: quem tem a hora marcada é a tarefa asaf-rotina-avisos, no Azure (infra/rotinas.json; RUNBOOK.md, seção 10). Rodar aqui também é seguro
   workflow_dispatch: {}
 
 permissions:

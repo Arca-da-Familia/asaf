@@ -1,15 +1,14 @@
 name: Tarefa Diária (lembretes de mensalidade por e-mail)
 
-# v6.2d (FASE 6) - os lembretes de mensalidade (Pix pronto) saem TODO DIA: antes do vencimento, no dia e depois. A hora marcada é 09:00
-# de Belém, mas o agendador do GitHub começa horas depois e às vezes pula um dia: nada aqui pode depender da hora certa
+# v6.2d (FASE 6) - os lembretes de mensalidade (Pix pronto) saem TODO DIA: antes do vencimento, no dia e depois. A hora marcada é 09:05
+# de Belém, no Azure (até dezembro de 2026 era aqui, e o agendador do GitHub atrasava horas e pulava dias): nada pode depender da hora certa
 # (ver app/services/lembretes.py). Até a v6.2c rodavam só no dia 1, junto com a cobrança, e o "5 dias antes" só pegava quem vencia no
 # dia 6. Uma rodada perdida é recuperada na seguinte (tolerância de 2 dias) e cada lembrete sai uma vez por título. Roda como SISTEMA,
 # direto contra o banco (mesmo mecanismo de confiança das demais tarefas). O passo FALHA (sai com 1) se a rodada parar por falha da
 # conta, da conexão de e-mail ou da configuração; recusa de um endereço não derruba o lote. O passo seguinte confere, do dia 2 em
 # diante, se a cobrança do mês saiu.
 on:
-  schedule:
-    - cron: "0 12 * * *" # todo dia, 12:00 UTC = 09:00 em Belém (a cobrança do mês sai às 09:00 UTC do dia 1, antes)
+  # só à mão: quem tem a hora marcada é a tarefa asaf-rotina-lembretes, no Azure (infra/rotinas.json; RUNBOOK.md, seção 10). Rodar aqui também é seguro
   workflow_dispatch: {}
 
 permissions:

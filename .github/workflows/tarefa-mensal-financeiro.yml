@@ -8,8 +8,7 @@ name: Tarefa Mensal (cobrança do mês + contas a pagar recorrentes)
 # login humano é necessário. v6.2d: os lembretes saem todo dia, na tarefa-diaria-lembretes.yml;
 # aqui ficou a cobrança e as contas a pagar recorrentes (por isso não busca mais o SMTP).
 on:
-  schedule:
-    - cron: "0 9 1 * *" # dia 1 de cada mês, 09:00 UTC (06:00 em Brasília)
+  # só à mão: quem tem a hora marcada é a tarefa asaf-rotina-mensal, no Azure (infra/rotinas.json; RUNBOOK.md, seção 10). Rodar aqui também é seguro
   workflow_dispatch: {}
 
 permissions:

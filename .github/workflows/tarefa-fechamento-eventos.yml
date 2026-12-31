@@ -6,8 +6,7 @@ name: Tarefa Periódica (fecha financeiramente eventos encerrados)
 # alguém checar isso periodicamente. Roda como SISTEMA, mesmo mecanismo de confiança que já roda
 # migração Alembic e as demais tarefas periódicas em produção.
 on:
-  schedule:
-    - cron: "0 6 * * *" # uma vez por dia, 06:00 UTC
+  # só à mão: quem tem a hora marcada é a tarefa asaf-rotina-eventos, no Azure (infra/rotinas.json; RUNBOOK.md, seção 10). Rodar aqui também é seguro
   workflow_dispatch: {}
 
 permissions:

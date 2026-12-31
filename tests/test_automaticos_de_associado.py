@@ -283,7 +283,7 @@ def test_a_tarefa_mensal_nao_manda_mais_lembretes_e_a_diaria_sim():
     mensal = open("scripts/tarefa_mensal_financeiro.py", encoding="utf-8").read()
     assert "lembretes" not in mensal.split('"""', 2)[2]
     diaria = open(".github/workflows/tarefa-diaria-lembretes.yml", encoding="utf-8").read()
-    assert 'cron: "0 12 * * *"' in diaria and "scripts/enviar_lembretes_de_mensalidade.py" in diaria and "SMTP_SENHA" in diaria
+    assert "scripts/enviar_lembretes_de_mensalidade.py" in diaria and "SMTP_SENHA" in diaria
     periodica = open(".github/workflows/tarefa-eventos-vagas.yml", encoding="utf-8").read()
     assert "scripts/avisar_fim_de_experiencia.py" in periodica
 

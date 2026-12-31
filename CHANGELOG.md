@@ -2,6 +2,10 @@
 
 Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão está no `PLANO_PROJETO.md`.
 
+## Rotinas automáticas no horário certo (data da publicação)
+
+- A cobrança do mês, os lembretes, os avisos e o fechamento dos eventos rodam na hora marcada: até aqui podiam atrasar horas e pular dias. Se uma rotina parar, o responsável recebe um e-mail.
+
 ## Correção do dinheiro e da cobrança, 31/12/2026
 
 - Cada lançamento entra no exercício do ano da data dele. Na virada do ano, o que termina e o seguinte ficam abertos juntos.

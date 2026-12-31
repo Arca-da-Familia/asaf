@@ -143,6 +143,13 @@ def test_os_horarios_em_belem():
     }
 
 
+@pytest.mark.parametrize("fluxo", FLUXO_DE.values())
+def test_no_github_a_rotina_so_roda_a_mao(fluxo):
+    """Um agendador só. O fluxo continua lá para o dia em que o Azure não puder rodar."""
+    gatilho = re.sub(r"(?m)^\s*#.*$", "", (FLUXOS / fluxo).read_text(encoding="utf-8").split("\non:\n")[1].split("permissions:")[0])
+    assert gatilho.split() == ["workflow_dispatch:", "{}"]
+
+
 def test_a_rodada_acaba_antes_da_seguinte_e_quem_envia_nao_repete():
     assert CONFIG["avisos"]["limiteSegundos"] < 15 * 60
     assert all(c["limiteSegundos"] < 24 * 3600 for c in CONFIG.values())
