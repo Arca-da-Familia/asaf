@@ -108,6 +108,7 @@ def _corpo_lembrete(titulo: TituloFinanceiro, payload_pix: str, tipo_lembrete: s
         f"{reais(titulo.saldo_devedor)}.\n\n"
         f"Pix copia e cola (abra o app do seu banco, Pix > Pix Copia e Cola):\n{payload_pix}\n"
         f"{aviso_atraso}\n"
+        f"Se você já pagou, desconsidere este aviso.\n\n"
         f"Este é um lembrete automático - nenhum valor foi debitado, o pagamento continua "
         f"sendo feito por você, quando quiser.\n"
     )
