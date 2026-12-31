@@ -180,6 +180,25 @@ def reabrir_cobranca_da_inscricao(db: Session, *, evento: Evento, inscricao: Ins
     titulo.data_vencimento = evento.data_hora_inicio
 
 
+def _ainda_deve(db: Session, titulo: TituloFinanceiro) -> Decimal:
+    if titulo.status == "Renegociado":  # a dívida continua nas parcelas do acordo, até a última
+        parcelas = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_negociacao_parcela == titulo.id_negociacao_origem).all()
+        return sum((_ainda_deve(db, p) for p in parcelas), Decimal("0"))
+    return titulo.saldo_devedor if titulo.status == "Pendente" else Decimal("0")
+
+
+def falta_pagar(db: Session, evento: Evento, id_pessoa: int) -> Decimal:
+    """O que a pessoa ainda deve pela inscrição no evento e nas sessões. A do site e a do painel contam separadas, e basta uma estar paga: quem digitou no site o CPF de outra
+    pessoa não a deixa na porta."""
+    grupos: dict[bool, Decimal] = {}
+    for inscricao in servico_status_do_evento.inscricoes_do_evento(db, evento, (PRE_INSCRITO, CONFIRMADO, PRESENTE, AUSENTE)):
+        if inscricao.id_pessoa == id_pessoa:
+            titulo = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == inscricao.id_titulo_cobranca).first() if inscricao.id_titulo_cobranca else None
+            pelo_site = bool(inscricao.token_cancelamento)
+            grupos[pelo_site] = grupos.get(pelo_site, Decimal("0")) + (_ainda_deve(db, titulo) if titulo is not None else Decimal("0"))
+    return min(grupos.values(), default=Decimal("0"))
+
+
 def valor_pago_sem_devolucao(db: Session, inscricao: Inscricao) -> Decimal:
     """O que já entrou por esta inscrição e ainda não tem devolução registrada."""
     titulo = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == inscricao.id_titulo_cobranca).first() if inscricao.id_titulo_cobranca else None

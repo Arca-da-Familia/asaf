@@ -6069,6 +6069,7 @@ export type ElegibilidadePessoa = {
   percentual: number | null
   limite_aplicado: number
   elegivel: boolean
+  pagamento_pendente: boolean
 }
 
 export function listarElegibilidadeEvento(
