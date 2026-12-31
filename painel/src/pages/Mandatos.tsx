@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { ErroCampo, FormShell } from '@/components/forms/FormShell'
 import { PageHeader } from '@/components/layout/PageHeader'
+import { DeclaracaoDeRenuncia } from '@/components/mandatos/DeclaracaoDeRenuncia'
 import { FotoDaDiretoria } from '@/components/mandatos/FotoDaDiretoria'
 import { TrocaDoPresidente } from '@/components/mandatos/TrocaDoPresidente'
 import { Button } from '@/components/ui/button'
@@ -586,6 +587,9 @@ function BlocoMandatos({ daGovernanca }: { daGovernanca: boolean }) {
                   }
                 />
               )}
+            {registra && !m.vigente && m.tem_declaracao_de_renuncia && (
+              <DeclaracaoDeRenuncia idMandato={m.id_mandato} />
+            )}
             {registra && m.vigente && idParaEncerrar !== m.id_mandato && (
               <Button
                 variant="outline"

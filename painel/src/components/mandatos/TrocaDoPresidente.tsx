@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { DialogoDeFormulario } from '@/components/feedback/DialogoDeFormulario'
 import { ErroCampo, FormShell } from '@/components/forms/FormShell'
+import { DeclaracaoDeRenuncia } from '@/components/mandatos/DeclaracaoDeRenuncia'
 import { Button } from '@/components/ui/button'
 import {
   cancelarTrocaDoPresidente,
@@ -130,6 +131,9 @@ export function TrocaDoPresidente() {
               </div>
             ))}
           </dl>
+          {troca.id_mandato_da_declaracao && (
+            <DeclaracaoDeRenuncia idMandato={troca.id_mandato_da_declaracao} />
+          )}
           <div className="mt-4 flex flex-wrap gap-2">
             {troca.pode_confirmar && (
               <Button onClick={() => setAberto('confirmar')}>

@@ -2198,6 +2198,7 @@ export type Mandato = {
   data_fim_previsto: string
   data_fim_efetivo: string | null
   motivo_encerramento: string | null
+  tem_declaracao_de_renuncia?: boolean
   ato_origem: string | null
   vigente: boolean
 }
@@ -2269,6 +2270,36 @@ export function cancelarTrocaDoPresidente(
   return apiFetch(`/api/mandatos/troca-da-presidencia/${idTroca}/cancelar`, {
     method: 'POST',
   })
+}
+
+export type MeuCargo = {
+  id_mandato: number
+  cargo: string
+  data_inicio: string
+  data_fim_previsto: string
+  da_presidencia: boolean
+  /** Só na Presidência: o Vice-Presidente que assume se o Presidente renunciar. */
+  quem_assume: string | null
+}
+
+export function listarMeusCargos(): Promise<MeuCargo[]> {
+  return apiFetch('/api/mandatos/meus')
+}
+
+export function renunciarAoCargo(
+  idMandato: number,
+  dados: { declaracao: string; senha: string },
+): Promise<{ situacao: 'ENCERRADO' | 'AGUARDANDO'; foto_apagada?: boolean }> {
+  return apiFetch(`/api/mandatos/${idMandato}/renunciar`, {
+    method: 'POST',
+    body: JSON.stringify(dados),
+  })
+}
+
+export function lerDeclaracaoDeRenuncia(
+  idMandato: number,
+): Promise<{ declaracao: string }> {
+  return apiFetch(`/api/mandatos/${idMandato}/declaracao-de-renuncia`)
 }
 
 /** A posse do Presidente devolve o pedido de troca, que ainda espera a segunda pessoa. */
