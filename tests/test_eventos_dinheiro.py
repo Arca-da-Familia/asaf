@@ -544,8 +544,8 @@ def test_e07a_um_pagamento_gera_no_maximo_um_reembolso(client, auth_headers, db,
     assert primeiro.status_code == 200 and primeiro.json()["reembolso"] is not None, primeiro.text
     reativar = client.put(f"/api/inscricoes/{insc['id_inscricao']}/status", json={"status": PRE_INSCRITO}, headers=auth_headers)  # "cancelei sem querer": a secretaria reativa
     segundo = _cancelar_pelo_link(client, insc["token_cancelamento"])  # e a pessoa desiste de novo, pelo mesmo link
-    reembolsos = _reembolsos_de(db, id_titulo)
-    assert len(reembolsos) <= 1, "um pagamento de R$ 80 gerou mais de um título de reembolso"
+    reembolsos = [r for r in _reembolsos_de(db, id_titulo) if r[2] != "Cancelado"]  # a volta à inscrição desfez o primeiro pedido
+    assert reativar.status_code == 200 and segundo.status_code == 200 and len(reembolsos) == 1, "um pagamento de R$ 80 gerou mais de um título de reembolso"
 
 
 def test_e07a_evento_cancelado_inscricao_reativada_e_link_de_novo_nao_dobram_a_devolucao(client, auth_headers, db, exercicio_financeiro_aberto):

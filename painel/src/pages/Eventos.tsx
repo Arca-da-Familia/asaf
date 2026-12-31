@@ -727,6 +727,9 @@ const STATUS_INSCRICAO = [
   'Ausente',
 ] as const
 
+// o servidor recebe "Cancelado" com a marca de que foi a ASAF: a pessoa recebe tudo de volta, sem a regra do prazo
+const CANCELADO_PELA_ASAF = 'Cancelado pela ASAF (devolve tudo)'
+
 const TRANSICOES_VALIDAS_INSCRICAO: Record<string, string[]> = {
   'Pré-inscrito': ['Confirmado', 'Lista de Espera', 'Cancelado'],
   Confirmado: ['Cancelado', 'Presente', 'Ausente'],
@@ -744,13 +747,19 @@ function LinhaInscrito({
   onErro: (mensagem: string | null) => void
 }) {
   const queryClient = useQueryClient()
-  const transicoes = TRANSICOES_VALIDAS_INSCRICAO[inscrito.status] ?? []
-  // cancelar por aqui não registra a devolução: se a pessoa já pagou, o servidor avisa quanto entrou
+  const validas = TRANSICOES_VALIDAS_INSCRICAO[inscrito.status] ?? []
+  const transicoes =
+    inscrito.id_titulo_cobranca != null && validas.includes('Cancelado')
+      ? [...validas, CANCELADO_PELA_ASAF]
+      : validas
+  // se a pessoa já pagou, cancelar pede a devolução ao Financeiro: o servidor diz quanto
   const [aviso, setAviso] = useState<string | null>(null)
 
   const alterarStatus = useMutation({
     mutationFn: (status: string) =>
-      atualizarStatusInscricao(inscrito.id_inscricao, status),
+      status === CANCELADO_PELA_ASAF
+        ? atualizarStatusInscricao(inscrito.id_inscricao, 'Cancelado', true)
+        : atualizarStatusInscricao(inscrito.id_inscricao, status),
     onSuccess: (r) => {
       onErro(null)
       setAviso(r.aviso ?? null)
