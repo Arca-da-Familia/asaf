@@ -293,6 +293,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'Na primeira vez, com nenhum cargo registrado, siga a ordem: os Vice-Presidentes, os Tesoureiros e o Conselho Fiscal; por último o 1º Secretário, já com acesso ao sistema, que registra o Presidente e o 2º Secretário.',
       '"Encerrar mandato" pede o motivo (Renúncia, Destituição ou Impedimento temporário) e "Confirmar encerramento".',
       'O mandato do Presidente só se encerra com quem assume no mesmo ato: um Vice-Presidente, interinamente, ou o novo Presidente eleito.',
+      'A troca do Presidente é feita por duas pessoas: "Pedir a troca" deixa o pedido no alto da tela, e outra pessoa da Diretoria, que não seja quem pediu nem quem assume, usa "Confirmar a troca" com a senha dela. Até lá nada muda.',
       '"Declarar conflito" registra um conflito de interesse; "Encerrar" o encerra.',
     ],
     atencao:

@@ -13,10 +13,10 @@ import pytest
 
 from app.models.associados import Associado
 from app.models.core import AuditLog, Usuario
-from app.models.mandatos import Mandato
+from app.models.mandatos import Mandato, TrocaDaPresidencia
 from app.services.fuso import comeco_do_dia_em_belem, hoje_em_belem
 from tests.apoio_auth import usuario_com_permissoes
-from tests.apoio_mandatos import CONSELHO, DIRETORIA, dar_posse_direto, ninguem_em_exercicio, nova_pessoa, primeira_carga_de_novo
+from tests.apoio_mandatos import CONSELHO, DIRETORIA, confirmar_a_troca, dar_posse_direto, ninguem_em_exercicio, nova_pessoa, primeira_carga_de_novo
 
 CARGOS = ("PRESIDENTE", "VICE_PRESIDENTE", "VICE_PRESIDENTE_2", "SECRETARIO", "VICE_SECRETARIO", "TESOUREIRO", "VICE_TESOUREIRO", "CONSELHO_FISCAL")
 RECUSA = "Só o Presidente ou o 1º Secretário em exercício"
@@ -246,9 +246,9 @@ def test_um_vice_assume_interinamente_no_mesmo_ato(client, db, cargos, vice):
     fim = db.get(Mandato, id_mandato).data_fim_previsto
     r = _encerrar(client, cargos["SECRETARIO"][1], id_mandato, referencia_ato="Ata nº 9",
                   quem_assume={"id_associado": associado_vice.id_associado, "forma": "INTERINO"})
+    r = confirmar_a_troca(client, cargos["TESOUREIRO"][1], r)
     assert r.status_code == 200, r.text
     corpo = r.json()
-    assert corpo["vaga_aberta"] is False and "pendencia" not in corpo
     [novo] = _vigentes(db, "PRESIDENTE")
     assert novo.id_mandato == corpo["quem_assumiu"]["id_mandato"] and novo.id_associado == associado_vice.id_associado
     assert novo.data_fim_previsto == fim, "o interino vai, no máximo, até o fim do mandato de quem saiu"
@@ -268,7 +268,7 @@ def test_o_novo_eleito_assume_no_mesmo_ato(client, db, cargos):
     fim = HOJE + timedelta(days=700)
     r = _encerrar(client, cargos["SECRETARIO"][1], cargos["PRESIDENTE"][2],
                   quem_assume={"id_associado": eleito.id_associado, "forma": "ELEITO", "data_fim_previsto": str(fim)})
-    assert r.status_code == 200, r.text
+    assert confirmar_a_troca(client, cargos["TESOUREIRO"][1], r).status_code == 200
     [novo] = _vigentes(db, "PRESIDENTE")
     assert novo.id_associado == eleito.id_associado and novo.data_fim_previsto.date() == fim
 
@@ -282,7 +282,7 @@ def test_o_interino_para_quando_comeca_o_presidente_ja_eleito(client, db, cargos
     atual.data_fim_previsto += timedelta(days=30)  # sobreposição antiga: o interino não pode passar por cima do que já foi eleito
     db.commit()
     r = _encerrar(client, cargos["SECRETARIO"][1], atual.id_mandato, quem_assume={"id_associado": cargos["VICE_PRESIDENTE"][0].id_associado, "forma": "INTERINO"})
-    assert r.status_code == 200, r.text
+    assert confirmar_a_troca(client, cargos["TESOUREIRO"][1], r).status_code == 200
     assert _vigentes(db, "PRESIDENTE")[0].data_fim_previsto.date() == inicio, "até o dia da posse dele"
     db.delete(db.get(Mandato, id_proximo))
     db.commit()
@@ -298,7 +298,7 @@ def test_no_ultimo_dia_do_mandato_a_recusa_do_interino_diz_o_que_fazer(client, d
     assert [m.id_mandato for m in _vigentes(db, "PRESIDENTE")] == [id_mandato], "nada mudou"
     # fazer o que a mensagem diz resolve
     r = _encerrar(client, cargos["SECRETARIO"][1], id_mandato, quem_assume={**quem, "data_fim_previsto": str(hoje + timedelta(days=60))})
-    assert r.status_code == 200, r.text
+    assert confirmar_a_troca(client, cargos["TESOUREIRO"][1], r).status_code == 200
     assert [m.id_associado for m in _vigentes(db, "PRESIDENTE")] == [vice.id_associado]
 
 
@@ -375,13 +375,15 @@ def _presidentes_em(db, momento) -> int:
 
 
 def test_reeleicao_da_chapa_inteira_na_mesma_ata(client, auth_headers, db, cargos):
-    """O Presidente e o 1º Secretário reeleitos na mesma ata: quem conclui registra os outros, e o dele fica para o outro registrar."""
+    """O Presidente e o 1º Secretário reeleitos na mesma ata: quem conclui registra os outros, o dele fica para o outro registrar e o do Presidente
+    espera a segunda pessoa."""
     posse, id_deliberacao = _termina_em(db, cargos, 20), _eleicao(client, auth_headers, db)
     chapa = [(cargos[c][0], c) for c in CARGOS if c != "CONSELHO_FISCAL"]
     secretario, cab_secretario, _ = cargos["SECRETARIO"]
     r = _concluir(client, cab_secretario, id_deliberacao, *chapa, inicio=posse)
-    assert r.status_code == 200 and len(r.json()["mandatos_criados"]) == 6, r.text
-    assert r.json()["status_execucao"] == "Pendente" and "Falta o seu" in r.json()["pendencia"]
+    assert r.status_code == 200 and len(r.json()["mandatos_criados"]) == 5, r.text
+    assert r.json()["status_execucao"] == "Pendente" and "Falta o seu" in r.json()["pendencia"] and "espera a confirmação" in r.json()["pendencia"]
+    assert confirmar_a_troca(client, cargos["TESOUREIRO"][1]).status_code == 200
     # ele não conclui o próprio de outro jeito, e o Presidente conclui com o que falta
     assert _concluir(client, cab_secretario, id_deliberacao, (secretario, "SECRETARIO"), inicio=posse).status_code == 403
     r = _concluir(client, cargos["PRESIDENTE"][1], id_deliberacao, (secretario, "SECRETARIO"), inicio=posse)
@@ -391,13 +393,14 @@ def test_reeleicao_da_chapa_inteira_na_mesma_ata(client, auth_headers, db, cargo
         db.expire_all()
         [novo] = [m for m in db.query(Mandato).filter(Mandato.cargo_codigo == cargo, Mandato.orgao_codigo == DIRETORIA).all() if m.vigente(depois)]
         assert novo.id_associado == cargos[cargo][0].id_associado
+        db.query(TrocaDaPresidencia).delete()
         db.delete(novo)
         db.commit()
 
 
 @pytest.mark.parametrize("quem_sai", ["PRESIDENTE", "SECRETARIO"])
 def test_troca_da_diretoria_inteira_na_mesma_ata(client, auth_headers, db, cargos, quem_sai, monkeypatch):
-    """Quem sai registra os que entram, de uma vez; a Presidência nunca fica vaga e, se cair no meio, nada muda."""
+    """Quem sai registra os que entram, de uma vez, e o Presidente entra com a segunda pessoa; a Presidência nunca fica vaga e, se cair no meio, nada muda."""
     import app.routers.ata as ata
 
     posse, id_deliberacao = _termina_em(db, cargos, 20), _eleicao(client, auth_headers, db)
@@ -417,26 +420,31 @@ def test_troca_da_diretoria_inteira_na_mesma_ata(client, auth_headers, db, cargo
     assert db.query(Mandato).count() == antes, "nenhuma posse pela metade"
 
     r = _concluir(client, cargos[quem_sai][1], id_deliberacao, *chapa, inicio=posse)
-    assert r.status_code == 200 and r.json()["status_execucao"] == "Concluída" and len(r.json()["mandatos_criados"]) == 7, r.text
+    assert r.status_code == 200 and r.json()["status_execucao"] == "Concluída" and len(r.json()["mandatos_criados"]) == 6, r.text
+    assert "espera a confirmação" in r.json()["pendencia"]
+    do_presidente = confirmar_a_troca(client, cargos["TESOUREIRO"][1]).json()["quem_assumiu"]["id_mandato"]
     virada = comeco_do_dia_em_belem(posse)
     for passo in (-timedelta(days=1), -timedelta(microseconds=1), timedelta(0), timedelta(microseconds=1), timedelta(days=1)):
         assert _presidentes_em(db, virada + passo) == 1, passo
-    for id_mandato in r.json()["mandatos_criados"]:
+    db.query(TrocaDaPresidencia).delete()
+    for id_mandato in [*r.json()["mandatos_criados"], do_presidente]:
         db.delete(db.get(Mandato, id_mandato))
     db.commit()
 
 
 def test_troca_imediata_da_diretoria_sem_a_presidencia_ficar_vaga(client, db, cargos, monkeypatch):
-    """Posse no mesmo dia, pela tela de Mandatos: o Secretário que sai troca o Presidente num ato só, e o novo Presidente troca o Secretário."""
-    import app.routers.mandatos as mandatos
+    """Posse no mesmo dia, pela tela de Mandatos: o Secretário que sai pede a troca do Presidente, a segunda pessoa confirma, e o novo Presidente troca o
+    Secretário."""
+    import app.routers.troca_da_presidencia as troca
 
     novo_presidente, cab_novo = nova_pessoa(db)
     quem = {"id_associado": novo_presidente.id_associado, "forma": "ELEITO"}
-    monkeypatch.setattr(mandatos, "_dar_posse_a_quem_assume", lambda *_: (_ for _ in ()).throw(RuntimeError("caiu no meio")))
-    assert _encerrar(client, cargos["SECRETARIO"][1], cargos["PRESIDENTE"][2], quem_assume=quem).status_code == 500
+    pedido = _encerrar(client, cargos["SECRETARIO"][1], cargos["PRESIDENTE"][2], quem_assume=quem)
+    monkeypatch.setattr(troca, "dar_posse_a_quem_assume", lambda *_: (_ for _ in ()).throw(RuntimeError("caiu no meio")))
+    assert confirmar_a_troca(client, cargos["TESOUREIRO"][1], pedido).status_code == 500
     monkeypatch.undo()
     assert [m.id_associado for m in _vigentes(db, "PRESIDENTE")] == [cargos["PRESIDENTE"][0].id_associado], "caiu no meio: o antigo segue"
-    assert _encerrar(client, cargos["SECRETARIO"][1], cargos["PRESIDENTE"][2], quem_assume=quem).status_code == 200
+    assert confirmar_a_troca(client, cargos["TESOUREIRO"][1], pedido).status_code == 200
     assert _registrar(client, cargos["PRESIDENTE"][1], nova_pessoa(db)[0], "TESOUREIRO").status_code == 403, "quem saiu já não registra"
     assert _encerrar(client, cab_novo, cargos["SECRETARIO"][2]).status_code == 200
     novo_secretario, cab_secretario = nova_pessoa(db)

@@ -5,7 +5,7 @@ from datetime import timedelta
 from app.models.associados import Associado
 from app.models.core import NivelAcesso, Usuario
 from app.models.pessoas import Pessoa
-from tests.apoio_mandatos import cabecalho_de_quem_registra, liberar_cargo
+from tests.apoio_mandatos import cabecalho_de_quem_registra, confirmar_a_troca, dar_posse_direto, liberar_cargo, nova_pessoa, segunda_pessoa
 from app.security import hash_senha, usuario_tem_permissao
 from app.services.fuso import hoje_em_belem
 
@@ -200,9 +200,10 @@ def test_cargo_tem_um_titular_so_e_a_posse_de_outra_pessoa_e_recusada(client, au
     # achado da v5.4d: o servidor dava posse a dois Presidentes ao mesmo tempo, e as permissões do cargo somavam nos dois (Art. 19).
     primeiro = _criar_associado_nivel_associado(db, nome="Primeiro Presidente Vaga")
     segundo = _criar_associado_nivel_associado(db, nome="Segundo Presidente Vaga")
+    dar_posse_direto(db, nova_pessoa(db)[0].id_associado, "PRESIDENTE")  # já houve um: a posse do próximo pede a segunda pessoa
     liberar_cargo(client, auth_headers, "DIRETORIA_EXECUTIVA", "PRESIDENTE")
 
-    r1 = _posse(client, registra, primeiro, "DIRETORIA_EXECUTIVA", "PRESIDENTE", hoje_em_belem())
+    r1 = confirmar_a_troca(client, segunda_pessoa(db), _posse(client, registra, primeiro, "DIRETORIA_EXECUTIVA", "PRESIDENTE", hoje_em_belem()))
     assert r1.status_code == 200, r1.text
     r2 = _posse(client, registra, segundo, "DIRETORIA_EXECUTIVA", "PRESIDENTE", hoje_em_belem())
     assert r2.status_code == 409

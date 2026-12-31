@@ -14,13 +14,14 @@ from app.auditoria import registrar_auditoria
 from app.database import get_db
 from app.models.ata import APROVACAO_CONTAS, ASSINADA, CONCLUIDA, ELEICAO, PENDENTE, RASCUNHO, REVOGADA, Ata, CertidaoDeliberacao, Deliberacao
 from app.models.governanca import Assembleia
-from app.routers.mandatos import RECUSA_DO_PROPRIO_MANDATO, auditar_posse, dar_posse, exigir_quem_registra_mandatos, exigir_quem_registre_com_acesso
+from app.routers import troca_da_presidencia
 from app.schemas.ata import AtaRelatoSecretariaAtualizar, AtaRetificar, DeliberacaoConcluir, DeliberacaoCriar, DeliberacaoRevogar
 from app.security import exigir_permissao, get_current_user, usuario_tem_permissao
 from app.services import documentos_institucionais
 from app.services.ata import aplicar_efeitos_deliberacao, gerar_corpo_ata, proximo_numero_ata, proximo_numero_certidao
 from app.services.conselho_fiscal import parecer_existe_para_ano
 from app.services.mandatos import e_a_propria_pessoa, redige_atas_no_lugar_do_1o
+from app.services.posse import RECUSA_DO_PROPRIO_MANDATO, auditar_posse, dar_posse, exigir_quem_registra_mandatos, exigir_quem_registre_com_acesso
 
 router = APIRouter()
 
@@ -295,23 +296,30 @@ def concluir_deliberacao(id_deliberacao: int, dados: DeliberacaoConcluir, reques
     dos_outros = [m for m in da_posse if m not in proprios]
     if proprios and not dos_outros:
         raise HTTPException(status_code=403, detail=RECUSA_DO_PROPRIO_MANDATO)
+    # a posse do Presidente não entra na hora: vira o pedido que outra pessoa da Diretoria confirma (resposta do Presidente, 30/12/2026)
+    trocas = [m for m in dos_outros if troca_da_presidencia.e_troca(db, m)]
     try:
-        empossados = [dar_posse(db, usuario, m) for m in dos_outros]  # todos ou nenhum: a primeira gravação, abaixo, leva todos
+        empossados = [dar_posse(db, usuario, m) for m in dos_outros if m not in trocas]  # todos ou nenhum: a primeira gravação, abaixo, leva todos
         if empossados:
             exigir_quem_registre_com_acesso(db, *empossados)
+        pedidos = [troca_da_presidencia.pedir_a_posse(db, usuario, m) for m in trocas]
     except Exception:
         db.rollback()
         raise
     mandatos_criados = [m.id_mandato for m in empossados]
+    espera_do_presidente = "A posse do Presidente espera a confirmação de outra pessoa da Diretoria, em Meu perfil > Meus cargos." if pedidos else None
     if proprios:
         db.commit()
         for mandato in empossados:
             auditar_posse(db, usuario, mandato, request)
+        for troca in pedidos:
+            troca_da_presidencia.auditar_o_pedido(db, usuario, troca, request)
         resposta = _serializar_deliberacao(deliberacao)
         resposta["mandatos_criados"] = mandatos_criados
         resposta["pendencia"] = (
             "Os outros mandatos foram registrados. Falta o seu, que você não pode registrar: a deliberação continua pendente até o Presidente "
             "ou o 1º Secretário em exercício (o outro, não você) concluí-la com o seu mandato."
+            + (f" {espera_do_presidente}" if espera_do_presidente else "")
         )
         return resposta
 
@@ -321,8 +329,10 @@ def concluir_deliberacao(id_deliberacao: int, dados: DeliberacaoConcluir, reques
     db.commit()
     for mandato in empossados:
         auditar_posse(db, usuario, mandato, request)
+    for troca in pedidos:
+        troca_da_presidencia.auditar_o_pedido(db, usuario, troca, request)
 
-    nota_pendencia = aplicar_efeitos_deliberacao(db, deliberacao, usuario)
+    nota_pendencia = " ".join(filter(None, [aplicar_efeitos_deliberacao(db, deliberacao, usuario), espera_do_presidente])) or None
     registrar_auditoria(
         db, usuario, "deliberacoes", "CONCLUIDA", id_registro_afetado=deliberacao.id_deliberacao,
         dados_depois={"mandatos_criados": mandatos_criados, "observacao": dados.observacao},

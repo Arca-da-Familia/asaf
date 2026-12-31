@@ -286,6 +286,15 @@ Presidente, 30/12/2026): registre as datas como estão na ata, o fim de um e o c
 O mandato registrado antes desta regra não precisa de acerto, com uma exceção: dois mandatos do mesmo cargo, um terminando no dia em que o outro começa. Nesse
 dia os dois constariam como "Vigente". Se for o caso, peça ajuda técnica antes; no próprio dia, **Encerrar mandato** no antigo deixa só o novo.
 
+**A troca do Presidente é feita por duas pessoas** (resposta do Presidente, 30/12/2026), pelo encerramento, pela posse do eleito ou pela Ata:
+1. quem registra mandatos preenche e usa **Pedir a troca**. Nada muda ainda, e o sino chama a Diretoria;
+2. outra pessoa da Diretoria Executiva, que não seja quem pediu nem quem vai assumir, entra com o login dela, abre **Meu perfil > Meus cargos** e usa
+   **Confirmar a troca** com a senha dela. Só então o mandato antigo termina e o novo começa.
+
+Com a posse marcada para depois, a confirmação também precisa ser feita **antes do dia da posse**: enquanto falta, o sistema trata o cargo como sem sucessor. O
+primeiro Presidente do sistema (passo 5) e um mandato antigo, já vencido, cadastrado como histórico, não pedem a segunda pessoa. Quem pediu pode cancelar.
+Se o pedido é recusado porque nenhuma outra pessoa da Diretoria tem acesso, dê o acesso (**Associados > Conceder acesso**) ou registre antes quem ocupa outro cargo.
+
 **A mesma recusa vale para o desligamento e a junção de cadastros** (resposta do Presidente, 30/12/2026): o sistema não desativa a conta de quem é o único que
 registra mandatos. Registre antes quem fica no cargo, já com acesso, e só depois faça o desligamento ou a junção.
 

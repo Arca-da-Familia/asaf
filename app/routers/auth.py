@@ -480,7 +480,7 @@ def _associado_do_usuario(db: Session, usuario: Usuario) -> Associado:
     return associado
 
 
-def _conferir_a_senha_atual(db: Session, usuario: Usuario, senha: str, recusa: str) -> int:
+def conferir_a_senha_atual(db: Session, usuario: Usuario, senha: str, recusa: str) -> int:
     """Quem já entrou e confirma a própria senha: o erro conta no mesmo limite da entrada (v9.6t). Devolve a versão das sessões lida junto com a senha."""
     _contar_tentativa_ou_recusar(db, usuario)
     versao = usuario.versao_da_sessao or 0
@@ -494,7 +494,7 @@ def _conferir_a_senha_atual(db: Session, usuario: Usuario, senha: str, recusa: s
 def alterar_senha(
     dados: AlterarSenhaRequest, request: Request, usuario: Usuario = Depends(usuario_trocando_a_senha_provisoria), db: Session = Depends(get_db),
 ):
-    versao = _conferir_a_senha_atual(db, usuario, dados.senha_atual, "Senha atual incorreta.")
+    versao = conferir_a_senha_atual(db, usuario, dados.senha_atual, "Senha atual incorreta.")
     erro = validar_senha_forte(dados.senha_nova)
     if erro:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=erro)
@@ -628,7 +628,7 @@ def revogar_sessao(id_token: int, request: Request, usuario: Usuario = Depends(g
 def mfa_desativar(dados: MFADesativarRequest, usuario: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
     if not usuario.mfa_ativado:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="MFA não está ativado.")
-    _conferir_a_senha_atual(db, usuario, dados.senha, "Senha incorreta.")
+    conferir_a_senha_atual(db, usuario, dados.senha, "Senha incorreta.")
     if not usuario.mfa_secret or not pyotp.TOTP(usuario.mfa_secret).verify(dados.codigo_totp, valid_window=1):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Código TOTP inválido.")
     usuario.mfa_ativado = False
@@ -643,7 +643,7 @@ def mfa_desativar(dados: MFADesativarRequest, usuario: Usuario = Depends(get_cur
 def mfa_regerar_recuperacao(dados: MFARegenerarRequest, usuario: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
     if not usuario.mfa_ativado:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="MFA não está ativado.")
-    _conferir_a_senha_atual(db, usuario, dados.senha, "Senha incorreta.")
+    conferir_a_senha_atual(db, usuario, dados.senha, "Senha incorreta.")
     codigos = gerar_codigos_recuperacao(db, usuario)
     registrar_auditoria(db, usuario, "usuarios", "MFA_RECUPERACAO_REGERADA", id_registro_afetado=usuario.id_usuario)
     return MFAConfirmarResponse(mensagem="Códigos de recuperação regerados.", codigos_recuperacao=codigos)

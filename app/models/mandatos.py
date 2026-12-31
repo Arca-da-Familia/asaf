@@ -18,7 +18,7 @@ grava em `data_fim_efetivo` do antigo o instante em que o novo começa, sem moti
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, String, Text, text
 
 from app.database import Base
 from app.services.fuso import comeco_do_dia_em_belem, hoje_em_belem
@@ -27,6 +27,8 @@ RENUNCIA = "Renúncia"
 DESTITUICAO = "Destituição"
 IMPEDIMENTO_TEMPORARIO = "Impedimento temporário"
 MOTIVOS_ENCERRAMENTO_ANTECIPADO = {RENUNCIA, DESTITUICAO, IMPEDIMENTO_TEMPORARIO}
+ELEICAO = "Eleição"  # o motivo da troca do Presidente que não é encerramento antecipado: a posse do eleito
+AGUARDANDO, CONFIRMADA, RECUSADA, CANCELADA = "AGUARDANDO", "CONFIRMADA", "RECUSADA", "CANCELADA"
 
 
 class Mandato(Base):
@@ -41,6 +43,8 @@ class Mandato(Base):
     # último dia (sem motivo; pode estar no futuro). O vencimento sem sucessor não grava nada, é calculado na leitura (ver `vigente`).
     data_fim_efetivo = Column(DateTime, nullable=True)
     motivo_encerramento = Column(String(50), nullable=True)
+    # O que a pessoa escreveu ao renunciar. Dado pessoal: não vai para a lista de mandatos nem para a Auditoria, e sai pela regra de guarda.
+    declaracao_de_renuncia = Column(Text, nullable=True)
     # Assembleia/eleição de referência - texto livre até a `Assembleia` de verdade existir (v2.2).
     ato_origem = Column(String, nullable=True)
     id_usuario_criacao = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)
@@ -56,6 +60,32 @@ class Mandato(Base):
     def comeca_em(self) -> datetime:
         """O instante (UTC) em que o mandato passa a valer: a meia-noite de Belém do primeiro dia."""
         return comeco_do_dia_em_belem(self.data_inicio.date())
+
+
+class TrocaDaPresidencia(Base):
+    """O pedido de troca do Presidente (resposta do Presidente, 30/12/2026): quem registra mandatos pede, e só vale quando OUTRA pessoa da Diretoria
+    confirma, com o login e a senha dela. Até lá nada muda nos mandatos. Uma troca à espera por vez (índice único parcial).
+    Ver `app/routers/troca_da_presidencia.py`."""
+    __tablename__ = "trocas_da_presidencia"
+    __table_args__ = (
+        Index("uq_troca_da_presidencia_aguardando", "situacao", unique=True,
+              postgresql_where=text("situacao = 'AGUARDANDO'"), sqlite_where=text("situacao = 'AGUARDANDO'")),
+    )
+    id_troca = Column(Integer, primary_key=True, index=True)
+    id_mandato_que_sai = Column(Integer, ForeignKey("mandatos.id_mandato"), nullable=True)  # vazio: o cargo já estava vago
+    motivo = Column(String(50), nullable=False)  # um dos MOTIVOS_ENCERRAMENTO_ANTECIPADO ou ELEICAO
+    referencia_ato = Column(String, nullable=True)
+    id_associado_que_assume = Column(Integer, ForeignKey("associados.id_associado"), nullable=False, index=True)
+    forma = Column(String(20), nullable=False)  # ELEITO ou INTERINO
+    data_inicio = Column(DateTime, nullable=True)  # só na eleição; nas outras, o dia da confirmação
+    data_fim_previsto = Column(DateTime, nullable=True)
+    id_usuario_pediu = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=False)
+    pedida_em = Column(DateTime, default=datetime.utcnow, nullable=False)
+    situacao = Column(String(20), default=AGUARDANDO, nullable=False)
+    id_usuario_decidiu = Column(Integer, ForeignKey("usuarios.id_usuario"), nullable=True)
+    decidida_em = Column(DateTime, nullable=True)
+    motivo_recusa = Column(String(500), nullable=True)
+    id_mandato_novo = Column(Integer, ForeignKey("mandatos.id_mandato"), nullable=True)
 
 
 class FotoDaDiretoria(Base):

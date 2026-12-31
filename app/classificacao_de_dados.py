@@ -180,7 +180,8 @@ CLASSIFICACAO: dict[str, Tabela] = {
     "tokens_acesso": Tabela(colunas={"ip_origem": P, "user_agent": P}),
     "audit_log": Tabela(colunas={"ip_origem": P, "dados_antes": LIVRE, "dados_depois": LIVRE}),
     # ---------------------------------------------------------------- Diretoria, governança, documentos
-    "mandatos": Tabela(titulares=(DIRIGENTE,), colunas={"motivo_encerramento": P}),
+    "mandatos": Tabela(titulares=(DIRIGENTE,), colunas={"motivo_encerramento": P, "declaracao_de_renuncia": LIVRE}),
+    "trocas_da_presidencia": Tabela(titulares=(DIRIGENTE,), colunas={"motivo": P, "motivo_recusa": LIVRE}),
     "fotos_da_diretoria": Tabela(titulares=(DIRIGENTE,), nao_herda_crianca=True, colunas={"arquivo_nome": P, "alt": P, "autorizacao_imagem": M}),
     "declaracoes_conflito_interesse": Tabela(titulares=(DIRIGENTE,), colunas={"descricao": LIVRE}),
     "atos_do_encarregado": Tabela(titulares=(DIRIGENTE,), colunas={

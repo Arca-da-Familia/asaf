@@ -97,6 +97,7 @@ ROTULO_DA_COLUNA: dict[str, str] = {
     "data_nascimento": "Data de nascimento",
     "data_ultima_confirmacao": "Última confirmação dos dados",
     "decidido_em": "Decidido em",
+    "declaracao_de_renuncia": "Declaração de renúncia ao cargo",
     "decisao_texto": "Texto da decisão",
     "defesa_apresentada_em": "Defesa apresentada em",
     "defesa_texto": "Texto da defesa",

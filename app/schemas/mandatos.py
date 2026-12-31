@@ -44,6 +44,21 @@ class MandatoEncerrar(BaseModel):
         return v
 
 
+class ConfirmarComSenha(BaseModel):
+    senha: str
+
+
+class RecusarTroca(BaseModel):
+    motivo: str
+
+    @field_validator("motivo")
+    @classmethod
+    def validar_motivo(cls, v):
+        if not 3 <= len(v.strip()) <= 500:
+            raise ValueError("Escreva o motivo da recusa (de 3 a 500 letras).")
+        return v.strip()
+
+
 class DeclaracaoConflitoInteresseCriar(BaseModel):
     id_associado: int
     descricao: str

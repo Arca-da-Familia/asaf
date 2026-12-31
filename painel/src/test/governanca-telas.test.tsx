@@ -21,6 +21,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   listarMandatosVencendo: vi.fn(),
   listarConflitosInteresse: vi.fn(),
   encerrarMandato: vi.fn(),
+  obterTrocaDoPresidente: vi.fn(),
   obterFotoDaDiretoria: vi.fn(),
   // dissolução
   obterProcessoDissolucao: vi.fn(),
@@ -83,6 +84,7 @@ beforeEach(() => {
     associado(2, 'Fábio de Teste'),
   ])
   vi.mocked(api.listarOpcoesCatalogo).mockResolvedValue([])
+  vi.mocked(api.obterTrocaDoPresidente).mockResolvedValue({ troca: null })
 })
 
 describe('Mandatos', () => {

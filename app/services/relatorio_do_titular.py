@@ -63,7 +63,8 @@ LIGACOES_DA_PESSOA = frozenset({
     ('reembolsos_despesa', 'id_associado'), ('registros_atendimento', 'id_vinculo'), ('registros_horas_voluntariado', 'id_termo'),
     ('registros_horas_voluntariado', 'id_alocacao'), ('registros_presenca', 'id_pessoa'), ('reservas_espaco', 'id_associado_solicitante'),
     ('respostas_pesquisa_satisfacao', 'id_inscricao'), ('solicitacoes_compra', 'id_fornecedor'), ('termos_adesao_voluntario', 'id_pessoa'),
-    ('titulos_financeiros', 'id_associado'), ('titulos_financeiros', 'id_fornecedor'), ('trocas_turno_voluntario', 'id_alocacao'),
+    ('titulos_financeiros', 'id_associado'), ('titulos_financeiros', 'id_fornecedor'), ('trocas_da_presidencia', 'id_associado_que_assume'),
+    ('trocas_turno_voluntario', 'id_alocacao'),
     ('votos_abertos', 'id_associado'),
 })
 # segredos: nunca saem (quem os tivesse entraria no lugar da pessoa)

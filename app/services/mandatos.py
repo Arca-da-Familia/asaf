@@ -77,14 +77,19 @@ def recusar_se_ninguem_mais_registrar(db: Session, antes: set[datetime], agora: 
         ))
 
 
-def primeira_carga(db: Session) -> bool:
-    """Ainda não houve Presidente nem Secretário em exercício desde que o sistema existe? O mandato antigo, já vencido quando foi cadastrado
-    (histórico), e o que ainda vai começar não contam."""
+def ja_houve_em_exercicio(db: Session, *cargos: str) -> bool:
+    """Alguém já exerceu algum destes cargos desde que o sistema existe? O mandato antigo, já vencido quando foi cadastrado (histórico), e o que ainda
+    vai começar não contam."""
     hoje = hoje_em_belem()
-    return not any(
+    return any(
         m.data_inicio.date() <= hoje and (m.criado_em is None or m.data_fim_previsto.date() >= hoje_em_belem(m.criado_em))
-        for m in db.query(Mandato).filter(Mandato.orgao_codigo == ORGAO_DIRETORIA, Mandato.cargo_codigo.in_(REGISTRADORES)).all()
+        for m in db.query(Mandato).filter(Mandato.orgao_codigo == ORGAO_DIRETORIA, Mandato.cargo_codigo.in_(cargos)).all()
     )
+
+
+def primeira_carga(db: Session) -> bool:
+    """Ainda não houve Presidente nem Secretário em exercício desde que o sistema existe?"""
+    return not ja_houve_em_exercicio(db, *REGISTRADORES)
 
 
 def pode_registrar_mandatos(db: Session, usuario: Usuario) -> bool:

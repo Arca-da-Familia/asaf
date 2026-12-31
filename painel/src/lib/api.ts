@@ -2216,7 +2216,65 @@ export function listarMandatos(filtros?: {
   return apiFetch(`/api/mandatos/${query ? `?${query}` : ''}`)
 }
 
-export function criarMandato(dados: MandatoCriarInput): Promise<Mandato> {
+/** A troca do Presidente que espera a confirmação de outra pessoa da Diretoria (o servidor diz o que quem está logado pode fazer). */
+export type TrocaDoPresidente = {
+  id_troca: number
+  motivo: string
+  forma: 'ELEITO' | 'INTERINO'
+  referencia_ato: string | null
+  pedida_em: string
+  quem_sai: string | null
+  quem_assume: string
+  quem_pediu: string | null
+  data_inicio: string | null
+  data_fim_previsto: string | null
+  id_mandato_da_declaracao: number | null
+  pode_confirmar: boolean
+  pode_recusar: boolean
+  pode_cancelar: boolean
+}
+
+export function obterTrocaDoPresidente(): Promise<{
+  troca: TrocaDoPresidente | null
+}> {
+  return apiFetch('/api/mandatos/troca-da-presidencia')
+}
+
+export function confirmarTrocaDoPresidente(
+  idTroca: number,
+  senha: string,
+): Promise<{
+  quem_assumiu: Mandato & { nome: string }
+  foto_apagada: boolean
+}> {
+  return apiFetch(`/api/mandatos/troca-da-presidencia/${idTroca}/confirmar`, {
+    method: 'POST',
+    body: JSON.stringify({ senha }),
+  })
+}
+
+export function recusarTrocaDoPresidente(
+  idTroca: number,
+  motivo: string,
+): Promise<{ mensagem: string }> {
+  return apiFetch(`/api/mandatos/troca-da-presidencia/${idTroca}/recusar`, {
+    method: 'POST',
+    body: JSON.stringify({ motivo }),
+  })
+}
+
+export function cancelarTrocaDoPresidente(
+  idTroca: number,
+): Promise<{ mensagem: string }> {
+  return apiFetch(`/api/mandatos/troca-da-presidencia/${idTroca}/cancelar`, {
+    method: 'POST',
+  })
+}
+
+/** A posse do Presidente devolve o pedido de troca, que ainda espera a segunda pessoa. */
+export function criarMandato(
+  dados: MandatoCriarInput,
+): Promise<Mandato | { troca_pedida: TrocaDoPresidente }> {
   return apiFetch('/api/mandatos/', {
     method: 'POST',
     body: JSON.stringify(dados),
@@ -2244,12 +2302,12 @@ export function encerrarMandato(
     }
   },
 ): Promise<
-  Mandato & {
-    vaga_aberta: boolean
-    pendencia?: string
-    foto_apagada?: boolean
-    quem_assumiu?: Mandato
-  }
+  | (Mandato & {
+      vaga_aberta: boolean
+      pendencia?: string
+      foto_apagada?: boolean
+    })
+  | { troca_pedida: TrocaDoPresidente }
 > {
   return apiFetch(`/api/mandatos/${idMandato}/encerrar`, {
     method: 'POST',

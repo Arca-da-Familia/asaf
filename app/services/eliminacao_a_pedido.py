@@ -70,7 +70,8 @@ FICAM: dict[str, tuple[str, str]] = {
         "questionamentos_lancamento", "delegacoes_aprovacao")},
     **{t: _ATAS for t in (
         "votos_abertos", "comprovantes_voto_secreto", "credenciamentos_assembleia", "habilitados_assembleia", "impugnacoes_votacao",
-        "justificativas_falta_assembleia", "adesoes_peticao", "declaracoes_conflito_interesse", "mandatos", "historico_cargos", "atos_do_encarregado")},
+        "justificativas_falta_assembleia", "adesoes_peticao", "declaracoes_conflito_interesse", "mandatos", "trocas_da_presidencia",
+        "historico_cargos", "atos_do_encarregado")},
     **{t: _SOCIAL for t in ("beneficiarios", "beneficiarios_projeto", "registros_atendimento", "encaminhamentos_rede_externa")},
     "consentimentos": ("PROVA_DE_CONSENTIMENTO", "A prova do consentimento fica pelo prazo dela (LGPD, art. 8º, § 2º)."),
     "termos_adesao_voluntario": ("OUTRO", "O termo de adesão é a prova do serviço voluntário (Lei 9.608/1998); a rotina apaga as referências 5 anos depois do fim."),

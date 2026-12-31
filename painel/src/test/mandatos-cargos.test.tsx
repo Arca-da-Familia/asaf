@@ -29,6 +29,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   listarConflitosInteresse: vi.fn(),
   criarMandato: vi.fn(),
   encerrarMandato: vi.fn(),
+  obterTrocaDoPresidente: vi.fn(),
   obterFotoDaDiretoria: vi.fn(),
 }))
 
@@ -45,6 +46,7 @@ const mandato = (id: number, idAssociado: number, cargo: string) => ({
   vigente: true,
 })
 const NOMES = ['Ana de Teste', 'Bruno de Teste', 'Carla de Teste']
+const TROCA = { id_troca: 7, motivo: 'Renúncia' } as api.TrocaDoPresidente
 const SEM_ACESSO = 'Carla de Teste'
 const DESLIGADO = 'Davi de Teste'
 
@@ -101,6 +103,7 @@ beforeEach(() => {
     mandato(2, 2, 'VICE_PRESIDENTE'),
   ])
   vi.mocked(api.listarMandatosVencendo).mockResolvedValue([])
+  vi.mocked(api.obterTrocaDoPresidente).mockResolvedValue({ troca: null })
   vi.mocked(api.listarConflitosInteresse).mockResolvedValue([])
   vi.mocked(api.obterFotoDaDiretoria).mockResolvedValue({
     foto: null,
@@ -252,22 +255,15 @@ describe('encerrar o mandato do Presidente', () => {
 
   it('pede quem assume: sem escolher, não envia', async () => {
     const u = await abrirEncerramento(0)
-    await u.click(
-      screen.getByRole('button', { name: 'Confirmar encerramento' }),
-    )
+    await u.click(screen.getByRole('button', { name: 'Pedir a troca' }))
     expect(
       await screen.findByText('Selecione quem assume a Presidência.'),
     ).toBeInTheDocument()
     expect(api.encerrarMandato).not.toHaveBeenCalled()
   })
 
-  it('interino, só um Vice em exercício; eleito, qualquer associado menos quem sai; e a tela diz quem assumiu', async () => {
-    vi.mocked(api.encerrarMandato).mockResolvedValue({
-      ...mandato(1, 1, 'PRESIDENTE'),
-      vigente: false,
-      vaga_aberta: false,
-      quem_assumiu: mandato(3, 2, 'PRESIDENTE'),
-    })
+  it('interino, só um Vice em exercício; eleito, qualquer associado menos quem sai; e a tela diz que falta a segunda pessoa', async () => {
+    vi.mocked(api.encerrarMandato).mockResolvedValue({ troca_pedida: TROCA })
     const u = await abrirEncerramento(0)
     await waitFor(() => expect(opcoes()).toEqual(['Bruno de Teste']))
     await u.selectOptions(
@@ -283,12 +279,11 @@ describe('encerrar o mandato do Presidente', () => {
       screen.getByLabelText('Quem assume a Presidência'),
       'Bruno de Teste',
     )
-    await u.click(
-      screen.getByRole('button', { name: 'Confirmar encerramento' }),
-    )
+    await u.click(screen.getByRole('button', { name: 'Pedir a troca' }))
     expect(await screen.findByRole('status')).toHaveTextContent(
-      'Bruno de Teste assumiu a Presidência, com mandato até 15/01/2030.',
+      'só vale depois que outra pessoa da Diretoria confirmar',
     )
+    expect(api.obterTrocaDoPresidente).toHaveBeenCalledTimes(2) // o cartão do alto aparece sem recarregar a tela
     expect(vi.mocked(api.encerrarMandato).mock.calls[0]).toEqual([
       1,
       {

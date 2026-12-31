@@ -9,10 +9,19 @@ import pytest
 
 from app.models.associados import Associado
 from app.models.core import AuditLog, Usuario
-from app.models.mandatos import FotoDaDiretoria, Mandato
+from app.models.mandatos import FotoDaDiretoria, Mandato, TrocaDaPresidencia
 from app.services import encarregado, fotos_da_diretoria, mandatos, treinamento_de_privacidade
 from app.services.fuso import comeco_do_dia_em_belem, hoje_em_belem
-from tests.apoio_mandatos import CONSELHO, DIRETORIA, dar_posse_direto, ninguem_em_exercicio, nova_pessoa, primeira_carga_de_novo
+from tests.apoio_mandatos import (
+    CONSELHO,
+    DIRETORIA,
+    confirmar_a_troca,
+    dar_posse_direto,
+    ninguem_em_exercicio,
+    nova_pessoa,
+    primeira_carga_de_novo,
+    segunda_pessoa,
+)
 
 INICIO, FIM = date(2125, 3, 1), date(2129, 3, 1)  # longe de qualquer outro teste (o banco é um só)
 VESPERA_21H = datetime(2125, 3, 1, 0, 0, 1)  # 28/02/2125 às 21:00 em Belém
@@ -33,6 +42,7 @@ def so_este(db):
     antes = {i for (i,) in db.query(Mandato.id_mandato).all()}
     yield
     db.rollback()
+    db.query(TrocaDaPresidencia).delete()
     db.query(Mandato).filter(Mandato.id_mandato.notin_(antes)).delete()
     db.commit()
 
@@ -140,7 +150,7 @@ def test_o_mandato_antigo_termina_no_dia_da_posse_do_novo(client, db, so_este):
     antigo, mandato, _ = _com_mandato(db, "PRESIDENTE", inicio=hoje - timedelta(days=5), fim=posse)
     _, _, registra = _com_mandato(db, "SECRETARIO", inicio=hoje - timedelta(days=5), fim=hoje + timedelta(days=900))
     novo = nova_pessoa(db)[0]
-    r = _registrar(client, registra, novo, "PRESIDENTE", posse)
+    r = confirmar_a_troca(client, segunda_pessoa(db), _registrar(client, registra, novo, "PRESIDENTE", posse))
     assert r.status_code == 200, r.text
     virada = comeco_do_dia_em_belem(posse)
     for momento, quem in (
@@ -153,7 +163,7 @@ def test_o_mandato_antigo_termina_no_dia_da_posse_do_novo(client, db, so_este):
     # as duas datas ficam como estão na ata, o antigo segue nos avisos de vencimento, e a Auditoria diz qual mandato terminou com a posse
     assert mandato.data_fim_previsto.date() == posse and mandato.motivo_encerramento is None
     assert [m["dias_restantes"] for m in mandatos.mandatos_vencendo(db, 30) if m["mandato"].id_mandato == mandato.id_mandato] == [20]
-    registro = db.query(AuditLog).filter(AuditLog.tabela_afetada == "mandatos", AuditLog.acao == "CREATE", AuditLog.id_registro_afetado == r.json()["id_mandato"]).one()
+    registro = db.query(AuditLog).filter(AuditLog.tabela_afetada == "mandatos", AuditLog.acao == "CREATE", AuditLog.id_registro_afetado == r.json()["quem_assumiu"]["id_mandato"]).one()
     assert json.loads(registro.dados_depois)["mandatos_que_terminam_com_a_posse"] == [mandato.id_mandato]
 
 
@@ -163,8 +173,8 @@ def test_a_posse_registrada_no_proprio_dia_troca_na_hora(client, db, so_este):
     _, _, registra = _com_mandato(db, "SECRETARIO", inicio=hoje - timedelta(days=5), fim=hoje + timedelta(days=900))
     assert _em_exercicio(db, "PRESIDENTE", datetime.utcnow()) == [antigo.id_associado], "sem a posse do novo, o antigo vale o último dia inteiro"
     novo, cab_novo = nova_pessoa(db)
-    r = _registrar(client, registra, novo, "PRESIDENTE", hoje)
-    assert r.status_code == 200 and r.json()["vigente"] is True, r.text
+    r = confirmar_a_troca(client, segunda_pessoa(db), _registrar(client, registra, novo, "PRESIDENTE", hoje))
+    assert r.status_code == 200 and r.json()["quem_assumiu"]["vigente"] is True, r.text
     assert _em_exercicio(db, "PRESIDENTE", datetime.utcnow()) == [novo.id_associado]
     assert "registrar_mandatos" in client.get("/auth/me", headers=cab_novo).json()["permissoes"]
     assert "registrar_mandatos" not in client.get("/auth/me", headers=cab_antigo).json()["permissoes"]
@@ -237,9 +247,10 @@ def test_o_interino_vai_ate_o_dia_da_posse_de_quem_ja_foi_eleito(client, db, so_
     vice, _, _ = _com_mandato(db, "VICE_PRESIDENTE", inicio=hoje - timedelta(days=5), fim=longe)
     _, _, registra = _com_mandato(db, "SECRETARIO", inicio=hoje - timedelta(days=5), fim=longe)
     eleito = nova_pessoa(db)[0]
-    assert _registrar(client, registra, eleito, "PRESIDENTE", posse).status_code == 200
+    segunda = segunda_pessoa(db)
+    assert confirmar_a_troca(client, segunda, _registrar(client, registra, eleito, "PRESIDENTE", posse)).status_code == 200
     corpo = {"motivo": "Renúncia", "quem_assume": {"id_associado": vice.id_associado, "forma": "INTERINO"}}
-    r = client.post(f"/api/mandatos/{mandato.id_mandato}/encerrar", headers=registra, json=corpo)
+    r = confirmar_a_troca(client, segunda, client.post(f"/api/mandatos/{mandato.id_mandato}/encerrar", headers=registra, json=corpo))
     assert r.status_code == 200, r.text
     assert r.json()["quem_assumiu"]["data_fim_previsto"].startswith(str(posse))
     virada = comeco_do_dia_em_belem(posse)

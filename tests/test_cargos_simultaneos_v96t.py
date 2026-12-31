@@ -9,10 +9,12 @@ from app.database import engine
 from app.main import app
 from app.models.associados import Associado
 from app.models.core import Usuario
+from app.models.mandatos import AGUARDANDO, Mandato, TrocaDaPresidencia
 from app.models.pessoas import Pessoa
 from tests.apoio_mandatos import dar_posse_direto, nova_pessoa
 from tests.test_cargos_v96t import _encerrar, _encerrar_direto, _registrar, _vigentes, cargos  # noqa: F401
 from tests.test_pessoas import _cpf_unico
+from tests.test_troca_do_presidente import _acao, _confirmar, _pedir, sem_troca_a_espera  # noqa: F401
 
 pytestmark = pytest.mark.skipif(engine.dialect.name != "postgresql", reason="a corrida só existe no Postgres")
 
@@ -31,6 +33,12 @@ def _ao_mesmo_tempo(*pedidos) -> list:
     return respostas
 
 
+def _troca_a_espera(db, cargos):  # noqa: F811
+    """(quem foi eleito, o número do pedido que o 1º Secretário fez)"""
+    eleito, _, id_troca = _pedir(TestClient(app), db, cargos)
+    return eleito, id_troca
+
+
 @pytest.mark.parametrize("volta", range(5))
 def test_duas_posses_ao_mesmo_tempo_no_mesmo_cargo_so_uma_entra(db, cargos, volta):  # noqa: F811
     _encerrar_direto(db, cargos["TESOUREIRO"][2])
@@ -43,18 +51,45 @@ def test_duas_posses_ao_mesmo_tempo_no_mesmo_cargo_so_uma_entra(db, cargos, volt
 
 
 @pytest.mark.parametrize("volta", range(5))
-def test_dois_encerramentos_do_presidente_ao_mesmo_tempo_deixam_um_so_presidente(db, cargos, volta):  # noqa: F811
+def test_dois_pedidos_de_troca_do_presidente_ao_mesmo_tempo_deixam_um_so(db, cargos, volta):  # noqa: F811
     um, outro = nova_pessoa(db)[0].id_associado, nova_pessoa(db)[0].id_associado
     id_mandato = cargos["PRESIDENTE"][2]
     respostas = _ao_mesmo_tempo(
         lambda c: _encerrar(c, cargos["PRESIDENTE"][1], id_mandato, quem_assume={"id_associado": um, "forma": "ELEITO"}),
         lambda c: _encerrar(c, cargos["SECRETARIO"][1], id_mandato, quem_assume={"id_associado": outro, "forma": "ELEITO"}),
     )
-    codigos = sorted(r.status_code for r in respostas)
-    # quem chega depois é recusado: o Secretário porque o mandato já se encerrou (400); o Presidente porque já não é (403)
-    assert codigos in ([200, 400], [200, 403]), [r.text for r in respostas]
-    presidentes = _vigentes(db, "PRESIDENTE")
-    assert len(presidentes) == 1 and presidentes[0].id_associado in (um, outro)
+    assert sorted(r.status_code for r in respostas) == [200, 409], [r.text for r in respostas]
+    assert db.query(TrocaDaPresidencia).filter(TrocaDaPresidencia.situacao == AGUARDANDO).count() == 1
+    assert [m.id_mandato for m in _vigentes(db, "PRESIDENTE")] == [id_mandato], "o pedido não muda nada"
+
+
+@pytest.mark.parametrize("volta", range(5))
+def test_duas_confirmacoes_ao_mesmo_tempo_so_uma_troca_o_presidente(db, cargos, volta):  # noqa: F811
+    eleito, id_troca = _troca_a_espera(db, cargos)
+    respostas = _ao_mesmo_tempo(*[lambda c, quem=quem: _confirmar(c, cargos[quem][1], id_troca) for quem in ("TESOUREIRO", "VICE_PRESIDENTE_2", "TESOUREIRO")])
+    assert sorted(r.status_code for r in respostas) == [200, 409, 409], [r.text for r in respostas]
+    assert [m.id_associado for m in _vigentes(db, "PRESIDENTE")] == [eleito.id_associado]
+    assert db.query(Mandato).filter(Mandato.id_associado == eleito.id_associado).count() == 1
+
+
+@pytest.mark.parametrize("volta", range(5))
+def test_confirmar_e_cancelar_ao_mesmo_tempo_so_um_vale(db, cargos, volta):  # noqa: F811
+    eleito, id_troca = _troca_a_espera(db, cargos)
+    confirmou, cancelou = _ao_mesmo_tempo(
+        lambda c: _confirmar(c, cargos["TESOUREIRO"][1], id_troca), lambda c: _acao(c, cargos["SECRETARIO"][1], id_troca, "cancelar"),
+    )
+    assert sorted((confirmou.status_code, cancelou.status_code)) == [200, 409], (confirmou.text, cancelou.text)
+    db.expire_all()
+    presidente = eleito if confirmou.status_code == 200 else cargos["PRESIDENTE"][0]
+    assert [m.id_associado for m in _vigentes(db, "PRESIDENTE")] == [presidente.id_associado]
+    assert db.get(TrocaDaPresidencia, id_troca).situacao == ("CONFIRMADA" if confirmou.status_code == 200 else "CANCELADA")
+
+
+def test_confirmar_depois_de_cancelar_nao_troca_ninguem(client, db, cargos):  # noqa: F811
+    _, id_troca = _troca_a_espera(db, cargos)
+    assert _acao(client, cargos["SECRETARIO"][1], id_troca, "cancelar").status_code == 200
+    assert _confirmar(client, cargos["TESOUREIRO"][1], id_troca).status_code == 409
+    assert [m.id_mandato for m in _vigentes(db, "PRESIDENTE")] == [cargos["PRESIDENTE"][2]]
 
 
 def test_quem_perdeu_o_cargo_enquanto_esperava_a_vez_nao_registra(db, cargos):  # noqa: F811

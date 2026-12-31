@@ -8,6 +8,7 @@ import {
   fotoDeTeste,
   RODADA,
   sair,
+  senhaDe,
   ver,
   versaoDoTermo,
   vigiar,
@@ -19,7 +20,8 @@ import {
 //     recebem a mesma recusa, para o mandato que existe e o que não existe, e a tela não mostra os botões a eles;
 //  2. ninguém registra o próprio mandato;
 //  3. a Presidência nunca fica vaga: encerrar o mandato do Presidente sem dizer quem assume é recusado e nada muda; com o 1º Vice, interino, no mesmo
-//     ato, ela troca de mãos; a volta (a Ana Lúcia, eleita) usa o mesmo caminho e devolve o estado do começo;
+//     ato, ela troca de mãos; a volta (a Ana Lúcia, eleita) usa o mesmo caminho e devolve o estado do começo. A troca é feita por duas pessoas (resposta
+//     do Presidente, 30/12/2026): o 1º Secretário pede, nada muda, e o Tesoureiro confirma em Meu perfil > Meus cargos, com o login e a senha dele;
 //  4. quem fica sem mandato perde a foto do site na hora: a da Ana Lúcia sai quando o Vice assume e o roteiro a repõe quando ela volta (o v5.7d-02
 //     confere a foto dela).
 // O segundo passo (MFA) de quem tem cargo não existe na homologação (decisão do Presidente, 05/10/2026): é provado pela suíte do servidor.
@@ -94,13 +96,47 @@ async function abrirMandatos(page: Page): Promise<void> {
   await expect(page.getByText(/^Associado #\d+$/)).toHaveCount(0)
 }
 
-/** Encerra o mandato do Presidente pela tela, dizendo quem assume no mesmo ato. */
+const trocaAEspera = (page: Page): Locator =>
+  page.getByRole('region', { name: 'Troca do Presidente à espera' })
+
+/** A segunda pessoa: o Tesoureiro, noutro navegador, confirma a troca com a senha dele. */
+async function outraPessoaConfirma(page: Page, quem: string): Promise<string> {
+  const contexto = await page
+    .context()
+    .browser()!
+    .newContext({
+      baseURL: process.env.HML_PAINEL_URL ?? 'https://hml-painel.asaf.org.br',
+      locale: 'pt-BR',
+      timezoneId: 'America/Belem',
+    })
+  try {
+    const outra = await contexto.newPage()
+    await entrar(outra, 'tesoureiro')
+    await outra.goto('/perfil?parte=cargos')
+    await expect(trocaAEspera(outra)).toContainText(quem)
+    await trocaAEspera(outra)
+      .getByRole('button', { name: 'Confirmar a troca' })
+      .click()
+    const dialogo = outra.getByRole('dialog')
+    await dialogo.getByLabel('A sua senha').fill(senhaDe('tesoureiro'))
+    await dialogo.getByRole('button', { name: 'Confirmar a troca' }).click()
+    const resultado = outra
+      .getByRole('status')
+      .filter({ hasText: 'Troca confirmada' })
+    await expect(resultado).toContainText(quem)
+    return await resultado.innerText()
+  } finally {
+    await contexto.close()
+  }
+}
+
+/** Pede a troca do Presidente pela tela, dizendo quem assume no mesmo ato, e a segunda pessoa confirma. Devolve o que a tela disse a ela. */
 async function trocarOPresidente(
   page: Page,
   como: 'Vice-Presidente, interinamente' | 'Novo Presidente eleito',
   quem: string,
   fim?: string,
-): Promise<void> {
+): Promise<string> {
   const linha = linhaDoPresidente(page)
   await linha.getByRole('button', { name: 'Encerrar mandato' }).click()
   await linha
@@ -115,14 +151,20 @@ async function trocarOPresidente(
     page.waitForResponse((r) =>
       /\/api\/mandatos\/\d+\/encerrar$/.test(new URL(r.url()).pathname),
     ),
-    linha.getByRole('button', { name: 'Confirmar encerramento' }).click(),
+    linha.getByRole('button', { name: 'Pedir a troca' }).click(),
   ])
   expect(resposta.status(), await resposta.text()).toBe(200)
+  // o pedido não muda nada: quem pediu só pode cancelar
+  await expect(trocaAEspera(page)).toContainText(quem)
   await expect(
-    page.getByRole('status').filter({ hasText: 'assumiu a Presidência' }),
-  ).toContainText(quem)
-  await expect(linhaDoPresidente(page)).toHaveCount(1)
+    trocaAEspera(page).getByRole('button', { name: 'Confirmar a troca' }),
+  ).toHaveCount(0)
+  await expect(linhaDoPresidente(page)).not.toContainText(quem)
+  const resultado = await outraPessoaConfirma(page, quem)
+  await abrirMandatos(page)
   await expect(linhaDoPresidente(page)).toContainText(quem)
+  await expect(trocaAEspera(page)).toHaveCount(0)
+  return resultado
 }
 
 const rotaDaFoto = (m: Mandato) =>
@@ -166,6 +208,21 @@ async function reporAFoto(page: Page): Promise<void> {
 /** Se o roteiro parou no meio, o Vice ainda está na Presidência: a Ana Lúcia volta, com a foto. */
 async function devolverAPresidencia(page: Page): Promise<void> {
   await abrirMandatos(page)
+  const { corpo } = await pedir(
+    page,
+    'GET',
+    '/api/mandatos/troca-da-presidencia',
+  )
+  if ((corpo as { troca: unknown }).troca) {
+    await trocaAEspera(page)
+      .getByRole('button', { name: 'Cancelar o pedido' })
+      .click()
+    await page
+      .getByRole('alertdialog')
+      .getByRole('button', { name: 'Cancelar o pedido' })
+      .click()
+    await expect(trocaAEspera(page)).toHaveCount(0)
+  }
   if (await linhaDoPresidente(page).filter({ hasText: VICE }).count()) {
     await trocarOPresidente(
       page,
@@ -289,7 +346,7 @@ test('a Presidência não fica vaga: sem quem assume é recusado; o 1º Vice ass
   await abrirMandatos(page)
   const linha = linhaDoPresidente(page)
   await linha.getByRole('button', { name: 'Encerrar mandato' }).click()
-  await linha.getByRole('button', { name: 'Confirmar encerramento' }).click()
+  await linha.getByRole('button', { name: 'Pedir a troca' }).click()
   await expect(
     linha.getByText('Selecione quem assume a Presidência.'),
   ).toBeVisible()
@@ -308,10 +365,9 @@ test('a Presidência não fica vaga: sem quem assume é recusado; o 1º Vice ass
   expect(arquivo.status()).toBe(200)
   fotoDoComeco = await arquivo.body()
 
-  await trocarOPresidente(page, 'Vice-Presidente, interinamente', VICE)
-  await expect(
-    page.getByText('A foto desta pessoa no site foi apagada junto'),
-  ).toBeVisible()
+  expect(
+    await trocarOPresidente(page, 'Vice-Presidente, interinamente', VICE),
+  ).toContain('A foto de quem saiu foi apagada do site')
   expect(await temFoto(page, antes)).toBe(false)
   await ver(page, info, 'o 1o vice assumiu interinamente')
   const interino = await oDoCargo(page, 'PRESIDENTE')
@@ -332,7 +388,7 @@ test('a Presidência não fica vaga: sem quem assume é recusado; o 1º Vice ass
   await sair(page)
   await entrarOuvindo(page, 'cargo_presidente')
   for (const [tabela, acao, id] of [
-    ['mandatos', 'ENCERRADO', antes.id_mandato],
+    ['mandatos', 'ENCERRADO', antes.id_mandato], // só depois da confirmação da segunda pessoa
     ['mandatos', 'CREATE', interino.id_mandato],
     ['mandatos', 'ENCERRADO', interino.id_mandato],
     ['mandatos', 'CREATE', depois.id_mandato],

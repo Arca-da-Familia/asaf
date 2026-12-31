@@ -7,7 +7,8 @@ from app.models.associados import Associado
 from app.models.core import NivelAcesso, Usuario
 from app.models.pessoas import Pessoa
 from app.security import criar_access_token, hash_senha
-from tests.apoio_mandatos import cabecalho_de_quem_registra, liberar_cargo
+from app.services.fuso import hoje_em_belem
+from tests.apoio_mandatos import cabecalho_de_quem_registra, confirmar_a_troca, dar_posse_direto, liberar_cargo, nova_pessoa, segunda_pessoa
 
 _ISO = "%Y-%m-%dT%H:%M:%S"
 
@@ -217,19 +218,25 @@ def test_deliberacao_eleicao_concluida_cria_mandatos(client, auth_headers, db):
         json={"tipo": "Eleição", "texto": "Eleição da Diretoria Executiva para o quadriênio."},
     ).json()["id_deliberacao"]
 
+    dar_posse_direto(db, nova_pessoa(db)[0].id_associado, "PRESIDENTE")  # já houve um: a posse do próximo pede a segunda pessoa
     liberar_cargo(client, auth_headers, "DIRETORIA_EXECUTIVA", "PRESIDENTE")  # a posse só vale com o cargo livre (um titular, Art. 19)
+    liberar_cargo(client, auth_headers, "DIRETORIA_EXECUTIVA", "TESOUREIRO")
+    segunda, tesoureiro = segunda_pessoa(db), nova_pessoa(db)[0]
     r = client.post(
         f"/api/deliberacoes/{id_deliberacao}/concluir", headers=cabecalho_de_quem_registra(db),  # v9.6t: a eleição dá posse
         json={
             "observacao": "Chapa única eleita por aclamação.",
             "mandatos_criar": [{
                 "id_associado": eleito.id_associado, "orgao_codigo": "DIRETORIA_EXECUTIVA", "cargo_codigo": "PRESIDENTE",
-                "data_inicio": str(datetime.utcnow().date()), "ato_origem": f"Deliberação #{id_deliberacao}",
+                "data_inicio": str(hoje_em_belem()), "ato_origem": f"Deliberação #{id_deliberacao}",
+            }, {
+                "id_associado": tesoureiro.id_associado, "orgao_codigo": "DIRETORIA_EXECUTIVA", "cargo_codigo": "TESOUREIRO", "data_inicio": str(hoje_em_belem()),
             }],
         },
     )
     assert r.status_code == 200, r.text
-    assert len(r.json()["mandatos_criados"]) == 1
+    assert len(r.json()["mandatos_criados"]) == 1 and "espera a confirmação" in r.json()["pendencia"], "o Tesoureiro entra; o Presidente espera"
+    assert confirmar_a_troca(client, segunda, r).status_code == 200
 
     mandatos = client.get(f"/api/mandatos/?id_associado={eleito.id_associado}", headers=auth_headers).json()
     assert any(m["cargo_codigo"] == "PRESIDENTE" for m in mandatos)

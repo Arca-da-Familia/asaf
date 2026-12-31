@@ -6,6 +6,7 @@ import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { ErroCampo, FormShell } from '@/components/forms/FormShell'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { FotoDaDiretoria } from '@/components/mandatos/FotoDaDiretoria'
+import { TrocaDoPresidente } from '@/components/mandatos/TrocaDoPresidente'
 import { Button } from '@/components/ui/button'
 import {
   criarMandato,
@@ -139,6 +140,9 @@ function ConfirmarQuePassaAdiante({
   )
 }
 
+const TROCA_PEDIDA =
+  'Pedido de troca do Presidente feito. Ele está no alto desta tela e só vale depois que outra pessoa da Diretoria confirmar.'
+
 function BlocoEncerrarMandato({
   mandato: aEncerrar,
   mandatos,
@@ -164,6 +168,7 @@ function BlocoEncerrarMandato({
       encerrarMandato(aEncerrar.id_mandato, v),
     onSuccess: (mandato) => {
       queryClient.invalidateQueries({ queryKey: ['mandatos'] })
+      queryClient.invalidateQueries({ queryKey: ['troca-do-presidente'] })
       queryClient.invalidateQueries({ queryKey: ['mandatos-vencendo'] })
       // o bloco fecha ao encerrar, então o aviso da vacância (Art. 26) sobe para a tela em vez de morrer junto com ele
       onEncerrado(mandato)
@@ -205,7 +210,8 @@ function BlocoEncerrarMandato({
           {daPresidencia(aEncerrar) && (
             <div className="grid gap-2 sm:grid-cols-2">
               <p className="text-sm sm:col-span-2">
-                A Presidência não fica vaga: informe quem assume no mesmo ato.
+                A Presidência não fica vaga: informe quem assume no mesmo ato. A
+                troca só vale depois que outra pessoa da Diretoria confirmar.
               </p>
               <div>
                 <select
@@ -270,7 +276,11 @@ function BlocoEncerrarMandato({
           </p>
           <div className="flex gap-2">
             <Button type="submit" size="sm" disabled={encerrar.isPending}>
-              {encerrar.isPending ? 'Encerrando…' : 'Confirmar encerramento'}
+              {encerrar.isPending
+                ? 'Enviando…'
+                : daPresidencia(aEncerrar)
+                  ? 'Pedir a troca'
+                  : 'Confirmar encerramento'}
             </Button>
             <Button
               type="button"
@@ -291,9 +301,8 @@ function BlocoMandatos({ daGovernanca }: { daGovernanca: boolean }) {
   const [apenasVigentes, setApenasVigentes] = useState(true)
   const [idParaEncerrar, setIdParaEncerrar] = useState<number | null>(null)
   const [mostrarNovo, setMostrarNovo] = useState(false)
-  const [avisoDaVacancia, setAvisoDaVacancia] = useState<string | null>(null)
+  const [aviso, setAviso] = useState<string | null>(null)
   const [avisoDaFoto, setAvisoDaFoto] = useState(false)
-  const [quemAssumiu, setQuemAssumiu] = useState<Mandato | null>(null)
   const [aConfirmar, setAConfirmar] = useState<{
     dados: DadosDoMandato
     responder: (registrar: boolean) => void
@@ -343,8 +352,10 @@ function BlocoMandatos({ daGovernanca }: { daGovernanca: boolean }) {
         data_fim_previsto: v.data_fim_previsto || undefined,
         ato_origem: v.ato_origem || undefined,
       }),
-    onSuccess: () => {
+    onSuccess: (resposta) => {
+      setAviso('troca_pedida' in resposta ? TROCA_PEDIDA : null)
       queryClient.invalidateQueries({ queryKey: ['mandatos'] })
+      queryClient.invalidateQueries({ queryKey: ['troca-do-presidente'] })
       queryClient.invalidateQueries({ queryKey: ['me'] }) // v9.6t: na primeira carga, a posse do Presidente ou do Secretário tira de quem carrega
       setMostrarNovo(false)
     },
@@ -514,24 +525,12 @@ function BlocoMandatos({ daGovernanca }: { daGovernanca: boolean }) {
         />
       )}
 
-      {quemAssumiu && (
-        <p
-          role="status"
-          className="mb-3 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm"
-        >
-          {nomesPorId.get(quemAssumiu.id_associado) ??
-            `Associado #${quemAssumiu.id_associado}`}{' '}
-          assumiu a Presidência, com mandato até{' '}
-          {formatarDia(quemAssumiu.data_fim_previsto)}.
-        </p>
-      )}
-
-      {avisoDaVacancia && (
+      {aviso && (
         <p
           role="status"
           className="mb-3 rounded-md border border-amber-600/30 bg-amber-600/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-400"
         >
-          Vaga aberta: {avisoDaVacancia}
+          {aviso}
         </p>
       )}
 
@@ -604,8 +603,12 @@ function BlocoMandatos({ daGovernanca }: { daGovernanca: boolean }) {
                 associados={associados ?? []}
                 onFechar={() => setIdParaEncerrar(null)}
                 onEncerrado={(resposta) => {
-                  setQuemAssumiu(resposta.quem_assumiu ?? null)
-                  setAvisoDaVacancia(resposta.pendencia ?? null)
+                  if ('troca_pedida' in resposta) return setAviso(TROCA_PEDIDA)
+                  setAviso(
+                    resposta.pendencia
+                      ? `Vaga aberta: ${resposta.pendencia}`
+                      : null,
+                  )
                   setAvisoDaFoto(resposta.foto_apagada === true)
                 }}
               />
@@ -853,6 +856,7 @@ export function MandatosPage() {
         ]}
       />
       {/* v9.6t: o 2º Secretário no lugar do 1º registra mandatos sem ter o resto da Governança */}
+      <TrocaDoPresidente />
       {daGovernanca && <BlocoMandatosVencendo />}
       <BlocoMandatos daGovernanca={daGovernanca} />
       {daGovernanca && <BlocoConflitoInteresse />}

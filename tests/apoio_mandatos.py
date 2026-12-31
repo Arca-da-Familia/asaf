@@ -12,7 +12,7 @@ import pyotp
 
 from app.models.associados import Associado
 from app.models.core import NivelAcesso, Usuario
-from app.models.mandatos import Mandato
+from app.models.mandatos import AGUARDANDO, CANCELADA, Mandato, TrocaDaPresidencia
 from app.models.pessoas import Pessoa
 from app.security import criar_access_token, hash_senha
 from app.services.fuso import hoje_em_belem
@@ -39,7 +39,8 @@ def liberar_cargo(client, auth_headers, orgao_codigo, cargo_codigo):
 
 
 def ninguem_em_exercicio(db) -> None:
-    """Nenhum cargo ocupado agora, nem posse marcada para depois."""
+    """Nenhum cargo ocupado agora, nem posse marcada para depois, nem troca do Presidente à espera."""
+    db.query(TrocaDaPresidencia).filter(TrocaDaPresidencia.situacao == AGUARDANDO).update({"situacao": CANCELADA})
     _encerrar(db, lambda _m: True)
     agora = datetime.utcnow()
     db.query(Mandato).filter(Mandato.data_inicio > agora, Mandato.data_fim_efetivo.is_(None)).update({"data_fim_efetivo": agora})
@@ -98,6 +99,21 @@ def dar_posse_direto(db, id_associado, cargo, orgao=None, inicio=None, fim=None)
     db.commit()
     com_segundo_passo(db, id_associado)
     return mandato.id_mandato
+
+
+def segunda_pessoa(db) -> dict:
+    """O login de quem confirma a troca do Presidente (resposta do Presidente, 30/12/2026): outra pessoa da Diretoria, aqui o 2º Tesoureiro."""
+    _encerrar(db, lambda m: (m.orgao_codigo, m.cargo_codigo) == (DIRETORIA, "VICE_TESOUREIRO"))
+    associado, cabecalho = nova_pessoa(db, nome="Segunda Pessoa")
+    dar_posse_direto(db, associado.id_associado, "VICE_TESOUREIRO")
+    return cabecalho
+
+
+def confirmar_a_troca(client, cabecalho, pedido=None):
+    """A troca do Presidente que está à espera (a de `pedido`, se vier a resposta dele), confirmada por quem tem este login."""
+    assert pedido is None or pedido.status_code == 200, pedido.text
+    troca = client.get("/api/mandatos/troca-da-presidencia", headers=cabecalho).json()["troca"]
+    return client.post(f"/api/mandatos/troca-da-presidencia/{troca['id_troca']}/confirmar", headers=cabecalho, json={"senha": "SenhaForte123456"})
 
 
 def cabecalho_de_quem_registra(db, cargo_em_teste="") -> dict:

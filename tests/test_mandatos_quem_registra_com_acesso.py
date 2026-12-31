@@ -7,7 +7,7 @@ import pytest
 from app.models.associados import Associado
 from app.models.core import Usuario
 from app.models.mandatos import Mandato
-from tests.apoio_mandatos import DIRETORIA, dar_posse_direto, nova_pessoa
+from tests.apoio_mandatos import confirmar_a_troca, dar_posse_direto, nova_pessoa
 from tests.test_cargos_v96t import HOJE, _concluir, _eleicao, _encerrar, _encerrar_direto, _registrar, _vigentes, cargos, sem_cargos  # noqa: F401
 
 SEM_ACESSO = "não tem acesso ao sistema"
@@ -126,9 +126,12 @@ def test_a_eleicao_na_ata_segue_a_mesma_regra_e_olha_a_chapa_inteira(client, aut
     _recusou(_concluir(client, cabecalho, id_deliberacao, (secretario, "SECRETARIO"), (presidente, "PRESIDENTE")), db, quantos)
     db.get(Usuario, presidente.id_usuario).ativo = True
     db.commit()
-    r = _concluir(client, cabecalho, id_deliberacao, (secretario, "SECRETARIO"), (presidente, "PRESIDENTE"))
+    # o Presidente só entra quando a segunda pessoa confirma: até lá, quem registra é o 1º Secretário novo, e é ele quem precisa conseguir entrar
+    _recusou(_concluir(client, cabecalho, id_deliberacao, (secretario, "SECRETARIO"), (presidente, "PRESIDENTE")), db, quantos)
+    r = _concluir(client, cabecalho, id_deliberacao, (nova_pessoa(db)[0], "SECRETARIO"), (presidente, "PRESIDENTE"))
     assert r.status_code == 200 and r.json()["status_execucao"] == "Concluída", r.text
-    assert db.query(Mandato).filter(Mandato.orgao_codigo == DIRETORIA, Mandato.id_mandato.in_(r.json()["mandatos_criados"])).count() == 2
+    assert len(r.json()["mandatos_criados"]) == 1 and confirmar_a_troca(client, cargos["TESOUREIRO"][1]).status_code == 200
+    assert [m.id_associado for m in _vigentes(db, "PRESIDENTE")] == [presidente.id_associado]
 
 
 def test_na_ata_com_o_proprio_mandato_na_chapa_a_trava_vale_para_os_outros(client, auth_headers, db, cargos):  # noqa: F811

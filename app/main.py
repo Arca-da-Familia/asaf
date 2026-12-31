@@ -14,7 +14,7 @@ from app.database import preparar_banco, seed_catalogos, seed_niveis_e_permissoe
 from app.services import armazenamento
 from app.routers import graficos_associados
 from app.routers import credencial
-from app.routers import atendimento, notificacoes_painel, instituicao, publico, arquivos, auth, core, associados, financeiro, governanca, projetos, filiacao, importacao, situacao, voluntariado, qualidade_cadastro, estatuto, mandatos, sessao_assembleia, votacao, ata, conselho_fiscal, disciplina, dissolucao, calendario, chamada, compras, doacoes, doacao_online, visitante, orcamento, relatorios, antifraude, motores, beneficiarios, espacos, eventos, portaria, certificados, pesquisa_satisfacao, documentos, parcerias, comunicacao, preferencias_de_comunicacao, esqueci_a_senha, privacidade, cpf, saude
+from app.routers import atendimento, notificacoes_painel, instituicao, publico, arquivos, auth, core, associados, financeiro, governanca, projetos, filiacao, importacao, situacao, voluntariado, qualidade_cadastro, estatuto, mandatos, sessao_assembleia, votacao, ata, conselho_fiscal, disciplina, dissolucao, calendario, chamada, compras, doacoes, doacao_online, visitante, orcamento, relatorios, antifraude, motores, beneficiarios, espacos, eventos, portaria, certificados, pesquisa_satisfacao, documentos, parcerias, comunicacao, preferencias_de_comunicacao, esqueci_a_senha, privacidade, cpf, saude, troca_da_presidencia
 from app import recusas
 from app.security import decodificar_access_token_silencioso
 
@@ -192,6 +192,7 @@ app.include_router(voluntariado.router)
 app.include_router(qualidade_cadastro.router)
 app.include_router(estatuto.router)
 app.include_router(mandatos.router)
+app.include_router(troca_da_presidencia.router)
 app.include_router(sessao_assembleia.router)
 app.include_router(votacao.router)
 app.include_router(ata.router)
