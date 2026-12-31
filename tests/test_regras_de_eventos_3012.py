@@ -69,3 +69,36 @@ def test_45_a_inscricao_pelo_site_nao_se_mistura_com_a_do_painel(client, auth_he
     pelo_site = _inscrever(client, id_evento, cpf=cpf, id_sessao=id_sessao)
     assert pelo_site.status_code == 200 and float(pelo_site.json()["valor_cobrado"]) == 80
     assert len(_pendentes(db, titulo)) == 2
+
+
+# ------------------------------------------------------------------ 46: evento remarcado devolve tudo a quem não puder ir
+def _so_devolve_metade_fora_do_prazo(client, auth_headers, id_evento):
+    r = client.put(f"/api/eventos/{id_evento}/reembolso-config", json={"prazo_cancelamento_horas": 90 * 24, "percentual_reembolso_cancelamento": 50}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+
+
+def _remarcar(client, auth_headers, id_evento, dias=40):
+    nova = (datetime.utcnow() + timedelta(days=dias)).strftime(_ISO)
+    r = client.post(f"/api/eventos/{id_evento}/status", json={"status": "Programado", "motivo": "Mudou o salão", "nova_data_hora_inicio": nova}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+
+
+def test_46_quem_ja_estava_inscrito_e_nao_pode_na_nova_data_recebe_tudo(client, auth_headers, db, monkeypatch):
+    from app.services import notificacoes
+
+    enviados = []
+    monkeypatch.setattr(notificacoes, "enviar_email", lambda destinatario, assunto, corpo_texto, cabecalhos=None: enviados.append((assunto, corpo_texto)))
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    _so_devolve_metade_fora_do_prazo(client, auth_headers, id_evento)
+    antes_da_mudanca = _insc(db, _inscrever(client, id_evento).json()["id_inscricao"])
+    _baixar(client, auth_headers, antes_da_mudanca.id_titulo, 100, caixa)
+    _remarcar(client, auth_headers, id_evento)
+    (aviso,) = [corpo for assunto, corpo in enviados if assunto.startswith("Evento remarcado")]
+    assert "valor inteiro" in aviso
+    ja_sabia = _insc(db, _inscrever(client, id_evento).json()["id_inscricao"])  # inscreveu-se depois, sabendo da data nova
+    _baixar(client, auth_headers, ja_sabia.id_titulo, 100, caixa)
+
+    for inscricao, devolvido in ((antes_da_mudanca, 100), (ja_sabia, 50)):
+        r = _cancelar_pelo_link(client, inscricao.token)
+        assert r.status_code == 200 and float(r.json()["reembolso"]["valor"]) == devolvido, r.text

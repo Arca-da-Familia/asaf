@@ -166,6 +166,8 @@ def _texto_do_aviso(
             com_link="Se você não puder ir na nova data, cancele pelo link do e-mail de confirmação da inscrição.",
             sem_link="Se você não puder ir na nova data, avise a secretaria da ASAF.",
         )
+        if evento.valor_base is not None:
+            desistencia += "\nSe você já pagou e avisar antes do evento, a ASAF devolve o valor inteiro."
         return (
             f"Evento remarcado - {evento.titulo}",
             f"Aviso importante sobre o evento \"{evento.titulo}\":\n\nO evento foi REMARCADO para {_formatar(evento.data_hora_inicio)} (a data anterior era {_formatar(inicio_anterior)}).{linha_do_motivo}\n\n"
