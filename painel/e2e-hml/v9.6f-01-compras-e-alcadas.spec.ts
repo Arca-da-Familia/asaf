@@ -29,7 +29,7 @@ import {
 //     anteriores e "Arquivadas";
 //  2. no celular: a faixa de alçada (criar, editar tocando no cartão, inativar, reativar);
 //  3. no celular: pedir, assinar até aprovar, a recusa de quem pediu e de quem já assinou, reprovar, e o quadro inteiro com os filtros;
-//  4. no celular: a delegação com o último dia HOJE vale até o fim do dia no relógio de Belém.
+//  4. no celular: a delegação com o último dia HOJE vale até o fim do dia no relógio de Belém, mas não para a compra que quem delegou pediu.
 // Em cada história, a Auditoria mostra quem fez o quê (aberta no computador, pela Presidente do cargo).
 //
 // O que o roteiro sabe do ambiente (scripts/popular_homologacao.py): quem assina é o CARGO em mandato vigente. A Marta (nível Presidente, sem mandato) só
@@ -907,7 +907,11 @@ test.describe('no celular', () => {
     test.setTimeout(600_000)
     const vigia = vigiar(page)
     const toner = descricaoDe('delegação', 'toner')
+    const cabo = descricaoDe('delegação', 'cabo')
+    const pasta = descricaoDe('delegação', 'pasta')
     let idToner = 0
+    let idPasta = 0
+    let idCabo = 0
     let idDelegacao = 0
     let jaDelegada = false
 
@@ -915,12 +919,19 @@ test.describe('no celular', () => {
       await arrumar(page, { pedidos: false })
       await criarFaixa(page, {
         minimo: '80',
-        maximo: '89,99',
+        maximo: '84,99',
         cargos: ['1º Tesoureiro'],
+      })
+      // a faixa de um cargo que ninguém delega à Gisele: a recusa de quem não pode assinar se confere em toda rodada
+      await criarFaixa(page, {
+        minimo: '85',
+        maximo: '89,99',
+        cargos: ['1º Secretário'],
       })
       await abrirCompras(page)
       idToner = await pedirCompra(page, toner, '81.81')
-      // outra rodada no mesmo dia já deixou a delegação valendo: aí a recusa de antes não tem como acontecer
+      idPasta = await pedirCompra(page, pasta, '86.86')
+      // outra rodada no mesmo dia já deixou a delegação do Tesoureiro valendo: aí, antes dela, só a outra faixa recusa
       const autorizacao = await autorizacaoDaSessao(page, '/financeiro/compras')
       jaDelegada = (
         await ler<Delegacao[]>(page, autorizacao, '/api/delegacoes-aprovacao/')
@@ -932,14 +943,15 @@ test.describe('no celular', () => {
       )
     })
 
-    if (jaDelegada)
-      info.annotations.push({
-        type: 'não conferido',
-        description:
-          'a recusa ANTES da delegação: outra rodada de hoje já deixou a Gisele com a delegação do Tesoureiro',
-      })
-    else
-      await como(page, 'vice_tesoureiro', async () => {
+    await como(page, 'vice_tesoureiro', async () => {
+      await recusado(
+        page,
+        idPasta,
+        pasta,
+        403,
+        'Aprovador não tem o cargo exigido para esta alçada (1º Secretário).',
+      )
+      if (!jaDelegada)
         await recusado(
           page,
           idToner,
@@ -947,8 +959,8 @@ test.describe('no celular', () => {
           403,
           'Aprovador não tem o cargo exigido para esta alçada (1º Tesoureiro).',
         )
-        await verNoCelular(page, info, 'sem a delegacao, nao assina')
-      })
+      await verNoCelular(page, info, 'sem o cargo nem a delegacao, nao assina')
+    })
 
     await como(page, 'tesoureiro', async () => {
       await abrirAlcadas(page)
@@ -987,10 +999,23 @@ test.describe('no celular', () => {
         await ler<Delegacao[]>(page, autorizacao, '/api/delegacoes-aprovacao/')
       ).find((d) => d.id_delegacao === idDelegacao)
       expect(registrada?.data_fim).toMatch(new RegExp(`^${amanha}T02:59:59`))
+
+      await abrirCompras(page)
+      idCabo = await pedirCompra(page, cabo, '82.82')
     })
 
     await como(page, 'vice_tesoureiro', async () => {
+      // a delegação não serve para a compra que o próprio Tesoureiro pediu
+      await recusado(
+        page,
+        idCabo,
+        cabo,
+        403,
+        'Quem lhe delegou a aprovação foi quem pediu esta compra, e quem pede não aprova, nem por delegação.',
+      )
+      await verNoCelular(page, info, 'a delegacao nao serve para o pedido dele')
       await abrirCompras(page)
+      await expect(pedidoDe(page, cabo)).toHaveCount(0)
       const cartao = pedidoDe(page, toner)
       await expect(cartao).toBeVisible()
       await verNoCelular(page, info, 'a delegada pode assinar')

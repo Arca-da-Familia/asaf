@@ -384,7 +384,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'A régua mostra as faixas que valem hoje, do menor valor para o maior, e avisa quando um valor fica sem quem aprove.',
       'Para criar uma faixa, clique em "Nova alçada", informe os valores, marque os cargos que podem aprovar e, se for o caso, a dupla assinatura.',
       '"Editar" muda a faixa (no celular, toque no cartão) e também é onde ela pode ser inativada; a inativada fica em "Faixas inativas", de onde pode ser reativada.',
-      'Em "Delegações temporárias", registre quem aprova no lugar de quem, até quando e por quê.',
+      'Em "Delegações temporárias", registre quem aprova no lugar de quem, até quando e por quê: vale até o fim do último dia. Ela não serve para a compra que quem delegou pediu, e, na dupla assinatura, quem delega e quem recebe contam como uma pessoa só.',
     ],
   },
   '/financeiro/planos-contribuicao': {
