@@ -243,3 +243,21 @@ def test_50_o_certificado_so_sai_depois_de_pagar(client, auth_headers, db):
     assert certificado().status_code == 400, "negociada não é paga"
     _baixar(client, auth_headers, parcela, 100, caixa)
     assert certificado().status_code == 200
+
+
+# ------------------------------------------------------------------ 51: quem cuida do evento não dá isenção a si mesmo
+def test_51_ninguem_da_isencao_a_si_mesmo(client, auth_headers, db):
+    from tests.apoio_mandatos import nova_pessoa
+
+    receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    quem_cuida, cabecalho = nova_pessoa(db, nome="Organizadora", nivel="Presidente")
+    outra, _cab = nova_pessoa(db, nome="Participante", com_login=False)
+
+    def isentar(id_pessoa):
+        return client.post(f"/api/eventos/{id_evento}/isencoes", json={"id_pessoa": id_pessoa, "percentual_isencao": 100, "motivo": "OUTRO"}, headers=cabecalho)
+
+    recusa = isentar(quem_cuida.id_pessoa)
+    assert recusa.status_code == 403 and "a si mesmo" in recusa.json()["detail"], recusa.text
+    assert client.get(f"/api/eventos/{id_evento}/isencoes", headers=auth_headers).json() == []
+    assert isentar(outra.id_pessoa).status_code == 200
