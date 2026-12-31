@@ -23,6 +23,7 @@ import pytest
 from app.models.associados import Associado
 from app.models.compras import DelegacaoAprovacao, SolicitacaoCompra
 from app.services import compras as compras_service
+from tests.apoio_mandatos import liberar_cargo
 from tests.test_compras import _criar_alcada, _criar_conta, _criar_fornecedor, _criar_solicitacao, _criar_usuario_com_mandato
 from tests.test_documentos_institucionais import _usuario
 
@@ -32,7 +33,7 @@ CHAVES_DE_ANTES = {
     "id_usuario_solicitante", "motivo_reprovacao", "id_titulo_gerado", "data_solicitacao",
 }
 CHAVES_NOVAS = {
-    "nome_solicitante", "fornecedor", "etapa", "aprovacoes", "exigidas", "alcada", "posso_aprovar", "faltam_cotacoes", "cotacoes", "titulo",
+    "nome_solicitante", "cargo_solicitante", "fornecedor", "etapa", "aprovacoes", "exigidas", "alcada", "posso_aprovar", "faltam_cotacoes", "cotacoes", "titulo",
 }
 
 
@@ -86,7 +87,7 @@ def _nome(db, id_associado: int) -> str:
 
 
 def test_sem_os_parametros_novos_vem_a_lista_de_sempre_com_os_campos_novos(client, auth_headers):
-    conta = _criar_conta(client, auth_headers, f"4.1.6{uuid.uuid4().int % 1000:03d}", "Despesa")
+    conta = _criar_conta(client, auth_headers, f"4.1.6.{uuid.uuid4().hex[:8]}", "Despesa")
     marca = _marca()
     id_pedido = _pedido(client, auth_headers, conta, marca, 716)
 
@@ -106,7 +107,7 @@ def test_sem_os_parametros_novos_vem_a_lista_de_sempre_com_os_campos_novos(clien
 
 
 def test_o_mes_e_o_de_belem_e_os_de_meses_anteriores_que_ainda_esperam_vem_a_parte(client, auth_headers, db):
-    conta = _criar_conta(client, auth_headers, f"4.1.6{uuid.uuid4().int % 1000:03d}", "Despesa")
+    conta = _criar_conta(client, auth_headers, f"4.1.6.{uuid.uuid4().hex[:8]}", "Despesa")
     marca = _marca()
     em_marco = _pedido(client, auth_headers, conta, marca, 717)
     fim_de_marco = _pedido(client, auth_headers, conta, marca, 717)
@@ -143,7 +144,7 @@ def test_o_mes_e_o_de_belem_e_os_de_meses_anteriores_que_ainda_esperam_vem_a_par
 
 
 def test_os_filtros_quem_pediu_faixa_de_valor_e_busca(client, auth_headers, db):
-    conta = _criar_conta(client, auth_headers, f"4.1.6{uuid.uuid4().int % 1000:03d}", "Despesa")
+    conta = _criar_conta(client, auth_headers, f"4.1.6.{uuid.uuid4().hex[:8]}", "Despesa")
     fornecedor = _criar_fornecedor(client, auth_headers, f"96{uuid.uuid4().int % 100:02d}")
     marca = _marca()
     id_associado, headers_quem_pede = _criar_usuario_com_mandato(client, auth_headers, "VICE_TESOUREIRO")
@@ -174,7 +175,7 @@ def test_os_filtros_quem_pediu_faixa_de_valor_e_busca(client, auth_headers, db):
 
 
 def test_exigidas_quem_ja_assinou_e_posso_aprovar_vem_do_servidor(client, auth_headers, db):
-    conta = _criar_conta(client, auth_headers, f"4.1.6{uuid.uuid4().int % 1000:03d}", "Despesa")
+    conta = _criar_conta(client, auth_headers, f"4.1.6.{uuid.uuid4().hex[:8]}", "Despesa")
     marca = _marca()
     # faixa só deste teste, com dupla assinatura (1º Tesoureiro e Presidente)
     _criar_alcada(client, auth_headers, ["TESOUREIRO", "PRESIDENTE"], valor_minimo=711, valor_maximo=714, dupla=True)
@@ -212,6 +213,19 @@ def test_exigidas_quem_ja_assinou_e_posso_aprovar_vem_do_servidor(client, auth_h
     assert depois["posso_aprovar"] is False
     assert [a["nome"] for a in depois["aprovacoes"]] == [_nome(db, id_tesoureiro)]
     assert depois["aprovacoes"][0]["data"] and depois["aprovacoes"][0]["por_delegacao"] is False
+    de_hoje = _pedido(client, tesoureiro, conta, marca, 714)
+
+    def cargo_de_quem_pediu(id_pedido):
+        return next(i for i in _lista(client, presidente, busca=marca) if i["id_solicitacao"] == id_pedido)["cargo_solicitante"]
+
+    # nome E cargo, de quem assinou e de quem pediu; quem não tem mandato aparece só com o nome
+    assert depois["aprovacoes"][0]["cargo"] == "1º Tesoureiro" and depois["cargo_solicitante"] is None
+    assert cargo_de_quem_pediu(de_hoje) == "1º Tesoureiro"
+    # o cargo é o do dia da assinatura: o mandato que termina depois não o apaga
+    liberar_cargo(client, auth_headers, "DIRETORIA_EXECUTIVA", "TESOUREIRO")
+    encerrado = item(presidente, pedido)
+    assert encerrado["aprovacoes"][0]["cargo"] == "1º Tesoureiro"
+    assert cargo_de_quem_pediu(de_hoje) == "1º Tesoureiro"
     assert item(presidente, pedido)["posso_aprovar"] is True
 
     r = client.post(f"{ROTA}{pedido}/aprovar", headers=presidente)
@@ -227,7 +241,7 @@ def test_exigidas_quem_ja_assinou_e_posso_aprovar_vem_do_servidor(client, auth_h
 
 
 def test_so_a_minha_assinatura_e_exatamente_o_que_o_numero_do_menu_conta(client, auth_headers, db):
-    conta = _criar_conta(client, auth_headers, f"4.1.6{uuid.uuid4().int % 1000:03d}", "Despesa")
+    conta = _criar_conta(client, auth_headers, f"4.1.6.{uuid.uuid4().hex[:8]}", "Despesa")
     marca = _marca()
     _criar_alcada(client, auth_headers, ["TESOUREIRO"], valor_minimo=741, valor_maximo=744)
     id_tesoureiro, tesoureiro = _criar_usuario_com_mandato(client, auth_headers, "TESOUREIRO")
@@ -259,7 +273,7 @@ def test_so_a_minha_assinatura_e_exatamente_o_que_o_numero_do_menu_conta(client,
 
 def test_so_a_minha_assinatura_nem_le_o_que_ja_foi_decidido_ou_que_a_pessoa_pediu(client, auth_headers, db, monkeypatch):
     """O celular abre nesta lista: ela não pode ficar mais pesada a cada compra decidida."""
-    conta = _criar_conta(client, auth_headers, f"4.1.6{uuid.uuid4().int % 1000:03d}", "Despesa")
+    conta = _criar_conta(client, auth_headers, f"4.1.6.{uuid.uuid4().hex[:8]}", "Despesa")
     marca = _marca()
     _criar_alcada(client, auth_headers, ["TESOUREIRO"], valor_minimo=761, valor_maximo=764)
     _, tesoureiro = _criar_usuario_com_mandato(client, auth_headers, "TESOUREIRO")
@@ -274,7 +288,7 @@ def test_so_a_minha_assinatura_nem_le_o_que_ja_foi_decidido_ou_que_a_pessoa_pedi
 
 
 def test_a_delegacao_so_vale_dentro_do_periodo(client, auth_headers, db):
-    conta = _criar_conta(client, auth_headers, f"4.1.6{uuid.uuid4().int % 1000:03d}", "Despesa")
+    conta = _criar_conta(client, auth_headers, f"4.1.6.{uuid.uuid4().hex[:8]}", "Despesa")
     marca = _marca()
     _criar_alcada(client, auth_headers, ["TESOUREIRO"], valor_minimo=721, valor_maximo=724)
     id_tesoureiro, tesoureiro = _criar_usuario_com_mandato(client, auth_headers, "TESOUREIRO")
@@ -310,7 +324,7 @@ def test_a_delegacao_so_vale_dentro_do_periodo(client, auth_headers, db):
 
 
 def test_a_assinatura_por_delegacao_aparece_marcada(client, auth_headers, db):
-    conta = _criar_conta(client, auth_headers, f"4.1.6{uuid.uuid4().int % 1000:03d}", "Despesa")
+    conta = _criar_conta(client, auth_headers, f"4.1.6.{uuid.uuid4().hex[:8]}", "Despesa")
     marca = _marca()
     _criar_alcada(client, auth_headers, ["TESOUREIRO"], valor_minimo=751, valor_maximo=754)
     id_tesoureiro, tesoureiro = _criar_usuario_com_mandato(client, auth_headers, "TESOUREIRO")
@@ -325,11 +339,11 @@ def test_a_assinatura_por_delegacao_aparece_marcada(client, auth_headers, db):
     assert r.status_code == 200, r.text
     _mudar_data(db, pedido, datetime(2072, 10, 10, 12, 0))
     item = _quadro(client, auth_headers, mes="2072-10", busca=marca)["itens"][0]
-    assert item["aprovacoes"] == [{"nome": _nome(db, id_vice), "data": item["aprovacoes"][0]["data"], "por_delegacao": True}]
+    assert item["aprovacoes"] == [{"nome": _nome(db, id_vice), "cargo": "2º Tesoureiro", "data": item["aprovacoes"][0]["data"], "por_delegacao": True}]
 
 
 def test_aprovada_e_depois_a_faixa_inativada_continua_com_as_assinaturas_que_teve(client, auth_headers, db):
-    conta = _criar_conta(client, auth_headers, f"4.1.6{uuid.uuid4().int % 1000:03d}", "Despesa")
+    conta = _criar_conta(client, auth_headers, f"4.1.6.{uuid.uuid4().hex[:8]}", "Despesa")
     marca = _marca()
     id_faixa = _criar_alcada(client, auth_headers, ["TESOUREIRO"], valor_minimo=731, valor_maximo=734)
     _, tesoureiro = _criar_usuario_com_mandato(client, auth_headers, "TESOUREIRO")
@@ -347,7 +361,7 @@ def test_aprovada_e_depois_a_faixa_inativada_continua_com_as_assinaturas_que_tev
 
 
 def test_sem_faixa_para_o_valor_ninguem_pode_aprovar(client, auth_headers, db, monkeypatch):
-    conta = _criar_conta(client, auth_headers, f"4.1.6{uuid.uuid4().int % 1000:03d}", "Despesa")
+    conta = _criar_conta(client, auth_headers, f"4.1.6.{uuid.uuid4().hex[:8]}", "Despesa")
     marca = _marca()
     pedido = _pedido(client, auth_headers, conta, marca, 719)
     _mudar_data(db, pedido, datetime(2072, 12, 10, 12, 0))
@@ -361,7 +375,7 @@ def test_sem_faixa_para_o_valor_ninguem_pode_aprovar(client, auth_headers, db, m
 
 def test_faltam_cotacoes_e_as_cotacoes_vem_com_o_fornecedor(client, auth_headers, db):
     client.put("/api/configuracoes/VALOR_MINIMO_EXIGE_COTACAO", json={"valor": "1000"}, headers=auth_headers)
-    conta = _criar_conta(client, auth_headers, f"4.1.6{uuid.uuid4().int % 1000:03d}", "Despesa")
+    conta = _criar_conta(client, auth_headers, f"4.1.6.{uuid.uuid4().hex[:8]}", "Despesa")
     fornecedor = _criar_fornecedor(client, auth_headers, f"97{uuid.uuid4().int % 100:02d}")
     marca = _marca()
     _criar_alcada(client, auth_headers, ["TESOUREIRO"], valor_minimo=1751, valor_maximo=1759)
@@ -383,7 +397,7 @@ def test_faltam_cotacoes_e_as_cotacoes_vem_com_o_fornecedor(client, auth_headers
 
 
 def test_paga_vem_do_titulo_gerado(client, auth_headers, db, exercicio_financeiro_aberto):
-    conta = _criar_conta(client, auth_headers, f"4.1.6{uuid.uuid4().int % 1000:03d}", "Despesa")
+    conta = _criar_conta(client, auth_headers, f"4.1.6.{uuid.uuid4().hex[:8]}", "Despesa")
     r = client.post("/plano-contas/", json={"codigo_contabil": f"C{uuid.uuid4().hex[:8]}", "descricao_conta": "Caixa do quadro", "tipo": "Ativo"},
                     headers=auth_headers)
     caixa = r.json()["id_conta"]

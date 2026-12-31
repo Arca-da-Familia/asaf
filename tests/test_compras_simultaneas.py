@@ -20,7 +20,7 @@ VOLTAS = 6
 
 @pytest.fixture
 def quem_assina(client, auth_headers):
-    conta = _criar_conta(client, auth_headers, f"4.1.5{uuid.uuid4().int % 10000:04d}", "Despesa")
+    conta = _criar_conta(client, auth_headers, f"4.1.5.{uuid.uuid4().hex[:8]}", "Despesa")
     return conta, _criar_usuario_com_mandato(client, auth_headers, "TESOUREIRO")[1], _criar_usuario_com_mandato(client, auth_headers, "PRESIDENTE")[1]
 
 

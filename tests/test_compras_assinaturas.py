@@ -22,7 +22,7 @@ ROTA = "/api/solicitacoes-compra/"
 
 @pytest.fixture
 def conta(client, auth_headers):
-    return _criar_conta(client, auth_headers, f"4.1.5{uuid.uuid4().int % 10000:04d}", "Despesa")
+    return _criar_conta(client, auth_headers, f"4.1.5.{uuid.uuid4().hex[:8]}", "Despesa")
 
 
 def _delegar(client, headers, de, para):

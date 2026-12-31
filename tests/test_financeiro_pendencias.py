@@ -104,7 +104,8 @@ def test_compras_que_esperam_a_minha_assinatura(client, auth_headers, db, monkey
     assert item["fornecedor"] == "Fornecedor Teste Compras"
     assert item["alcada"]["exigidas"] == 2
     assert item["alcada"]["cargos"] == "Presidente, 1º Tesoureiro"
-    assert [a["nome"] for a in item["assinaturas"]] == [nome_de_a]
+    assert [(a["nome"], a["cargo"]) for a in item["assinaturas"]] == [(nome_de_a, "1º Tesoureiro")]
+    assert itens_b[pedido_de_a]["cargo_solicitante"] == "1º Tesoureiro" and item["cargo_solicitante"] is None
     assert item["faltam_cotacoes"] == 0
     monkeypatch.undo()
 

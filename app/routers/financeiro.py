@@ -1382,6 +1382,9 @@ def pendencias_do_financeiro(db: Session = Depends(get_db), usuario=Depends(_per
     def _nome(id_do_usuario: Optional[int]) -> Optional[str]:
         return (nomes.get(id_do_usuario) or emails.get(id_do_usuario)) if id_do_usuario else None
 
+    cargo = compras_service.leitor_de_cargos(
+        db, [i for p in mostradas for i in (p["id_associado_de_quem_pediu"], *(a.id_associado_creditado for a in p["assinaturas"]))],
+    )
     compras_para_aprovar = {
         "total": len(aguardando),
         "itens": [
@@ -1389,10 +1392,14 @@ def pendencias_do_financeiro(db: Session = Depends(get_db), usuario=Depends(_per
                 "id_solicitacao": p["solicitacao"].id_solicitacao, "descricao": p["solicitacao"].descricao, "valor": p["solicitacao"].valor_estimado,
                 "fornecedor": fornecedores.get(p["solicitacao"].id_fornecedor), "data_solicitacao": p["solicitacao"].data_solicitacao,
                 "solicitante": _nome(p["solicitacao"].id_usuario_solicitante),
+                "cargo_solicitante": cargo(p["id_associado_de_quem_pediu"], p["solicitacao"].data_solicitacao),
                 "alcada": {
                     "valor_minimo": p["alcada"].valor_minimo, "valor_maximo": p["alcada"].valor_maximo, "cargos": p["cargos"], "exigidas": p["exigidas"],
                 },
-                "assinaturas": [{"nome": _nome(a.id_usuario_aprovador), "data": a.data_aprovacao} for a in p["assinaturas"]],
+                "assinaturas": [
+                    {"nome": _nome(a.id_usuario_aprovador), "cargo": cargo(a.id_associado_creditado, a.data_aprovacao), "data": a.data_aprovacao}
+                    for a in p["assinaturas"]
+                ],
                 "faltam_cotacoes": p["faltam_cotacoes"],
             }
             for p in mostradas

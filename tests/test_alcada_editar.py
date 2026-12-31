@@ -62,6 +62,8 @@ def test_a_delegacao_vale_ate_o_fim_do_ultimo_dia_em_belem(client, auth_headers,
     assert r.status_code == 200, r.text
     gravada = db.get(DelegacaoAprovacao, r.json()["id_delegacao"])
     assert dia_local(gravada.data_fim, fuso_da_associacao(db)) == hoje
+    na_lista = next(d for d in client.get("/api/delegacoes-aprovacao/", headers=tesoureiro).json() if d["id_delegacao"] == gravada.id_delegacao)
+    assert (na_lista["cargo_delegante"], na_lista["cargo_delegado"]) == ("1º Tesoureiro", "2º Tesoureiro")
     assert instante_local(gravada.data_fim, fuso_da_associacao(db)).strftime("%H:%M") == "23:59"
 
 

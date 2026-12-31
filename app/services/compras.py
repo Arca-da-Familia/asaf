@@ -8,7 +8,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Optional
+from typing import Callable, Iterable, Optional
 
 from fastapi import HTTPException
 from sqlalchemy import and_, distinct, func, or_
@@ -19,7 +19,7 @@ from app.models.associados import Associado
 from app.models.compras import AlcadaAprovacao, AprovacaoCompra, CotacaoCompra, DelegacaoAprovacao, SolicitacaoCompra
 from app.models.core import Catalogo, OpcaoCatalogo, Usuario
 from app.models.financeiro import CentroDeCusto, Fornecedor, LancamentoContabil, TituloFinanceiro
-from app.models.mandatos import DeclaracaoConflitoInteresse
+from app.models.mandatos import DeclaracaoConflitoInteresse, Mandato
 from app.models.pessoas import Pessoa
 from app.services.calendario import fuso_da_associacao, instante_local
 from app.services.mandatos import mandatos_vigentes_do_associado
@@ -130,6 +130,23 @@ def _lista_dos_cargos(db: Session, codigos: set[str], opcoes: Optional[list[tupl
 def _nomes_dos_cargos(db: Session, codigos: set[str], opcoes: Optional[list[tuple[str, Optional[str]]]] = None) -> str:
     """Os cargos numa frase só ("Presidente, 1º Tesoureiro"), para as recusas e a Visão geral."""
     return ", ".join(_lista_dos_cargos(db, codigos, opcoes))
+
+
+def leitor_de_cargos(
+    db: Session, ids_associados: Iterable[Optional[int]], opcoes: Optional[list[tuple[str, Optional[str]]]] = None,
+) -> Callable[[Optional[int], Optional[datetime]], Optional[str]]:
+    """v9.6f - "nome e cargo" (resposta do Presidente, 30/12/2026): quem pede, assina ou delega aparece com o cargo que tinha NAQUELE dia; o mandato que
+    termina depois não apaga o cargo do que já foi feito. Lê os mandatos de todos de uma vez; sem mandato no dia, não há cargo (None)."""
+    if opcoes is None:
+        opcoes = _opcoes_de_cargo(db)
+    mandatos: dict[int, list[Mandato]] = {}
+    for m in db.query(Mandato).filter(Mandato.id_associado.in_({i for i in ids_associados if i})):
+        mandatos.setdefault(m.id_associado, []).append(m)
+
+    def cargo(id_associado: Optional[int], quando: Optional[datetime]) -> Optional[str]:
+        return _nomes_dos_cargos(db, {m.cargo_codigo for m in mandatos.get(id_associado, []) if m.vigente(quando)}, opcoes) or None
+
+    return cargo
 
 
 _JA_ASSINOU = "Este usuário já aprovou esta solicitação."
@@ -367,6 +384,7 @@ def solicitacoes_que_aguardam_a_assinatura(db: Session, id_usuario: int) -> list
             "cargos": _nomes_dos_cargos(db, set(alcada.cargos_autorizados.split(","))),
             "exigidas": _exigidas(alcada),
             "assinaturas": ja_assinaram.dadas,
+            "id_associado_de_quem_pediu": ja_assinaram.id_associado_de_quem_pediu,
             "faltam_cotacoes": faltam_cotacoes,
         })
     return resultado
@@ -440,6 +458,9 @@ def _montar_pedidos(db: Session, solicitacoes: list[SolicitacaoCompra], id_usuar
     )
     minimo_para_cotar = _valor_minimo_cotacao(db)
     aprovador, ativas, opcoes = ler_aprovador(db, id_usuario), _alcadas_ativas(db), _opcoes_de_cargo(db)
+    cargo = leitor_de_cargos(
+        db, [i for l in assinaturas.values() for i in (l.id_associado_de_quem_pediu, *(a.id_associado_creditado for a in l.dadas))], opcoes,
+    )
 
     pedidos = []
     for s in solicitacoes:
@@ -464,9 +485,14 @@ def _montar_pedidos(db: Session, solicitacoes: list[SolicitacaoCompra], id_usuar
             "id_fornecedor": s.id_fornecedor, "valor_estimado": s.valor_estimado, "id_conta_contabil": s.id_conta_contabil,
             "id_centro_custo": s.id_centro_custo, "status": s.status, "id_usuario_solicitante": s.id_usuario_solicitante,
             "motivo_reprovacao": s.motivo_reprovacao, "id_titulo_gerado": s.id_titulo_gerado, "data_solicitacao": s.data_solicitacao,
-            "nome_solicitante": nomes.get(s.id_usuario_solicitante), "fornecedor": fornecedores.get(s.id_fornecedor), "etapa": etapa,
+            "nome_solicitante": nomes.get(s.id_usuario_solicitante),
+            "cargo_solicitante": cargo(assinaturas[s.id_solicitacao].id_associado_de_quem_pediu, s.data_solicitacao), "fornecedor": fornecedores.get(s.id_fornecedor), "etapa": etapa,
             "aprovacoes": [
-                {"nome": nomes.get(a.id_usuario_aprovador), "data": a.data_aprovacao, "por_delegacao": a.id_delegacao_usada is not None} for a in ja_assinaram
+                {
+                    "nome": nomes.get(a.id_usuario_aprovador), "cargo": cargo(a.id_associado_creditado, a.data_aprovacao), "data": a.data_aprovacao,
+                    "por_delegacao": a.id_delegacao_usada is not None,
+                }
+                for a in ja_assinaram
             ],
             "exigidas": exigidas,
             "alcada": {

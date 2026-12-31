@@ -185,11 +185,13 @@ def listar_delegacoes(db: Session = Depends(get_db), _usuario=Depends(_permissao
     # a lista é para gente ler: o nome de quem delegou e de quem recebeu, não só os números
     ids = {d.id_associado_delegante for d in delegacoes} | {d.id_associado_delegado for d in delegacoes}
     nomes = {a.id_associado: a.nome_completo for a in db.query(Associado).filter(Associado.id_associado.in_(ids)).all()} if ids else {}
+    cargo = compras.leitor_de_cargos(db, ids)
     return [
         {
             "id_delegacao": d.id_delegacao, "id_associado_delegante": d.id_associado_delegante,
-            "nome_delegante": nomes.get(d.id_associado_delegante),
+            "nome_delegante": nomes.get(d.id_associado_delegante), "cargo_delegante": cargo(d.id_associado_delegante, d.data_inicio),
             "id_associado_delegado": d.id_associado_delegado, "nome_delegado": nomes.get(d.id_associado_delegado),
+            "cargo_delegado": cargo(d.id_associado_delegado, d.data_inicio),
             "data_inicio": d.data_inicio, "data_fim": d.data_fim, "motivo": d.motivo,
         }
         for d in delegacoes
