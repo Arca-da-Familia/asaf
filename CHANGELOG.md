@@ -14,10 +14,14 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - O sistema recusa desligar da associação, ou juntar a um cadastro desligado, a única pessoa com acesso que registra mandatos, e diz o que fazer antes.
 - O sino avisa a Diretoria quando um mandato está para acabar (90, 30, 7 e 1 dia antes) e ninguém foi registrado para depois.
 - A troca do Presidente passou a ser feita por duas pessoas: uma registra e outra, da Diretoria, confirma com a senha dela. Até a confirmação, nada muda.
+- Quem confirma a troca tem pelo menos 30 dias no cargo e com acesso ao sistema, e não os recebeu de quem pediu. A tela diz quem pode confirmar, a partir de quando e até que dia; sem confirmação em 30 dias, o pedido vence e o sino avisa.
+- Cada cargo só é registrado no órgão dele: o Presidente, na Diretoria Executiva.
+- Quem tem mandato em vigor só é desligado (ou juntado a um cadastro desligado) depois de deixar o cargo.
 - Em Meu perfil, quem tem cargo na Diretoria ou no Conselho Fiscal ganhou "Meus cargos", onde pode renunciar: escreve o motivo, lê os avisos e confirma com a senha. A Diretoria é avisada no sino.
 - A tela da Ata ganhou a ajuda "Como usar esta tela", que diz quem pode concluir uma eleição.
 - Sem 1º Secretário em exercício, o 2º Secretário faz a ata: abre as assembleias, as atas e as deliberações.
 - Quem erra muitas senhas espera cada vez mais (15 minutos a partir do 5º erro, até 4 horas). A espera é só de onde vieram as tentativas: a pessoa entra normalmente de outro lugar.
+- Acima de 30 senhas erradas na mesma conta em 24 horas, a espera vale também para lugares de onde a pessoa nunca entrou. "Esqueci a minha senha" libera na hora.
 - Cinco códigos errados no segundo passo do login bloqueiam a conta por 15 minutos.
 
 ## Correção do dinheiro e da cobrança, 31/12/2026

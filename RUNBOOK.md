@@ -292,12 +292,25 @@ dia os dois constariam como "Vigente". Se for o caso, peça ajuda técnica antes
 2. outra pessoa da Diretoria Executiva, que não seja quem pediu nem quem vai assumir, entra com o login dela, abre **Meu perfil > Meus cargos** e usa
    **Confirmar a troca** com a senha dela. Só então o mandato antigo termina e o novo começa.
 
+Quem confirma precisa ter **30 dias no cargo e com acesso ao sistema**, contados do dia em que foi registrado, e não pode ter recebido o cargo ou o acesso de
+quem pediu nos 30 dias antes do pedido. A tela mostra quem pode confirmar, a partir de quando e até que dia, e o sino chama a pessoa no dia. **No primeiro mês
+de uso ninguém tem os 30 dias:** o pedido fica à espera e o Presidente atual continua. Se o sistema recusar o pedido porque todos receberam o cargo ou o
+acesso de quem pede, ele diz a partir de que dia dá certo; antes disso, outra pessoa que registra mandatos pode fazer o pedido.
+
+**O pedido vence em 30 dias.** Vencido, nada muda: peça de novo. Os dois prazos ficam em **Regras do sistema**
+(`DIAS_PARA_CONFIRMAR_TROCA_DO_PRESIDENTE` e `DIAS_DE_VALIDADE_DA_TROCA_DO_PRESIDENTE`), com mínimo de 7 dias.
+
+**Na eleição de uma Diretoria inteira**, a Diretoria nova ainda não tem os 30 dias. Por isso, assim que houver eleitos e **antes do fim do mandato atual**,
+registre a posse do Presidente em **Governança > Mandatos**, com a data marcada, e peça a confirmação a alguém da Diretoria atual; os outros cargos entram
+pela ata. Se o mandato do Presidente acabar sem a confirmação, a ASAF fica sem Presidente no sistema até ela ser feita.
+
 Com a posse marcada para depois, a confirmação também precisa ser feita **antes do dia da posse**: enquanto falta, o sistema trata o cargo como sem sucessor. O
 primeiro Presidente do sistema (passo 5) e um mandato antigo, já vencido, cadastrado como histórico, não pedem a segunda pessoa. Quem pediu pode cancelar.
 Se o pedido é recusado porque nenhuma outra pessoa da Diretoria tem acesso, dê o acesso (**Associados > Conceder acesso**) ou registre antes quem ocupa outro cargo.
 
 **A mesma recusa vale para o desligamento e a junção de cadastros** (resposta do Presidente, 30/12/2026): o sistema não desativa a conta de quem é o único que
-registra mandatos. Registre antes quem fica no cargo, já com acesso, e só depois faça o desligamento ou a junção.
+registra mandatos. Registre antes quem fica no cargo, já com acesso, e só depois faça o desligamento ou a junção. E quem tem mandato em vigor, em qualquer
+cargo, só é desligado depois de deixá-lo: encerre o mandato em **Governança > Mandatos** (o do Presidente, com quem assume).
 
 **O que ela não cobre**, e a saída de cada caso:
 - **o mandato de quem tinha acesso terminou e só restou em exercício quem não tem conta:** **Associados > Conceder acesso** para essa pessoa; ela entra,
