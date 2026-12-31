@@ -10,6 +10,7 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - Quem saiu continua devendo só o que já devia, e a devolução que a ASAF deve a ele não se perde. Do falecido, cobranças e lembretes param na hora; nada se apaga, e tudo volta se o falecimento foi lançado por engano.
 - Quem pagou uma inscrição, foi para a lista de espera e teve o pagamento desfeito não fica devendo nada.
 - No casal em que os dois são associados, cada um paga a sua contribuição, mesmo no plano com cobrança por família.
+- A isenção que começa ou acaba no meio do semestre vale só nos meses dela: a cobrança que ainda não venceu muda na hora, e a que já venceu não muda.
 
 ## v9.6t, 31/12/2026: cargos e mandatos
 
