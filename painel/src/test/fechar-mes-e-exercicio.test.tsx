@@ -19,6 +19,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   listarContasFinanceiras: vi.fn(),
   listarFechamentosMensais: vi.fn(),
   fecharMes: vi.fn(),
+  prazoDoFechamento: vi.fn(),
 }))
 
 function montar(tela: React.ReactNode) {
@@ -54,6 +55,14 @@ describe('Conciliação: fechar o mês', () => {
     ] as never)
     vi.mocked(api.listarFechamentosMensais).mockResolvedValue([])
     vi.mocked(api.fecharMes).mockResolvedValue({} as never)
+    vi.mocked(api.prazoDoFechamento).mockResolvedValue({ dia: 15 })
+  })
+
+  it('diz a partir de quando o mês fecha, também na virada do ano', async () => {
+    montar(<ConciliacaoPage />)
+    expect(
+      await screen.findByText(/a partir do dia 15 do mês seguinte/),
+    ).toHaveTextContent('12/2026 fecha a partir de 15/01/2027')
   })
 
   async function preencher(competencia?: string) {

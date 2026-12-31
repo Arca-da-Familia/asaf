@@ -4330,6 +4330,11 @@ export function listarFechamentosMensais(
   return apiFetch(`/api/fechamentos-mensais/${query}`)
 }
 
+// a partir de que dia do mês seguinte um mês pode ser fechado (Regras do sistema)
+export function prazoDoFechamento(): Promise<{ dia: number }> {
+  return apiFetch('/api/fechamentos-mensais/prazo')
+}
+
 export function fecharMes(dados: {
   competencia: string
   id_conta_financeira: number
@@ -5718,11 +5723,16 @@ export function inscreverAssociadoNoEvento(
 export function atualizarStatusInscricao(
   idInscricao: number,
   status: string,
-  pelaAsaf = false,
+  // ao cancelar: foi a ASAF que desistiu, por este motivo, e a pessoa recebe tudo de volta
+  motivoDaAsaf?: string,
 ): Promise<{ mensagem: string; status: string; aviso?: string | null }> {
   return apiFetch(`/api/inscricoes/${idInscricao}/status`, {
     method: 'PUT',
-    body: JSON.stringify({ status, pela_asaf: pelaAsaf }),
+    body: JSON.stringify({
+      status,
+      pela_asaf: motivoDaAsaf !== undefined,
+      motivo: motivoDaAsaf,
+    }),
   })
 }
 

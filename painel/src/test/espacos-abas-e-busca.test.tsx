@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { axe } from 'jest-axe'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -166,13 +166,16 @@ describe('Reserva de Espaço em abas, com a lista em páginas', () => {
     const janela = await screen.findByRole('alertdialog')
     expect(janela).toHaveTextContent('recebe de volta tudo o que já pagou')
     expect(api.cancelarReserva).not.toHaveBeenCalled()
+    await user.type(screen.getByLabelText('Motivo'), 'A sala alagou')
     await user.click(
       screen.getByRole('button', { name: 'Cancelar e devolver tudo' }),
     )
-    expect(api.cancelarReserva).toHaveBeenCalledWith(
-      9,
-      'Cancelada pela ASAF.',
-      true,
+    await waitFor(() =>
+      expect(api.cancelarReserva).toHaveBeenCalledWith(
+        9,
+        'A sala alagou',
+        true,
+      ),
     )
     expect(
       await screen.findByText(/negociada junto com outras dívidas/),
