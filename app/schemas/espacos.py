@@ -101,6 +101,7 @@ class ReservaRecusar(BaseModel):
 
 class ReservaCancelar(BaseModel):
     motivo: str
+    pela_asaf: bool = False  # foi a ASAF que cancelou, e não quem reservou: devolve tudo e não cobra taxa
 
     @field_validator("motivo")
     @classmethod

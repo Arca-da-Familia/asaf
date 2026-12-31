@@ -4970,19 +4970,23 @@ export function recusarReserva(
 // ou fora da janela). O título gerado é "A Pagar" e precisa de baixa manual na tela de Títulos
 // (`/financeiro/titulos`, fluxo `baixarTitulo` já existente) - este endpoint só cria o título,
 // nunca paga sozinho.
+// `pelaAsaf`: foi a ASAF que cancelou, e não quem reservou: volta tudo o que foi pago e não há taxa.
 export function cancelarReserva(
   idReserva: number,
   motivo: string,
+  pelaAsaf = false,
 ): Promise<
   ReservaEspaco & {
     reembolso: { id_titulo: number; valor: number } | null
     // cancelar fora do prazo gera uma taxa (título a receber): quem cancelou precisa ser avisado
     taxa?: { id_titulo: number; valor: number } | null
+    // o que a tesouraria precisa tratar à mão (cobrança negociada junto com outras dívidas)
+    aviso?: string | null
   }
 > {
   return apiFetch(`/api/reservas-espaco/${idReserva}/cancelar`, {
     method: 'POST',
-    body: JSON.stringify({ motivo }),
+    body: JSON.stringify({ motivo, pela_asaf: pelaAsaf }),
   })
 }
 

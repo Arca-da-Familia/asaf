@@ -64,13 +64,53 @@ def valor_pago(db: Session, titulo: TituloFinanceiro) -> Decimal:
     """Quanto já entrou de um título a receber. O cancelado tem saldo zero sem ter sido pago, e a dívida do renegociado passou para as parcelas: neles, quem responde é o razão (o que foi creditado, menos o que foi estornado)."""
     if titulo.status not in ("Cancelado", "Renegociado"):
         return titulo.valor_original - titulo.saldo_devedor
+    ids = [titulo.id_titulo, *(p.id_titulo for p in parcelas_do_acordo(db, titulo))]
     partidas = (
         db.query(PartidaContabil.tipo_partida, PartidaContabil.valor)
         .join(LancamentoContabil, LancamentoContabil.id_lancamento == PartidaContabil.id_lancamento)
-        .filter(LancamentoContabil.id_titulo == titulo.id_titulo, PartidaContabil.id_conta == titulo.id_conta_contabil)
+        .filter(LancamentoContabil.id_titulo.in_(ids), PartidaContabil.id_conta == titulo.id_conta_contabil)
         .all()
     )
     return sum((valor if tipo == CREDITO else -valor for tipo, valor in partidas), Decimal("0"))
+
+
+def negociado_com_outras_dividas(db: Session, titulo: TituloFinanceiro) -> bool:
+    """A negociação juntou este título com outros: as parcelas são de todas as dívidas, e o sistema não separa quanto delas é deste."""
+    return titulo.id_negociacao_origem is not None and db.query(TituloFinanceiro.id_titulo).filter(
+        TituloFinanceiro.id_negociacao_origem == titulo.id_negociacao_origem, TituloFinanceiro.id_titulo != titulo.id_titulo,
+    ).first() is not None
+
+
+def parcelas_do_acordo(db: Session, titulo: TituloFinanceiro) -> list[TituloFinanceiro]:
+    """As parcelas da negociação feita só com este título (e as da negociação de uma delas): o que entrou nelas foi pago por ele."""
+    if titulo.id_negociacao_origem is None or negociado_com_outras_dividas(db, titulo):
+        return []
+    parcelas = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_negociacao_parcela == titulo.id_negociacao_origem).order_by(TituloFinanceiro.id_titulo).all()
+    return parcelas + [neta for parcela in parcelas for neta in parcelas_do_acordo(db, parcela)]
+
+
+def _cobranca_negociada(db: Session, parcela: TituloFinanceiro) -> TituloFinanceiro:
+    """A cobrança que virou esta parcela, quando o acordo foi feito só com ela; senão, o próprio título."""
+    titulo = parcela
+    while titulo.id_negociacao_parcela is not None:
+        origens = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_negociacao_origem == titulo.id_negociacao_parcela).limit(2).all()
+        if len(origens) != 1:
+            return parcela
+        titulo = origens[0]
+    return titulo
+
+
+def encerrar_cobranca(db: Session, titulo: TituloFinanceiro) -> None:
+    """O que falta pagar deixa de ser cobrado, também nas parcelas do acordo feito só com este título (o que já entrou continua no razão). As parcelas de um acordo com outras
+    dívidas ficam como estão: quem cancela avisa a tesouraria (`negociado_com_outras_dividas`)."""
+    if titulo.status == "Pendente":
+        titulo.status, titulo.saldo_devedor = "Cancelado", Decimal("0")
+    elif titulo.status == "Renegociado":
+        for parcela in parcelas_do_acordo(db, titulo):
+            parcela = travar_titulo(db, parcela.id_titulo)
+            if parcela.status == "Pendente":
+                parcela.status, parcela.saldo_devedor = "Cancelado", Decimal("0")
+                titulo.status, titulo.saldo_devedor = "Cancelado", Decimal("0")
 
 
 def devolucao_de(db: Session, titulo: TituloFinanceiro) -> Optional[TituloFinanceiro]:
@@ -125,13 +165,17 @@ def acompanhar_estorno(
 ) -> dict:
     """O pagamento (`lancamento`, que quitou `valor`) de uma inscrição ou reserva já cancelada vai ser estornado: ninguém volta a dever por ela, e a devolução passa a ser só do que
     ficou pago, com o percentual que valeu no cancelamento (zero = devolução cancelada). Devolução já paga recusa o estorno. Quem chama já travou a cobrança; a devolução é travada
-    depois dela, sempre nesta ordem. Devolve o que mudou, ou vazio se nada foi cancelado (aí o estorno segue a regra de todo título). Não confirma a transação."""
-    devolucao = devolucao_de(db, cobranca)
-    if devolucao is None and not _foi_cancelado(db, cobranca.id_titulo):
+    depois dela, sempre nesta ordem. Devolve o que mudou, ou vazio se nada foi cancelado (aí o estorno segue a regra de todo título). Não confirma a transação.
+    O pagamento de uma parcela segue a cobrança que foi negociada."""
+    da_inscricao = _cobranca_negociada(db, cobranca)
+    if da_inscricao is not cobranca:
+        da_inscricao = travar_titulo(db, da_inscricao.id_titulo)
+    devolucao = devolucao_de(db, da_inscricao)
+    if devolucao is None and not _foi_cancelado(db, da_inscricao.id_titulo):
         return {}
     usuario = db.get(Usuario, id_usuario) if id_usuario else None
     origem = {"id_lancamento_estornado": lancamento.id_lancamento, "motivo": motivo}
-    pago_antes = valor_pago(db, cobranca)
+    pago_antes = valor_pago(db, da_inscricao)
     pago = max(Decimal("0.00"), pago_antes - valor)
     mudou: dict = {"cobranca_encerrada": cobranca.id_titulo}
 

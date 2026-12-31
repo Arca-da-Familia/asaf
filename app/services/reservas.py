@@ -23,6 +23,9 @@ RECUSADA = "RECUSADA"
 CANCELADA = "CANCELADA"
 CONCLUIDA = "CONCLUIDA"
 NAO_COMPARECEU = "NAO_COMPARECEU"
+AVISO_DE_ACORDO_COM_OUTRAS_DIVIDAS = (
+    "A cobrança desta reserva foi negociada junto com outras dívidas: as parcelas do acordo continuam como estão, e nenhuma devolução foi registrada. Trate com a tesouraria."
+)
 
 
 def _exigir_associado_apto(db: Session, id_associado: int) -> Associado:
@@ -188,7 +191,11 @@ def _liberar_compromisso(db: Session, id_compromisso: int) -> None:
         db.delete(compromisso)
 
 
-def cancelar_reserva(db: Session, *, id_reserva: int, motivo: str, id_usuario: Optional[int]) -> tuple[Reserva, Optional[TituloFinanceiro], Optional[TituloFinanceiro]]:
+def cancelar_reserva(
+    db: Session, *, id_reserva: int, motivo: str, id_usuario: Optional[int], pela_asaf: bool = False,
+) -> tuple[Reserva, Optional[TituloFinanceiro], Optional[TituloFinanceiro], Optional[str]]:
+    """(a reserva, a devolução, a taxa, o que a tesouraria precisa tratar à mão). Quem desiste recebe de volta pela regra do prazo o que já pagou, mesmo que uma parte, e nada mais
+    é cobrado; com `pela_asaf`, foi a ASAF que cancelou: volta tudo e não há taxa (decisão do Presidente, 30/12/2026)."""
     reserva = obter_reserva(db, id_reserva)
     if reserva.status not in (SOLICITADA, CONFIRMADA):
         raise HTTPException(status_code=400, detail=f"Reserva '{reserva.status}' não pode ser cancelada.")
@@ -197,7 +204,7 @@ def cancelar_reserva(db: Session, *, id_reserva: int, motivo: str, id_usuario: O
     horas_ate_reserva = (reserva.data_hora_inicio - datetime.utcnow()).total_seconds() / 3600
     cancelamento_tardio = horas_ate_reserva < espaco.prazo_cancelamento_horas
     titulo_taxa = None
-    if cancelamento_tardio and espaco.taxa_cancelamento_tardio and espaco.taxa_cancelamento_tardio > 0:
+    if not pela_asaf and cancelamento_tardio and espaco.taxa_cancelamento_tardio and espaco.taxa_cancelamento_tardio > 0:
         titulo_taxa = TituloFinanceiro(
             tipo_titulo="A Receber", id_conta_contabil=espaco.id_conta_contabil_receita, id_associado=reserva.id_associado_solicitante,
             descricao=f"Taxa de cancelamento tardio - reserva de '{espaco.nome}'",
@@ -210,17 +217,15 @@ def cancelar_reserva(db: Session, *, id_reserva: int, motivo: str, id_usuario: O
     # cancelar uma reserva paga só sabia COBRAR taxa de cancelamento tardio, nunca devolver o que
     # já tinha sido pago). Nunca estorna o título original - gera um título "A Pagar" novo (ver
     # app/services/reembolso_cancelamento.py), pago pelo mesmo POST /baixar-titulo/ de sempre.
-    titulo_reembolso = None
+    titulo_reembolso, aviso = None, None
     if reserva.id_titulo_cobranca:
         from app.services import reembolso_cancelamento
 
         titulo_original = reembolso_cancelamento.travar_titulo(db, reserva.id_titulo_cobranca)
-        if titulo_original and titulo_original.status == "Pendente" and titulo_original.saldo_devedor == titulo_original.valor_original:
-            # a cobrança nunca foi paga: não há o que devolver, e ela não pode ficar "Pendente" cobrando por uma reserva que não existe mais
-            titulo_original.status = "Cancelado"
-            titulo_original.saldo_devedor = Decimal("0")
-        elif titulo_original and titulo_original.status == "Pago":
-            percentual = reembolso_cancelamento.calcular_percentual_reembolso(
+        if titulo_original and titulo_original.status == "Renegociado" and reembolso_cancelamento.negociado_com_outras_dividas(db, titulo_original):
+            aviso = AVISO_DE_ACORDO_COM_OUTRAS_DIVIDAS
+        elif titulo_original:
+            percentual = Decimal("100") if pela_asaf else reembolso_cancelamento.calcular_percentual_reembolso(
                 db, horas_ate_evento=horas_ate_reserva, prazo_horas=espaco.prazo_cancelamento_horas,
                 percentual_override=espaco.percentual_reembolso_cancelamento,
             )
@@ -228,6 +233,7 @@ def cancelar_reserva(db: Session, *, id_reserva: int, motivo: str, id_usuario: O
                 db, titulo_original=titulo_original, percentual=percentual,
                 motivo=f"cancelamento da reserva de '{espaco.nome}'", id_usuario=id_usuario,
             )
+            reembolso_cancelamento.encerrar_cobranca(db, titulo_original)  # o que faltava pagar não se cobra por uma reserva que não existe mais
 
     reserva.status = CANCELADA
     reserva.motivo_status = motivo
@@ -236,7 +242,7 @@ def cancelar_reserva(db: Session, *, id_reserva: int, motivo: str, id_usuario: O
         reserva.id_compromisso_agenda = None
     db.commit()
     db.refresh(reserva)
-    return reserva, titulo_reembolso, titulo_taxa
+    return reserva, titulo_reembolso, titulo_taxa, aviso
 
 
 def marcar_no_show(db: Session, *, id_reserva: int) -> Reserva:
