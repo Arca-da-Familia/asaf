@@ -15,6 +15,7 @@ from tests.test_auditoria_financeira import _conselho, _decidir
 from tests.test_espacos import _criar_espaco
 from tests.test_registrar_saida import _ROTA, _pedido, _preparo
 from tests.test_situacao import _criar_associado
+from tests.test_tarefas_lembretes import REGUA, _configurar
 
 pytestmark = pytest.mark.usefixtures("exercicio_financeiro_aberto")
 
@@ -132,6 +133,32 @@ def test_11_reserva_cancelada_pela_asaf_devolve_tudo_e_nao_cobra_taxa(client, au
     assert _titulo(db, reserva["id_titulo_cobranca"]) == ("Cancelado", 60, 0)
 
 
+def test_11_a_reserva_que_ja_aconteceu_nao_se_cancela_pela_asaf(client, auth_headers, db):
+    from app.models.espacos import Reserva
+
+    reserva, _, _ = _reserva(client, auth_headers)
+    ontem = datetime.utcnow() - timedelta(days=1)
+    db.query(Reserva).filter(Reserva.id_reserva == reserva["id_reserva"]).update({"data_hora_inicio": ontem, "data_hora_fim": ontem + timedelta(hours=2)})
+    db.commit()
+    r = client.post(f"/api/reservas-espaco/{reserva['id_reserva']}/cancelar", json={"motivo": "A sala alagou", "pela_asaf": True}, headers=auth_headers)
+    assert r.status_code == 400 and "já aconteceu" in r.json()["detail"], r.text
+
+
+def test_11_quem_reservou_nao_confirma_a_propria_devolucao(client, auth_headers, db):
+    caixa = _criar_conta(client, auth_headers, "Ativo")
+    reserva, id_associado, _ = _reserva(client, auth_headers)
+    _baixar(client, auth_headers, reserva["id_titulo_cobranca"], 40, caixa)
+    outra_pessoa, cabecalho = nova_pessoa(db, nome="Tesoureira", nivel="Presidente")
+    id_usuario = db.query(Associado.id_usuario).filter(Associado.id_associado == outra_pessoa.id_associado).scalar()
+    db.query(Associado).filter(Associado.id_associado == outra_pessoa.id_associado).update({"id_usuario": None})
+    db.query(Associado).filter(Associado.id_associado == id_associado).update({"id_usuario": id_usuario})  # quem opera é quem reservou
+    db.commit()
+    devolucao = _cancelar_reserva(client, auth_headers, reserva)["reembolso"]["id_titulo"]
+    pagamento = {"id_titulo": devolucao, "valor_pago": 40, "forma_pagamento": "Pix", "id_conta_contabil_contrapartida": caixa}
+    assert client.post("/baixar-titulo/", json=pagamento, headers=cabecalho).status_code == 403
+    assert client.post("/baixar-titulo/", json=pagamento, headers=auth_headers).status_code == 200
+
+
 def test_11_reserva_negociada_e_cancelada_encerra_as_parcelas_e_devolve_o_que_entrou_nelas(client, auth_headers, db):
     caixa = _criar_conta(client, auth_headers, "Ativo")
     reserva, id_associado, _ = _reserva(client, auth_headers)
@@ -243,7 +270,7 @@ def test_14_do_falecido_nada_e_cobrado_e_tudo_volta_se_foi_engano(client, auth_h
     from app.services import lembretes, notificacoes
 
     enviados = []
-    monkeypatch.setattr(notificacoes, "enviar_email", lambda destinatario, **kw: enviados.append(kw["corpo_texto"]))
+    monkeypatch.setattr(notificacoes, "enviar_email", lambda destinatario, assunto=None, corpo_texto=None, cabecalhos=None: enviados.append(assunto))
     id_associado, d = _dividas(client, auth_headers, db)
     assert _desligar(client, auth_headers, id_associado, "FALECIMENTO")["titulos_cancelados"] == 4
     encerrado = {"vencido": "Cancelado", "a_vencer": "Cancelado", "a_pagar": "Pendente", "parcelas": ["Cancelado", "Cancelado"]}
@@ -258,11 +285,106 @@ def test_14_do_falecido_nada_e_cobrado_e_tudo_volta_se_foi_engano(client, auth_h
         "tipo_titulo": "A Receber", "id_conta_contabil": d["receita"], "descricao": "Cobrança nova", "valor_original": 10, "data_vencimento": _dia(5), "id_associado": id_associado,
     }, headers=auth_headers)
     assert r.status_code == 400 and "falec" in r.json()["detail"]
-    for dias in (-40, -5, 0, 15, 20):  # nenhum lembrete, em dia nenhum
-        lembretes.rodada_de_lembretes(db, datetime.utcnow() + timedelta(days=dias))
-    assert not [corpo for corpo in enviados if "Título" in corpo and "Cobrança nova" in corpo]
+
+    # nem a cobrança que ficou em aberto de antes desta regra é lembrada; a mesma conta, em nome de quem está vivo, é
+    vivo = _criar_associado(client)["id_associado"]
+    hoje = lembretes.comunicacao.hoje().isoformat() + "T00:00:00"
+    descricoes = {quem: db.get(TituloFinanceiro, _a_receber(client, auth_headers, d["receita"], 100, hoje, id_associado=vivo)).descricao for quem in ("falecido", "vivo")}
+    db.query(TituloFinanceiro).filter(TituloFinanceiro.descricao == descricoes["falecido"]).update({"id_associado": id_associado})
+    db.commit()
+    antes = _configurar(db, REGUA)
+    lembretes.rodada_de_lembretes(db)
+    _configurar(db, antes)
+    lembrados = {quem for quem, descricao in descricoes.items() if any(descricao in assunto for assunto in enviados)}
+    assert lembrados == {"vivo"}
+    db.query(TituloFinanceiro).filter(TituloFinanceiro.descricao == descricoes["falecido"]).update({"status": "Cancelado", "saldo_devedor": 0})
+    db.commit()
 
     r = client.post(f"/api/associados/{id_associado}/readmitir", json={}, headers=auth_headers)  # o falecimento foi lançado por engano
     assert r.status_code == 200, r.text
     assert _situacoes(db, d) == {"vencido": "Pendente", "a_vencer": "Pendente", "a_pagar": "Pendente", "parcelas": ["Pendente", "Pendente"]}
     assert _titulo(db, d["vencido"]) == ("Pendente", 100, 100)
+
+
+def _pendentes_do(db, id_associado):
+    db.rollback()
+    return [descricao for (descricao,) in db.query(TituloFinanceiro.descricao).filter(
+        TituloFinanceiro.id_associado == id_associado, TituloFinanceiro.tipo_titulo == "A Receber", TituloFinanceiro.status == "Pendente")]
+
+
+def test_14_a_reserva_do_falecido_nao_gera_taxa_nem_cobranca_nova(client, auth_headers, db):
+    reserva, id_associado, _ = _reserva(client, auth_headers, horas=2, prazo_cancelamento_horas=24, percentual_reembolso_cancelamento=0, taxa_cancelamento_tardio=15)
+    pedida, outro, _ = _reserva(client, auth_headers, exige_aprovacao=True)
+    assert pedida["status"] == "SOLICITADA" and pedida["id_titulo_cobranca"] is None
+    for falecido in (id_associado, outro):
+        _desligar(client, auth_headers, falecido, "FALECIMENTO")
+    assert _cancelar_reserva(client, auth_headers, reserva)["taxa"] is None
+
+    r = client.post(f"/api/reservas-espaco/{pedida['id_reserva']}/aprovar", headers=auth_headers)
+    assert r.status_code == 400 and "faleceu" in r.json()["detail"], r.text
+    r = client.post("/api/reservas-espaco/", json={
+        "id_espaco": reserva["id_espaco"], "id_associado_solicitante": id_associado, "data_hora_inicio": _dia(9), "data_hora_fim": _dia(9).replace("T00", "T02"), "finalidade": "Reunião",
+    }, headers=auth_headers)
+    assert r.status_code == 400 and "faleceu" in r.json()["detail"], r.text
+    assert _pendentes_do(db, id_associado) == _pendentes_do(db, outro) == []
+
+
+def test_14_a_inscricao_do_falecido_que_volta_nao_cobra(client, auth_headers, db):
+    """Nem a que tinha uma parte paga (voltaria a dever o que falta), nem a de quem nunca pagou, nem uma inscrição feita depois."""
+    from tests.test_eventos_dinheiro import _evento_pago, _insc, _mudar_status
+
+    receita, caixa = _criar_conta(client, auth_headers, "Receita"), _criar_conta(client, auth_headers, "Ativo")
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    falecidos = [_criar_associado(client)["id_associado"] for _ in range(3)]
+
+    def inscrever(id_associado):
+        r = client.post(f"/api/eventos/{id_evento}/inscrever-associado", json={"id_associado": id_associado}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        return r.json()["id_inscricao"]
+
+    pagou_parte, nao_pagou = inscrever(falecidos[0]), inscrever(falecidos[1])
+    _baixar(client, auth_headers, _insc(db, pagou_parte).id_titulo, 40, caixa)
+    for id_associado in falecidos:
+        _desligar(client, auth_headers, id_associado, "FALECIMENTO")
+    for id_inscricao in (pagou_parte, nao_pagou):
+        _mudar_status(client, auth_headers, id_inscricao, "Cancelado")
+        _mudar_status(client, auth_headers, id_inscricao, "Pré-inscrito")
+    inscrever(falecidos[2])
+    assert [_pendentes_do(db, i) for i in falecidos] == [[], [], []]
+
+
+def test_14_a_divida_antiga_do_falecido_nao_vira_acordo(client, auth_headers, db):
+    receita, id_associado = _criar_conta(client, auth_headers, "Receita"), _criar_associado(client)["id_associado"]
+    antiga = _a_receber(client, auth_headers, receita, 100, _dia(-40), id_associado=id_associado)
+    _desligar(client, auth_headers, id_associado, "FALECIMENTO")
+    db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == antiga).update({"status": "Pendente"})  # como ficava antes desta regra
+    db.commit()
+    r = client.post("/api/negociacoes-divida/", json={
+        "id_associado": id_associado, "ids_titulos_originais": [antiga], "quantidade_parcelas": 2, "termo": "Acordo combinado na tesouraria.",
+    }, headers=auth_headers)
+    assert r.status_code == 400 and "faleceu" in r.json()["detail"], r.text
+
+
+def test_14_o_falecimento_por_engano_so_reabre_o_que_ele_encerrou(client, auth_headers, db):
+    """A cobrança que uma saída anterior já tinha encerrado continua encerrada."""
+    id_associado, d = _dividas(client, auth_headers, db)
+    for motivo in ("PEDIDO_VOLUNTARIO", "FALECIMENTO"):
+        _desligar(client, auth_headers, id_associado, motivo)
+        r = client.post(f"/api/associados/{id_associado}/readmitir", json={}, headers=auth_headers)
+        assert r.status_code == 200, r.text
+        assert _situacoes(db, d) == {"vencido": "Pendente", "a_vencer": "Cancelado", "a_pagar": "Pendente", "parcelas": ["Pendente", "Pendente"]}, motivo
+
+
+def test_14_e_21_a_parcela_a_mais_do_acordo_nao_nasce_cobrando_o_falecido(client, auth_headers, db):
+    receita, caixa = _criar_conta(client, auth_headers, "Receita"), _criar_conta(client, auth_headers, "Ativo")
+    for motivo, situacao in (("PEDIDO_VOLUNTARIO", "Pendente"), ("FALECIMENTO", "Cancelado")):  # quem saiu continua devendo o acordo; o falecido, nada
+        id_associado = _criar_associado(client)["id_associado"]
+        divida = _a_receber(client, auth_headers, receita, 100, _dia(-40), id_associado=id_associado)
+        baixa = _baixar(client, auth_headers, divida, 30, caixa)["id_lancamento"]
+        parcelas = _negociar(client, auth_headers, db, id_associado, [divida])
+        _desligar(client, auth_headers, id_associado, motivo)
+        _estornar(client, auth_headers, baixa)
+        db.rollback()
+        acordo = db.query(TituloFinanceiro.id_negociacao_parcela).filter(TituloFinanceiro.id_titulo == parcelas[0]).scalar()
+        a_mais = db.query(TituloFinanceiro.id_titulo).filter(TituloFinanceiro.id_negociacao_parcela == acordo, TituloFinanceiro.id_titulo.notin_(parcelas)).scalar()
+        assert _titulo(db, a_mais) == (situacao, 30, 30), motivo

@@ -101,7 +101,8 @@ def alterar_status_inscricao_endpoint(id_inscricao: int, dados: InscricaoAlterar
         dados_depois={
             "status": inscricao_atualizada.status, **cobranca_evento.cobranca_para_auditoria(db, inscricao_atualizada),
             **({"valor_pago_sem_devolucao": str(pago)} if pago > 0 else {}),
-            **({"id_titulo_reembolso": devolucao.id_titulo, "valor_do_reembolso": str(devolucao.valor_original), "pela_asaf": dados.pela_asaf} if devolucao else {}),
+            **({"id_titulo_reembolso": devolucao.id_titulo, "valor_do_reembolso": str(devolucao.valor_original)} if devolucao else {}),
+            **({"pela_asaf": True, "motivo": dados.motivo} if dados.pela_asaf else {}),
             **({"id_titulo_reembolso_cancelado": id_devolucao_desfeita} if id_devolucao_desfeita else {}),
         },
         ip_origem=_ip_origem(request),

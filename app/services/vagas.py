@@ -203,8 +203,9 @@ def _desfazer_o_pedido_de_devolucao(db: Session, inscricao: Inscricao) -> Option
 def _alterar_status_na_mesma_operacao(db: Session, *, id_inscricao: int, novo_status: str, pela_asaf: bool) -> tuple[MudancaPeloPainel, Optional[Inscricao]]:
     """(o que mudou, quem foi chamado da fila para o lugar dela)"""
     contexto = db.query(Inscricao.contexto_tipo, Inscricao.id_contexto).filter(Inscricao.id_inscricao == id_inscricao).first()
-    if contexto is not None:
-        servico_status_do_evento.travar_evento(db, *contexto)
+    evento = servico_status_do_evento.travar_evento(db, *contexto) if contexto is not None else None
+    if pela_asaf and evento is not None and servico_status_do_evento.encerrado_para_o_inscrito(evento):
+        raise HTTPException(status_code=400, detail="Este evento já aconteceu: a inscrição não pode mais ser cancelada pela ASAF.")
     alvo = db.query(Inscricao).filter(Inscricao.id_inscricao == id_inscricao).populate_existing().first()
     if alvo is None or alvo.contexto_tipo not in _MODELO_POR_CONTEXTO or novo_status not in servico_inscricao._TRANSICOES_VALIDAS.get(alvo.status, set()):
         # inscrição inexistente, de um contexto sem controle de vaga (projeto...) ou transição inválida: o caminho padrão, sem tocar em contador nenhum
@@ -384,7 +385,7 @@ def _reembolsar_inscricao_se_devido(db: Session, *, inscricao: Inscricao, contex
     if pela_asaf or evento.status == STATUS_EVENTO_CANCELADO:
         percentual = Decimal("100")  # v5.5d - quem cancelou foi a ASAF: a pessoa recebe tudo de volta, sem a taxa de quem desiste
     elif (
-        evento.data_hora_inicio_anterior is not None and inscricao.data_inscricao < evento.status_alterado_em
+        (remarcado_em := servico_status_do_evento.remarcado_em(db, evento)) is not None and inscricao.data_inscricao < remarcado_em
         and not servico_status_do_evento.encerrado_para_o_inscrito(evento)
     ):
         percentual = Decimal("100")  # a ASAF mudou a data depois da inscrição: quem não puder ir recebe tudo (decisão do Presidente, 30/12/2026)

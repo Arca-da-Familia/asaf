@@ -298,6 +298,41 @@ def test_19_so_o_presidente_registra_como_perda_a_devolucao_que_ja_saiu(client, 
         assert "registrada como perda" in _estornar(client, presidente, id_lancamento, esperado=409)["detail"]
 
 
+@pytest.mark.parametrize("devolvido, resta", [(30, 20), (50, 0)])
+def test_19_o_que_saiu_nao_passa_do_que_ainda_se_deve_devolver_e_nao_ha_perda(client, auth_headers, db, presidente, devolvido, resta):
+    """De dois pagamentos de 50, um não valia: ainda se devem devolver 50. Se saiu até isso, o estorno é o comum, sem conta de perda, e a devolução passa a ser de 50."""
+    receita, caixa = _contas(client, auth_headers)
+    perda = _criar_conta(client, auth_headers, f"4.8.{uuid.uuid4().hex[:6]}", "Perdas", "Despesa")
+    _ev, inscricao, (baixa, _outra) = _inscrito(client, auth_headers, db, receita, caixa, 50, 50)
+    _cancelar_pelo_link(client, inscricao.token)
+    ((id_devolucao, *_),) = _reembolsos_de(db, inscricao.id_titulo)
+    _baixar(client, auth_headers, id_devolucao, devolvido, caixa)
+    recusa = _estornar(client, presidente, baixa, esperado=409, id_conta_perda=perda)["detail"]
+    assert "Não há perda" in recusa and "sem a conta da perda" in recusa
+    assert _situacao(db, id_devolucao) == ("Pendente", 100, 100 - devolvido), "recusado: nada mudou"
+    _estornar(client, auth_headers, baixa)
+    assert _situacao(db, id_devolucao) == ("Pendente" if resta else "Pago", 50, resta) and _na_auditoria(db, id_devolucao, "PERDA") == []
+
+
+@pytest.mark.parametrize("devolvido", [80, 100])
+def test_19_a_perda_e_so_o_que_saiu_a_mais(client, auth_headers, db, presidente, devolvido):
+    """O outro pagamento valia, e a devolução dele estava certa: perda é só o que passou dos 50."""
+    receita, caixa = _contas(client, auth_headers)
+    perda = _criar_conta(client, auth_headers, f"4.8.{uuid.uuid4().hex[:6]}", "Perdas", "Despesa")
+    _ev, inscricao, (baixa, _outra) = _inscrito(client, auth_headers, db, receita, caixa, 50, 50)
+    _cancelar_pelo_link(client, inscricao.token)
+    ((id_devolucao, *_),) = _reembolsos_de(db, inscricao.id_titulo)
+    _baixar(client, auth_headers, id_devolucao, devolvido, caixa)
+    recusa = _estornar(client, auth_headers, baixa, esperado=409)["detail"]
+    assert "Presidente registra a perda" in recusa and f"R$ {devolvido},00" in recusa and "R$ 50,00" in recusa
+    _estornar(client, presidente, baixa, id_conta_perda=perda)
+    assert _situacao(db, id_devolucao) == ("Pago", devolvido, 0)
+    ((_quem, _antes, depois),) = _na_auditoria(db, id_devolucao, "PERDA")
+    assert Decimal(depois["valor"]) == devolvido - 50
+    saldos = [contabilidade.saldo_conta(db, conta) for conta in (caixa, receita, perda)]
+    assert saldos == [50 - devolvido, 0, devolvido - 50]
+
+
 def test_19_sem_devolucao_paga_nao_ha_perda_a_registrar(client, auth_headers, db, presidente):
     receita, caixa = _contas(client, auth_headers)
     perda = _criar_conta(client, auth_headers, f"4.8.{uuid.uuid4().hex[:6]}", "Perdas", "Despesa")

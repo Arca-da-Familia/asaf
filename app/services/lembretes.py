@@ -35,7 +35,7 @@ from app.models.associados import Associado
 from app.models.core import ConfiguracaoInstitucional
 from app.models.financeiro import LembreteMensalidadeEnviado, TituloFinanceiro
 from app.models.preferencias_de_comunicacao import LEMBRETES_DE_MENSALIDADE
-from app.services import comunicacao, envio_de_avisos, notificacoes, pix, preferencias_de_comunicacao
+from app.services import comunicacao, divida_de_quem_saiu, envio_de_avisos, notificacoes, pix, preferencias_de_comunicacao
 from app.services.categoria_associado import _ESTADOS_CALCULAVEIS, torna_inadimplente
 from app.services.formato import reais
 
@@ -159,6 +159,8 @@ def rodada_de_lembretes(db: Session, hoje: Optional[datetime] = None) -> dict:
             .all()
         )
         for titulo in titulos:
+            if divida_de_quem_saiu.faleceu(db, titulo.id_associado):
+                continue  # do falecido nada é lembrado (decisão do Presidente, 30/12/2026)
             ja_enviados = {
                 t for (t,) in db.query(LembreteMensalidadeEnviado.tipo_lembrete).filter(LembreteMensalidadeEnviado.id_titulo == titulo.id_titulo).all()
             }

@@ -174,6 +174,6 @@ def estornar(
     elif original.tipo_origem == "DOACAO":
         desfeito.update(_desfazer_doacao(db, titulo, motivo, id_usuario))
     if id_conta_perda is not None and "perda" not in desfeito:
-        raise HTTPException(status_code=409, detail="Este pagamento não tem devolução já paga: não há perda a registrar. Estorne sem a conta da perda.")
+        raise HTTPException(status_code=409, detail="Não há perda a registrar: nada saiu além do que ainda se deve devolver. Estorne sem a conta da perda.")
 
     return original, contabilidade.estornar_lancamento(db, original=original, motivo=motivo, id_usuario=id_usuario), desfeito

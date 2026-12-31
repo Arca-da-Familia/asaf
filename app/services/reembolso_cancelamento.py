@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.auditoria import registrar_auditoria
 from app.config_cache import obter_configuracao
+from app.models.associados import Associado
 from app.models.core import Usuario
 from app.models.espacos import Reserva
 from app.models.eventos import STATUS_EVENTO_CANCELADO
@@ -22,6 +23,7 @@ from app.models.financeiro import LancamentoContabil, PartidaContabil, TituloFin
 from app.models.motores import CANCELADO, LISTA_DE_ESPERA, Inscricao
 from app.services import auditoria_financeira
 from app.services.contabilidade import CREDITO, DEBITO, criar_lancamento
+from app.services.formato import reais
 
 PERDA_DE_DEVOLUCAO = "PERDA_DE_DEVOLUCAO"
 CHAVE_PERCENTUAL_PADRAO = "PERCENTUAL_REEMBOLSO_CANCELAMENTO_PADRAO"
@@ -119,6 +121,20 @@ def devolucao_de(db: Session, titulo: TituloFinanceiro) -> Optional[TituloFinanc
     return db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo_reembolso_de == titulo.id_titulo, TituloFinanceiro.status != "Cancelado").first()
 
 
+def e_para_quem_opera(db: Session, devolucao: TituloFinanceiro, usuario: Usuario) -> bool:
+    """A devolução é para a própria pessoa que está operando? O título diz de quem é; a cobrança do site não leva o nome do associado, e aí quem diz é a inscrição."""
+    from app.services.cobranca_evento import numero_da_inscricao  # import local: aquele módulo depende deste
+
+    eu = db.query(Associado).filter(Associado.id_usuario == usuario.id_usuario).first()
+    if eu is None:
+        return False
+    original = db.get(TituloFinanceiro, devolucao.id_titulo_reembolso_de)
+    return eu.id_associado == devolucao.id_associado or db.query(Inscricao.id_inscricao).filter(
+        Inscricao.id_pessoa == eu.id_pessoa,
+        (Inscricao.id_titulo_cobranca == original.id_titulo) | (Inscricao.id_inscricao == numero_da_inscricao(original.descricao)),
+    ).first() is not None
+
+
 def _parte(pago: Decimal, percentual: Decimal) -> Decimal:
     return (pago * percentual / Decimal("100")).quantize(Decimal("0.01"))
 
@@ -166,8 +182,8 @@ def acompanhar_estorno(
     id_conta_perda: Optional[int] = None,
 ) -> dict:
     """O pagamento (`lancamento`, que quitou `valor`) de uma inscrição ou reserva já cancelada vai ser estornado: ninguém volta a dever por ela, e a devolução passa a ser só do que
-    ficou pago, com o percentual que valeu no cancelamento (zero = devolução cancelada). Devolução já paga recusa o estorno, a não ser com `id_conta_perda` (quem chama confere que é
-    o Presidente): o que saiu a mais vira perda nessa conta, e o que faltava devolver não sai mais. Quem chama já travou a cobrança; a devolução é travada
+    ficou pago, com o percentual que valeu no cancelamento (zero = devolução cancelada). Se já saiu mais do que isso, o estorno é recusado, a não ser com `id_conta_perda` (quem chama
+    confere que é o Presidente): o que saiu a mais vira perda nessa conta, e o que faltava devolver não sai mais. Quem chama já travou a cobrança; a devolução é travada
     depois dela, sempre nesta ordem. Devolve o que mudou, ou vazio se nada foi cancelado (aí o estorno segue a regra de todo título). Não confirma a transação.
     O pagamento de uma parcela segue a cobrança que foi negociada."""
     da_inscricao = _cobranca_negociada(db, cobranca)
@@ -184,19 +200,21 @@ def acompanhar_estorno(
 
     if devolucao is not None:
         devolucao = travar_titulo(db, devolucao.id_titulo)
-        ja_saiu = devolucao.valor_original - devolucao.saldo_devedor
-        if ja_saiu > 0 and id_conta_perda is None:
-            raise HTTPException(
-                status_code=409,
-                detail=f"A devolução deste pagamento (título nº {devolucao.id_titulo}) já foi paga. Se o dinheiro dela não saiu do banco, estorne antes o pagamento dela e depois "
-                       "este lançamento. Se saiu, só o Presidente registra a perda. Nada foi estornado.",
-            )
-        auditoria_financeira.exigir_titulo_destravado(db, devolucao.id_titulo, f"mudar a devolução (título nº {devolucao.id_titulo}) que nasceu deste pagamento")
         percentual = _PERCENTUAL_NA_DESCRICAO.match(devolucao.descricao or "")
         if percentual is None:
             raise HTTPException(status_code=409, detail="Não foi possível achar o percentual da devolução deste pagamento. Nada foi estornado: avise o suporte do sistema.")
-        antes = {"status": devolucao.status, "valor": str(devolucao.valor_original)}
+        ja_saiu = devolucao.valor_original - devolucao.saldo_devedor
         a_devolver = _parte(pago, Decimal(percentual.group(1)))
+        perda = max(Decimal("0"), ja_saiu - a_devolver)
+        if perda > 0 and id_conta_perda is None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"A devolução deste pagamento (título nº {devolucao.id_titulo}) já foi paga{' em parte' if devolucao.saldo_devedor > 0 else ''}: saíram {reais(ja_saiu)}, e sem "
+                       f"este pagamento a devolução é de {reais(a_devolver)}. Se o dinheiro dela não saiu do banco, estorne antes o pagamento dela e depois "
+                       "este lançamento. Se saiu, só o Presidente registra a perda. Nada foi estornado.",
+            )
+        auditoria_financeira.exigir_titulo_destravado(db, devolucao.id_titulo, f"mudar a devolução (título nº {devolucao.id_titulo}) que nasceu deste pagamento")
+        antes = {"status": devolucao.status, "valor": str(devolucao.valor_original)}
         devolucao.saldo_devedor = max(Decimal("0"), a_devolver - ja_saiu)
         if a_devolver > 0 or ja_saiu > 0:
             devolucao.valor_original = max(a_devolver, ja_saiu)
@@ -208,8 +226,7 @@ def acompanhar_estorno(
             dados_antes=antes, dados_depois={"status": devolucao.status, "valor": str(a_devolver), **origem}, ip_origem=ip_origem, confirmar=False,
         )
         mudou["devolucao_ajustada"] = {"id_titulo": devolucao.id_titulo, "valor": str(a_devolver)}
-        if ja_saiu > a_devolver:
-            perda = ja_saiu - a_devolver
+        if perda > 0:
             centro = next((p.id_centro_custo for p in lancamento.partidas if p.id_conta == cobranca.id_conta_contabil), None)
             registrado = criar_lancamento(
                 db, historico=f"Perda: a devolução (título nº {devolucao.id_titulo}) já tinha sido paga, e o pagamento que ela devolvia não valia: {motivo}",

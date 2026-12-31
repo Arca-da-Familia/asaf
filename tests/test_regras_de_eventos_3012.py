@@ -104,6 +104,25 @@ def test_46_quem_ja_estava_inscrito_e_nao_pode_na_nova_data_recebe_tudo(client, 
         assert r.status_code == 200 and float(r.json()["reembolso"]["valor"]) == devolvido, r.text
 
 
+def test_46_quem_ja_sabia_da_data_nova_segue_o_prazo_tambem_se_o_evento_for_adiado_depois(client, auth_headers, db, monkeypatch):
+    from app.services import notificacoes
+
+    monkeypatch.setattr(notificacoes, "enviar_email", lambda *a, **k: None)
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    _so_devolve_metade_fora_do_prazo(client, auth_headers, id_evento)
+    inscritos = []
+    for remarcar_depois in (True, False):
+        inscricao = _insc(db, _inscrever(client, id_evento).json()["id_inscricao"])
+        _baixar(client, auth_headers, inscricao.id_titulo, 100, caixa)
+        inscritos.append(inscricao)
+        if remarcar_depois:
+            _remarcar(client, auth_headers, id_evento)
+    r = client.post(f"/api/eventos/{id_evento}/status", json={"status": "Adiado", "motivo": "Sem data ainda"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert [float(_cancelar_pelo_link(client, i.token).json()["reembolso"]["valor"]) for i in inscritos] == [100, 50]
+
+
 # ------------------------------------------------------------------ 47 e 11: a devolução da inscrição cancelada pelo painel
 def _no_sino(db, titulo_do_evento):
     from app.models.notificacoes_painel import NotificacaoPainel
@@ -119,7 +138,7 @@ def test_47_quem_cuida_do_evento_pede_e_o_financeiro_confirma(client, auth_heade
     _so_devolve_metade_fora_do_prazo(client, auth_headers, id_evento)
     inscricao = _insc(db, _inscrever(client, id_evento).json()["id_inscricao"])
     _baixar(client, auth_headers, inscricao.id_titulo, pago, caixa)
-    r = client.put(f"/api/inscricoes/{inscricao.id}/status", json={"status": CANCELADO, "pela_asaf": pela_asaf}, headers=auth_headers)
+    r = client.put(f"/api/inscricoes/{inscricao.id}/status", json={"status": CANCELADO, "pela_asaf": pela_asaf, "motivo": "A sala alagou"}, headers=auth_headers)
     assert r.status_code == 200, r.text
     assert f"R$ {devolvido},00" in r.json()["aviso"] and "Financeiro" in r.json()["aviso"]
     ((id_devolucao, tipo, status, valor),) = _reembolsos_de(db, inscricao.id_titulo)
@@ -128,6 +147,68 @@ def test_47_quem_cuida_do_evento_pede_e_o_financeiro_confirma(client, auth_heade
     avisos = _no_sino(db, titulo)
     assert avisos and {a.link for a in avisos} == {"/financeiro/saidas"}
     _baixar(client, auth_headers, id_devolucao, devolvido, caixa)
+    assert _titulo(db, id_devolucao).status == "Pago"
+
+
+def _pela_asaf(client, cabecalho, id_inscricao, **outros):
+    return client.put(f"/api/inscricoes/{id_inscricao}/status", json={"status": CANCELADO, "pela_asaf": True, **outros}, headers=cabecalho)
+
+
+def test_47_o_cancelamento_pela_asaf_exige_motivo_e_ele_fica_na_auditoria(client, auth_headers, db):
+    receita, _ = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    inscricao = _inscrever(client, id_evento).json()["id_inscricao"]
+    for motivo in ({}, {"motivo": None}, {"motivo": "  x "}):
+        r = _pela_asaf(client, auth_headers, inscricao, **motivo)
+        assert r.status_code == 422 and "motivo" in r.json()["detail"][0]["msg"], r.text
+    assert _insc(db, inscricao).status == PRE_INSCRITO, "recusado: nada mudou"
+    r = client.put(f"/api/inscricoes/{inscricao}/status", json={"status": CONFIRMADO, "pela_asaf": True, "motivo": "A sala alagou"}, headers=auth_headers)
+    assert r.status_code == 422, "só o cancelamento é pela ASAF"
+    assert _pela_asaf(client, auth_headers, inscricao, motivo=" A sala alagou ").status_code == 200
+    db.rollback()
+    linha = db.query(AuditLog).filter(AuditLog.tabela_afetada == "inscricoes", AuditLog.id_registro_afetado == inscricao).order_by(AuditLog.id_log.desc()).first()
+    registrado = json.loads(linha.dados_depois)
+    assert registrado["pela_asaf"] is True and registrado["motivo"] == "A sala alagou", "também quando não havia o que devolver"
+
+
+def test_47_depois_do_evento_nao_se_cancela_pela_asaf(client, auth_headers, db):
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    inscricao = _insc(db, _inscrever(client, id_evento).json()["id_inscricao"])
+    _baixar(client, auth_headers, inscricao.id_titulo, 100, caixa)
+    ha_20_dias = datetime.utcnow() - timedelta(days=20)
+    db.query(Evento).filter(Evento.id_evento == id_evento).update({"data_hora_inicio": ha_20_dias, "data_hora_fim": ha_20_dias + timedelta(hours=3)})
+    db.commit()
+    r = _pela_asaf(client, auth_headers, inscricao.id, motivo="A sala alagou")
+    assert r.status_code == 400 and "já aconteceu" in r.json()["detail"], r.text
+    assert _insc(db, inscricao.id).status == PRE_INSCRITO and _reembolsos_de(db, inscricao.id_titulo) == []
+
+
+@pytest.mark.parametrize("pelo_site", [False, True], ids=["pelo painel", "pelo site"])
+def test_47_ninguem_confirma_a_propria_devolucao(client, auth_headers, db, pelo_site):
+    from app.models.pessoas import Pessoa
+    from tests.apoio_mandatos import nova_pessoa
+    from tests.test_pessoas import _cpf_unico
+
+    quem_opera, cabecalho = nova_pessoa(db, nome="Tesoureira e organizadora", nivel="Presidente")
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    if pelo_site:  # a cobrança do site não leva o nome do associado: quem diz de quem é a devolução é a inscrição
+        cpf = _cpf_unico()
+        db.query(Pessoa).filter(Pessoa.id_pessoa == quem_opera.id_pessoa).update({"cpf": cpf})
+        db.commit()
+        r = _inscrever(client, id_evento, cpf=cpf)
+    else:
+        r = client.post(f"/api/eventos/{id_evento}/inscrever-associado", json={"id_associado": quem_opera.id_associado}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    inscricao = _insc(db, r.json()["id_inscricao"])
+    _baixar(client, auth_headers, inscricao.id_titulo, 100, caixa)
+    assert _pela_asaf(client, cabecalho, inscricao.id, motivo="A sala alagou").status_code == 200
+    ((id_devolucao, *_),) = _reembolsos_de(db, inscricao.id_titulo)
+    r = client.post("/baixar-titulo/", json={"id_titulo": id_devolucao, "valor_pago": 100, "forma_pagamento": "Pix", "id_conta_contabil_contrapartida": caixa}, headers=cabecalho)
+    assert r.status_code == 403 and "outra pessoa do Financeiro" in r.json()["detail"], r.text
+    assert _titulo(db, id_devolucao).status == "Pendente"
+    _baixar(client, auth_headers, id_devolucao, 100, caixa)
     assert _titulo(db, id_devolucao).status == "Pago"
 
 
@@ -217,6 +298,29 @@ def test_50_quem_chega_sem_inscricao_ao_evento_pago_entra_liberado_e_fica_devend
     db.rollback()
     inscricao = db.query(Inscricao).filter(Inscricao.contexto_tipo == "Evento", Inscricao.id_contexto == id_evento, Inscricao.id_pessoa == id_pessoa).one()
     assert inscricao.status == PRESENTE and _pendentes(db, titulo) == [("A Receber", 100)]
+
+
+def test_50_quem_saiu_da_associacao_sem_pagar_a_inscricao_nao_entra_como_se_tivesse_pago(client, auth_headers, db):
+    """A saída encerra a cobrança que ia vencer, mas a inscrição não fica paga. Para continuar no evento, a secretaria cancela e refaz a inscrição, com a cobrança de agora."""
+    from tests.test_regras_de_dinheiro_3012 import _desligar
+
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, titulo = _evento_pago(client, auth_headers, receita, valor=100)
+    porta = _emitir_token_portaria(client, auth_headers, id_evento)
+    id_associado, id_pessoa = _criar_pessoa_associada(client, auth_headers, db)
+    r = client.post(f"/api/eventos/{id_evento}/inscrever-associado", json={"id_associado": id_associado}, headers=auth_headers)
+    inscricao = r.json()["id_inscricao"]
+    _desligar(client, auth_headers, id_associado, "PEDIDO_VOLUNTARIO")
+    assert _titulo(db, _insc(db, inscricao).id_titulo).status == "Cancelado"
+    cartao = {"metodo": "carteirinha", "token_carteirinha": _token_carteirinha(client, id_associado)}
+    assert _na_porta(client, porta, **cartao).status_code == 402
+
+    _mudar_status(client, auth_headers, inscricao, CANCELADO)
+    _mudar_status(client, auth_headers, inscricao, PRE_INSCRITO)
+    assert _pendentes(db, titulo) == [("A Receber", 100)]
+    _baixar(client, auth_headers, _insc(db, inscricao).id_titulo, 100, caixa)
+    r = _na_porta(client, porta, **cartao)
+    assert r.status_code == 200 and r.json()["falta_pagar"] is False, r.text
 
 
 def test_50_o_certificado_so_sai_depois_de_pagar(client, auth_headers, db):
