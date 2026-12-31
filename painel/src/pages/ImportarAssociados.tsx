@@ -308,8 +308,8 @@ export function ImportarAssociadosPage() {
           <p className="mb-4 text-sm text-muted-foreground">
             Escolha a planilha salva como CSV, com os nomes das colunas na
             primeira linha. No Excel: Arquivo, Salvar como, tipo "CSV" (qualquer
-            um dos que aparecem). Nas Planilhas do Google: Arquivo, Fazer
-            download, "Valores separados por vírgula".
+            um dos que aparecem). Nas Planilhas do Google: Arquivo, baixar como
+            "Valores separados por vírgula".
           </p>
           <input
             type="file"

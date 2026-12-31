@@ -6,6 +6,7 @@ Secretário (outra pessoa) aprova. Só de ano encerrado e em que o sistema já e
 import json
 import uuid
 from datetime import datetime
+from unittest.mock import patch
 
 import pytest
 
@@ -49,7 +50,8 @@ def ano_com_atividades(db):
     """Monta, uma vez só (o banco de teste é da sessão inteira), um ano de atividades em 2015 (e ruídos que NÃO podem entrar)."""
     if _MONTADO:
         return _MONTADO
-    associados_antes = relatorio_anual.montar(db, ANO)["associados_no_fim_do_ano"]  # outros testes deixam no banco quem entrou antes de 2016
+    with patch.object(relatorio_anual, "MINIMO_PUBLICAVEL", 1):  # o número de verdade, também quando são menos de 5
+        associados_antes = relatorio_anual.montar(db, ANO)["associados_no_fim_do_ano"]  # outros testes deixam no banco quem entrou antes de 2016
     m = uuid.uuid4().hex[:6]
 
     def projeto(nome, visibilidade, status, inicio, fim=None):

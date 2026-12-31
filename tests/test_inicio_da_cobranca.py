@@ -12,7 +12,7 @@ from tests.test_situacao import _criar_associado
 
 LOTE, BLOCO, MESES = "/api/contribuicoes/gerar-cobrancas/", "/api/titulos/gerar-cobranca-bloco", "/api/contribuicoes/meses-de-cobranca"
 REGRA = "/api/configuracoes/INICIO_DA_COBRANCA"
-SUFIXOS = count(75)  # o código das contas não se repete no banco dos testes
+SUFIXOS = count(7500)  # o código das contas não se repete no banco dos testes
 
 
 @pytest.fixture

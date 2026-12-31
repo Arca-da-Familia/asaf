@@ -82,7 +82,7 @@ def importar_lote(
         data_nasc = datetime.combine(linha.data_nascimento, datetime.min.time()) if linha.data_nascimento else None
         veredito = verificar_duplicidade(db, linha.nome_completo, linha.cpf, data_nasc)
         if veredito["tipo"] is not None:
-            erros.append({"indice": i, "motivo": f"Duplicidade não resolvida ({veredito['tipo']}) - use 'ignorar' ou resolva antes de reenviar."})
+            erros.append({"indice": i, "motivo": f"Já está no cadastro: {veredito['nome_encontrado']}."})
             continue
 
         categoria = categorias.get(normalizar_nome(linha.categoria))
