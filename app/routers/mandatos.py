@@ -155,8 +155,12 @@ def encerrar_mandato(id_mandato: int, dados: MandatoEncerrar, request: Request, 
             forma=dados.quem_assume.forma, fim=dados.quem_assume.data_fim_previsto,
         )
         return troca_da_presidencia.auditar_o_pedido(db, usuario, troca, request)
+    return encerrar(db, usuario, mandato, dados.motivo, request, dados.referencia_ato)
 
-    marcar_o_fim(db, mandato, dados.motivo, dados.referencia_ato)
+
+def encerrar(db: Session, usuario, mandato: Mandato, motivo: str, request: Request, referencia_ato: Optional[str] = None) -> dict:
+    """O encerramento que não troca o Presidente. Quem chama já conferiu quem é e entrou na fila dos mandatos."""
+    marcar_o_fim(db, mandato, motivo, referencia_ato)
     try:
         if (mandato.orgao_codigo, mandato.cargo_codigo) == (ORGAO_DIRETORIA, PRESIDENTE) and not em_exercicio_na_diretoria(db, PRESIDENTE):
             raise HTTPException(
@@ -172,7 +176,7 @@ def encerrar_mandato(id_mandato: int, dados: MandatoEncerrar, request: Request, 
 
     registrar_auditoria(  # a linha da Auditoria grava junto o encerramento
         db, usuario, "mandatos", "ENCERRADO", id_registro_afetado=mandato.id_mandato,
-        dados_depois={"motivo": dados.motivo, "referencia_ato": dados.referencia_ato}, ip_origem=request.client.host if request.client else None,
+        dados_depois={"motivo": motivo, "referencia_ato": referencia_ato}, ip_origem=request.client.host if request.client else None,
     )
 
     # Art. 26 do estatuto: sem substituto imediato no órgão/cargo, a Assembleia Geral precisa ser

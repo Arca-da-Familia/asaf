@@ -178,6 +178,8 @@ def serializar(db: Session, usuario: Usuario, troca: TrocaDaPresidencia) -> dict
         "id_troca": troca.id_troca, "motivo": troca.motivo, "forma": troca.forma, "referencia_ato": troca.referencia_ato, "pedida_em": troca.pedida_em,
         "quem_sai": _nome(db, sai.id_associado) if sai else None, "quem_assume": _nome(db, troca.id_associado_que_assume),
         "quem_pediu": pediu.nome_completo if pediu else None, "data_inicio": troca.data_inicio, "data_fim_previsto": troca.data_fim_previsto,
+        # o texto de quem renuncia, para quem vai decidir abrir (ver `renuncia_ao_cargo.ler_a_declaracao`)
+        "id_mandato_da_declaracao": sai.id_mandato if sai and sai.declaracao_de_renuncia and confirma else None,
         "pode_confirmar": confirma, "pode_recusar": confirma and not _e_quem_sai(db, usuario, troca), "pode_cancelar": _quem_cancela(db, usuario, troca),
     }
 
@@ -204,8 +206,10 @@ def _a_espera_ou_recusa(db: Session, id_troca: int) -> TrocaDaPresidencia:
     return troca
 
 
-def _decidir(usuario: Usuario, troca: TrocaDaPresidencia, situacao: str) -> None:
+def _decidir(db: Session, usuario: Usuario, troca: TrocaDaPresidencia, situacao: str) -> None:
     troca.situacao, troca.id_usuario_decidiu, troca.decidida_em = situacao, usuario.id_usuario, datetime.utcnow()
+    if situacao != CONFIRMADA and troca.id_mandato_que_sai:  # a renúncia que não aconteceu: o texto dela não tem por que ficar
+        db.get(Mandato, troca.id_mandato_que_sai).declaracao_de_renuncia = None
 
 
 @router.post("/{id_troca}/confirmar", summary="Confirmar a troca do Presidente: a segunda pessoa, com a senha dela")
@@ -222,7 +226,7 @@ def confirmar(id_troca: int, dados: ConfirmarComSenha, request: Request, db: Ses
     except Exception:
         db.rollback()
         raise
-    _decidir(usuario, troca, CONFIRMADA)
+    _decidir(db, usuario, troca, CONFIRMADA)
     troca.id_mandato_novo = novo.id_mandato
     _avisar(db, {*contas_da_diretoria(db), troca.id_usuario_pediu}, "A troca do Presidente foi confirmada", (
         f"{_nome(db, novo.id_associado)} é Presidente a partir de {novo.data_inicio:%d/%m/%Y}, com mandato até {novo.data_fim_previsto:%d/%m/%Y}."
@@ -253,7 +257,7 @@ def recusar(id_troca: int, dados: RecusarTroca, request: Request, db: Session = 
         raise HTTPException(status_code=403, detail=RECUSA_DE_QUEM_PEDIU)
     if _e_quem_sai(db, usuario, troca):
         raise HTTPException(status_code=403, detail="O Presidente que está saindo pode confirmar a troca, mas a recusa é de outra pessoa da Diretoria.")
-    _decidir(usuario, troca, RECUSADA)
+    _decidir(db, usuario, troca, RECUSADA)
     troca.motivo_recusa = dados.motivo
     _avisar(db, [troca.id_usuario_pediu], "A troca do Presidente foi recusada", f"Nada mudou nos mandatos. Motivo: {dados.motivo}")
     registrar_auditoria(db, usuario, "trocas_da_presidencia", "TROCA_RECUSADA", id_registro_afetado=troca.id_troca, ip_origem=ip_publico(request))
@@ -270,7 +274,7 @@ def cancelar(id_troca: int, request: Request, db: Session = Depends(get_db), usu
     troca = _a_espera_ou_recusa(db, id_troca)
     if not _quem_cancela(db, usuario, troca):
         raise HTTPException(status_code=403, detail="Só quem pediu a troca cancela o pedido.")
-    _decidir(usuario, troca, CANCELADA)
+    _decidir(db, usuario, troca, CANCELADA)
     _avisar(db, sorted(quem_pode_confirmar(db, troca)), "O pedido de troca do Presidente foi cancelado", "Nada mudou nos mandatos.")
     registrar_auditoria(db, usuario, "trocas_da_presidencia", "TROCA_CANCELADA", id_registro_afetado=troca.id_troca, ip_origem=ip_publico(request))
     return {"mensagem": "Pedido cancelado. Nada mudou nos mandatos."}

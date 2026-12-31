@@ -50,7 +50,7 @@ def serializar_mandato(m: Mandato) -> dict:
         "id_mandato": m.id_mandato, "id_associado": m.id_associado, "orgao_codigo": m.orgao_codigo,
         "cargo_codigo": m.cargo_codigo, "data_inicio": m.data_inicio, "data_fim_previsto": m.data_fim_previsto,
         "data_fim_efetivo": m.data_fim_efetivo, "motivo_encerramento": m.motivo_encerramento,
-        "ato_origem": m.ato_origem, "vigente": m.vigente(),
+        "ato_origem": m.ato_origem, "vigente": m.vigente(), "tem_declaracao_de_renuncia": m.declaracao_de_renuncia is not None,
     }
 
 

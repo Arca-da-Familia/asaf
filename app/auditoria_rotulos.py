@@ -229,6 +229,7 @@ ROTULO_DA_ACAO: dict[str, str] = {
     "EMITIR_CRACHA": "Crachá emitido",
     "EMPATE_RESOLVIDO": "Empate resolvido",
     "ENCERRADA": "Encerramento",
+    "DECLARACAO_DE_RENUNCIA_LIDA": "Declaração de renúncia lida",
     "ENCERRADO": "Encerramento",
     "ENCERRAMENTO": "Encerramento",
     "ENVIADO_REVISAO": "Enviado para revisão",

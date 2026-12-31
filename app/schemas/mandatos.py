@@ -48,6 +48,18 @@ class ConfirmarComSenha(BaseModel):
     senha: str
 
 
+class Renunciar(BaseModel):
+    declaracao: str
+    senha: str
+
+    @field_validator("declaracao")
+    @classmethod
+    def validar_declaracao(cls, v):
+        if not 5 <= len(v.strip()) <= 4000:
+            raise ValueError("Escreva por que você renuncia (de 5 a 4.000 letras).")
+        return v.strip()
+
+
 class RecusarTroca(BaseModel):
     motivo: str
 
