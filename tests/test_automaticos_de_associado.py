@@ -430,6 +430,7 @@ def test_a_pausa_do_servidor_para_a_rodada_sem_alarme(monkeypatch):
     esp = importlib.util.spec_from_file_location("enviar_lembretes", "scripts/enviar_lembretes_de_mensalidade.py")
     roteiro = importlib.util.module_from_spec(esp)
     esp.loader.exec_module(roteiro)
+    monkeypatch.setattr("scripts.conferir_link_de_descadastro.motivo_para_nao_enviar", lambda: None)
     for parou, saida in [(None, 0), ("pausa", 0), ("conexao", 1), ("limite", 1), ("remetente", 1)]:
         monkeypatch.setattr(lembretes, "rodada_de_lembretes", lambda db, parou=parou: {"enviados": [], "falhas": 0, "parou": parou})
         assert roteiro.main() == saida, parou
