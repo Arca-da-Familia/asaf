@@ -227,9 +227,9 @@ def popular(client, db, admin_headers: dict | None = None, admin_senha: str | No
     contas: dict[str, "PlanoDeContas"] = {}
 
     def financeiro():
-        exercicio = db.query(Exercicio).filter(Exercicio.ano == 2026).first()
-        if exercicio is None:
-            _ok(client.post("/api/exercicios/", json={"ano": 2026}, headers=admin_headers))
+        ano = contabilidade.data_de_competencia(db).year  # o de hoje: é nele que os lançamentos de teste caem
+        if db.query(Exercicio).filter(Exercicio.ano == ano).first() is None:
+            _ok(client.post("/api/exercicios/", json={"ano": ano}, headers=admin_headers))
         for chave, codigo, descricao, tipo in (
             ("caixa", "1.01.01", "Caixa e banco (teste)", "Ativo"), ("receita", "4.01.01", "Repasses de emendas (teste)", "Receita"),
             ("despesa", "5.01.01", "Despesas de projetos (teste)", "Despesa"),
@@ -335,11 +335,10 @@ def popular(client, db, admin_headers: dict | None = None, admin_senha: str | No
                               "assinado_em": _hoje_em_belem()},
                         files={"arquivo": ("oficina.jpg", imagem_jpeg("oficina de percussão", (120, 60, 140)), "image/jpeg")}))
         # livro-caixa: um recebimento e um pagamento no centro de custo exclusivo da emenda
-        exercicio = db.query(Exercicio).filter(Exercicio.ano == 2026).first()
         centro = parceria["id_centro_custo"]
-        contabilidade.criar_lancamento(db, exercicio=exercicio, historico="Repasse da 1ª parcela (teste)", tipo_origem="HOMOLOGACAO", partidas=[
+        contabilidade.criar_lancamento(db, historico="Repasse da 1ª parcela (teste)", tipo_origem="HOMOLOGACAO", partidas=[
             (contas["caixa"].id_conta, contabilidade.DEBITO, Decimal("25000"), centro), (contas["receita"].id_conta, contabilidade.CREDITO, Decimal("25000"), centro)])
-        contabilidade.criar_lancamento(db, exercicio=exercicio, historico="Pagamento de instrumentos (teste)", tipo_origem="HOMOLOGACAO", partidas=[
+        contabilidade.criar_lancamento(db, historico="Pagamento de instrumentos (teste)", tipo_origem="HOMOLOGACAO", partidas=[
             (contas["despesa"].id_conta, contabilidade.DEBITO, Decimal("4200"), centro), (contas["caixa"].id_conta, contabilidade.CREDITO, Decimal("4200"), centro)])
         db.commit()
         pendentes = _ok(client.get(f"/api/parcerias/{id_parceria}", headers=gestor)).json()["lancamentos_sem_classificacao"]

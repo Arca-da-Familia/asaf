@@ -611,6 +611,7 @@ def seed_configuracoes_institucionais():
         # v4.7 - vagas/lista de espera: quantas horas quem é promovido da lista de espera tem
         # pra confirmar antes de perder a vaga pro próximo da fila (ver app/services/vagas.py).
         {"chave": "PRAZO_CONFIRMACAO_LISTA_ESPERA_HORAS", "valor": "24", "tipo": "numero", "categoria": "regras", "descricao": "Horas que quem é promovido da lista de espera de um evento tem para confirmar a inscrição antes de perder a vaga para o próximo da fila."},
+        {"chave": "PERCENTUAL_REEMBOLSO_CANCELAMENTO_PADRAO", "valor": "0", "tipo": "numero", "categoria": "regras", "descricao": "Quanto volta (de 0 a 100, em %) para quem pagou a inscrição em um evento, ou a reserva de um espaço, e cancela depois do prazo. Vale quando o evento ou o espaço não tem percentual próprio. Quem cancela dentro do prazo, ou teve o evento cancelado pela ASAF, recebe tudo."},
     ]
     # módulo Instituição (v5.4h): contatos e redes (campos novos) e, para cada campo que pode ir para o site, a marca "vai para o site"
     # (`PUBLICO__<CHAVE>`, verdadeiro/falso, ajustável no painel). Ver app/services/instituicao.py.

@@ -14,6 +14,9 @@ import os
 import sys
 import traceback
 
+# em INFO, elas anotam o endereço inteiro de cada pedido, com os parâmetros: isso não entra num registro público
+BIBLIOTECAS_DE_REDE = ("httpx", "httpx2", "httpcore", "httpcore2", "urllib3")
+
 AVISO = "a mensagem fica fora do registro: pode trazer dado pessoal"
 
 
@@ -38,6 +41,8 @@ def configurar() -> None:
     raiz = logging.getLogger()
     raiz.handlers[:] = [manipulador]
     raiz.setLevel(logging.INFO)
+    for biblioteca in BIBLIOTECAS_DE_REDE:
+        logging.getLogger(biblioteca).setLevel(logging.WARNING)
 
     def erro_sem_captura(tipo, valor, tb):
         sys.stderr.write(sem_valores(tipo, valor, tb) + "\n")

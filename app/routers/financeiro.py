@@ -23,7 +23,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import case, func, or_
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -45,7 +45,7 @@ from app.schemas.financeiro import (
     TituloCriar, BaixarTitulo, SaidaRegistrar, TransferenciaCriar,
 )
 from app.security import exigir_alguma_permissao, exigir_permissao
-from app.services import armazenamento, auditoria_financeira, cpf_protegido, conciliacao, contabilidade, contribuicoes, lancamento_tardio, negociacao, pix as pix_service
+from app.services import armazenamento, auditoria_financeira, cpf_protegido, conciliacao, contabilidade, contribuicoes, estorno, lancamento_tardio, negociacao, pix as pix_service
 from app.services.busca import numero_que_cabe_no_banco
 from app.services.categoria_associado import recalcular_categoria_associado
 from app.services.formato import reais
@@ -77,8 +77,12 @@ def listar_exercicios(db: Session = Depends(get_db), _usuario=Depends(_permissao
 
 @router.post("/api/exercicios/", summary="Abrir Exercício Contábil")
 def abrir_exercicio(dados: ExercicioAbrir, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
-    if db.query(Exercicio).filter(Exercicio.status == "Aberto").first():
-        raise HTTPException(status_code=400, detail="Já existe um exercício aberto. Feche-o antes de abrir outro.")
+    # na virada do ano os dois ficam abertos juntos: o que está terminando (ainda recebe o que é dele) e o novo. Nunca mais que dois, nunca anos separados.
+    abertos = [ano for (ano,) in db.query(Exercicio.ano).filter(Exercicio.status == "Aberto").order_by(Exercicio.ano).all()]
+    if len(abertos) >= 2:
+        raise HTTPException(status_code=400, detail=f"Já existem dois exercícios abertos ({abertos[0]} e {abertos[-1]}). Feche o mais antigo antes de abrir outro.")
+    if abertos and abs(abertos[0] - dados.ano) > 1:
+        raise HTTPException(status_code=400, detail=f"Já existe um exercício aberto ({abertos[0]}). Junto com ele só pode ficar aberto o ano vizinho, na virada do ano.")
     if db.query(Exercicio).filter(Exercicio.ano == dados.ano).first():
         raise HTTPException(status_code=400, detail="Já existe um exercício cadastrado para este ano.")
     exercicio = Exercicio(ano=dados.ano, status="Aberto", id_usuario_abertura=usuario.id_usuario)
@@ -94,7 +98,7 @@ def abrir_exercicio(dados: ExercicioAbrir, request: Request, db: Session = Depen
 
 @router.post("/api/exercicios/{id_exercicio}/fechar", summary="Fechar Exercício Contábil")
 def fechar_exercicio(id_exercicio: int, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
-    exercicio = db.query(Exercicio).filter(Exercicio.id_exercicio == id_exercicio).first()
+    exercicio = db.query(Exercicio).filter(Exercicio.id_exercicio == id_exercicio).with_for_update(key_share=True).first()  # espera quem está lançando nele
     if not exercicio:
         raise HTTPException(status_code=404, detail="Exercício não encontrado.")
     if exercicio.status != "Aberto":
@@ -704,7 +708,32 @@ def listar_livro_caixa(
 
 # v5.4h - SAÍDA REGISTRADA (decisão do Presidente, 2026-10-08). O sistema é só o REGISTRO do que já aconteceu: nada de fila de "aguardando
 # assinatura" (a dupla assinatura é do banco). A saída entra com categoria, nota fiscal e comprovante, e a Auditoria financeira do Conselho
-# Fiscal confere depois do fato. Se a baixa for recusada (exercício fechado, conta errada...), o título criado para ela não fica para trás.
+# Fiscal confere depois do fato. O título, a baixa e a Auditoria entram juntos: se qualquer parte for recusada ou falhar, nada fica gravado.
+
+
+def _exigir_anexo_enviado(caminho: str, qual: str) -> None:
+    """O anexo tem de ser um arquivo que `POST /api/comprovantes/` guardou: um texto qualquer deixaria a Auditoria do Conselho Fiscal sem o que abrir."""
+    pasta_e_nome = armazenamento.separar_url(caminho)
+    if not pasta_e_nome or pasta_e_nome[0] != "comprovantes" or armazenamento.obter().ler(*pasta_e_nome) is None:
+        raise HTTPException(status_code=400, detail=f"O arquivo do anexo ({qual}) não foi encontrado. Envie o arquivo de novo.")
+
+
+def _saida_ja_registrada(db: Session, dados: SaidaRegistrar) -> Optional[tuple[TituloFinanceiro, LancamentoContabil]]:
+    """O mesmo envio que chegou de novo (clique duplo, queda da rede): cada arquivo enviado ganha um nome só dele, então a mesma nota E o mesmo comprovante,
+    com o mesmo valor, data, contas e quem recebeu, são a mesma saída. A estornada não conta: pode ser registrada de novo."""
+    return (
+        db.query(TituloFinanceiro, LancamentoContabil)
+        .join(LancamentoContabil, LancamentoContabil.id_titulo == TituloFinanceiro.id_titulo)
+        .filter(
+            TituloFinanceiro.tipo_titulo == "A Pagar", TituloFinanceiro.nota_fiscal == dados.nota_fiscal, TituloFinanceiro.valor_original == dados.valor,
+            TituloFinanceiro.id_conta_contabil == dados.id_conta_contabil, TituloFinanceiro.id_fornecedor == dados.id_fornecedor,
+            TituloFinanceiro.id_associado == dados.id_associado,
+            LancamentoContabil.tipo_origem == "BAIXA_TITULO", LancamentoContabil.estornado.is_(False), LancamentoContabil.comprovante == dados.comprovante,
+            LancamentoContabil.data_competencia == datetime.combine(dados.data_pagamento, datetime.min.time()),
+            LancamentoContabil.partidas.any(PartidaContabil.id_conta == dados.id_conta_contabil_contrapartida),
+        )
+        .order_by(LancamentoContabil.id_lancamento).first()
+    )
 
 
 @router.post("/api/saidas/registrar", summary="Registrar uma saída que já aconteceu (lança o título e dá a baixa de uma vez)")
@@ -718,30 +747,37 @@ def registrar_saida(dados: SaidaRegistrar, request: Request, db: Session = Depen
     if dados.id_fornecedor and not db.query(Fornecedor).filter(Fornecedor.id_fornecedor == dados.id_fornecedor).first():
         raise HTTPException(status_code=404, detail="Fornecedor não encontrado.")
 
+    _exigir_anexo_enviado(dados.nota_fiscal, "nota fiscal")
+    _exigir_anexo_enviado(dados.comprovante, "comprovante do pagamento")
+
+    dias_ate_o_lancamento = max(0, (lancamento_tardio.hoje_da_associacao(db) - dados.data_pagamento).days)
+    tardio = dias_ate_o_lancamento > lancamento_tardio.dias_para_lancamento_tardio(db)
+    if db.get_bind().dialect.name == "postgresql":  # dois envios iguais ao mesmo tempo passam um de cada vez, e o segundo já acha o primeiro
+        db.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"saida:{dados.nota_fiscal}"))))
+    repetida = _saida_ja_registrada(db, dados)
+    if repetida:
+        titulo, lancamento = repetida
+        return {
+            "mensagem": "Esta saída já estava registrada: nada foi lançado de novo.", "id_titulo": titulo.id_titulo, "id_lancamento": lancamento.id_lancamento,
+            "numero_sequencial": lancamento.numero_sequencial, "dias_ate_o_lancamento": dias_ate_o_lancamento, "lancamento_tardio": tardio,
+        }
+
     titulo = TituloFinanceiro(
         tipo_titulo="A Pagar", id_conta_contabil=dados.id_conta_contabil, id_associado=dados.id_associado, id_fornecedor=dados.id_fornecedor,
         descricao=dados.descricao, valor_original=dados.valor, saldo_devedor=dados.valor,
         data_vencimento=datetime.combine(dados.data_despesa, datetime.min.time()), nota_fiscal=dados.nota_fiscal,
     )
     db.add(titulo)
-    db.commit()
-    db.refresh(titulo)
-    try:
-        baixa = baixar_titulo(
-            BaixarTitulo(
-                id_titulo=titulo.id_titulo, valor_pago=dados.valor, forma_pagamento=dados.forma_pagamento,
-                id_conta_contabil_contrapartida=dados.id_conta_contabil_contrapartida, id_centro_custo=dados.id_centro_custo,
-                data_competencia=datetime.combine(dados.data_pagamento, datetime.min.time()), comprovante=dados.comprovante,
-            ),
-            request, db, usuario,
-        )
-    except HTTPException:
-        db.rollback()
-        db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == titulo.id_titulo).delete()
-        db.commit()
-        raise
-    dias_ate_o_lancamento = max(0, (lancamento_tardio.hoje_da_associacao(db) - dados.data_pagamento).days)
-    tardio = dias_ate_o_lancamento > lancamento_tardio.dias_para_lancamento_tardio(db)
+    db.flush()
+    baixa, id_associado = _dar_baixa(
+        db,
+        BaixarTitulo(
+            id_titulo=titulo.id_titulo, valor_pago=dados.valor, forma_pagamento=dados.forma_pagamento,
+            id_conta_contabil_contrapartida=dados.id_conta_contabil_contrapartida, id_centro_custo=dados.id_centro_custo,
+            data_competencia=datetime.combine(dados.data_pagamento, datetime.min.time()), comprovante=dados.comprovante,
+        ),
+        usuario, _ip_origem(request),
+    )
     registrar_auditoria(
         db, usuario, "titulos_financeiros", "REGISTRAR_SAIDA", id_registro_afetado=titulo.id_titulo,
         dados_depois={
@@ -750,25 +786,50 @@ def registrar_saida(dados: SaidaRegistrar, request: Request, db: Session = Depen
             "forma_pagamento": dados.forma_pagamento, "dias_ate_o_lancamento": dias_ate_o_lancamento, "lancamento_tardio": tardio,
             "id_lancamento": baixa["id_lancamento"],
         },
-        ip_origem=_ip_origem(request),
+        ip_origem=_ip_origem(request), confirmar=False,
     )
+    db.commit()
+    if id_associado:
+        recalcular_categoria_associado(db, id_associado)
     return {
         "mensagem": "Saída registrada.", "id_titulo": titulo.id_titulo, "id_lancamento": baixa["id_lancamento"],
         "numero_sequencial": baixa["numero_sequencial"], "dias_ate_o_lancamento": dias_ate_o_lancamento, "lancamento_tardio": tardio,
     }
 
 
-@router.post("/baixar-titulo/", summary="Baixar Título / Razão Contábil")
-def baixar_titulo(dados: BaixarTitulo, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
-    exercicio = contabilidade.exigir_exercicio_aberto(db)
-    titulo = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == dados.id_titulo).first()
-    if not titulo:
-        raise HTTPException(status_code=404, detail="Título não encontrado.")
+def _titulo_travado(db: Session, id_titulo: int) -> Optional[TituloFinanceiro]:
+    """O título com a linha segura até o fim da transação: dois pagamentos ao mesmo tempo passam um de cada vez, e o segundo já vê o saldo do primeiro."""
+    return db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == id_titulo).with_for_update().populate_existing().first()
+
+
+def _exigir_titulo_em_aberto(titulo: TituloFinanceiro) -> None:
+    """Só o título com dívida em aberto recebe pagamento (baixa, crédito, Pix)."""
     if titulo.status == "Pago":
         raise HTTPException(status_code=400, detail="Este título já está totalmente pago.")
     if titulo.status == "Renegociado":
         # a dívida passou para as parcelas da negociação: pagar o original cobraria duas vezes
         raise HTTPException(status_code=400, detail="Este título foi renegociado: a dívida passou para as parcelas da negociação. Dê a baixa nas parcelas.")
+    if titulo.status == "Cancelado":
+        raise HTTPException(status_code=400, detail="Este título foi cancelado e não recebe pagamento. Se o dinheiro entrou mesmo, lance um título novo e dê a baixa nele.")
+
+
+@router.post("/baixar-titulo/", summary="Baixar Título / Razão Contábil")
+def baixar_titulo(dados: BaixarTitulo, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
+    resposta, id_associado = _dar_baixa(db, dados, usuario, _ip_origem(request))
+    db.commit()
+    if id_associado:
+        # v1.1 - pagamento é o gatilho principal: pode tirar o associado de Inadimplente.
+        recalcular_categoria_associado(db, id_associado)
+    return resposta
+
+
+def _dar_baixa(db: Session, dados: BaixarTitulo, usuario, ip_origem: Optional[str]) -> tuple[dict, Optional[int]]:
+    """A baixa e a Auditoria dela na transação de quem chama (não confirma). Devolve a resposta da rota e o associado do título, se houver."""
+    contabilidade.exigir_exercicio_aberto(db, dados.data_competencia)
+    titulo = _titulo_travado(db, dados.id_titulo)
+    if not titulo:
+        raise HTTPException(status_code=404, detail="Título não encontrado.")
+    _exigir_titulo_em_aberto(titulo)
     excedente = Decimal("0")
     conta_adiantamento = None
     if dados.valor_pago > titulo.saldo_devedor:
@@ -822,7 +883,7 @@ def baixar_titulo(dados: BaixarTitulo, request: Request, db: Session = Depends(g
             partidas.append((conta_adiantamento.id_conta, contabilidade.CREDITO, excedente, dados.id_centro_custo))
 
     lancamento = contabilidade.criar_lancamento(
-        db, exercicio=exercicio, historico=f"Baixa do título #{titulo.id_titulo} — {titulo.descricao}",
+        db, historico=f"Baixa do título #{titulo.id_titulo} — {titulo.descricao}",
         tipo_origem="BAIXA_TITULO", partidas=partidas, id_titulo=titulo.id_titulo,
         id_usuario=usuario.id_usuario, forma_pagamento=dados.forma_pagamento,
         data_competencia=dados.data_competencia, comprovante=dados.comprovante,
@@ -833,60 +894,41 @@ def baixar_titulo(dados: BaixarTitulo, request: Request, db: Session = Depends(g
             db, titulo=titulo, excedente=excedente,
             origem=f"Pagamento a maior do título #{titulo.id_titulo} — {titulo.descricao}",
         )
-    db.commit()
-    db.refresh(lancamento)
     registrar_auditoria(
         db, usuario, "lancamentos_contabeis", "BAIXA_TITULO", id_registro_afetado=lancamento.id_lancamento,
         dados_depois={
             "id_titulo": titulo.id_titulo, "numero_sequencial": lancamento.numero_sequencial,
-            "valor": str(dados.valor_pago), "saldo_devedor_restante": str(titulo.saldo_devedor),
+            "valor": str(dados.valor_pago), "saldo_devedor_restante": str(Decimal(titulo.saldo_devedor).quantize(Decimal("0.01"))),
             "excedente_credito": str(excedente) if excedente > 0 else None,
         },
-        ip_origem=_ip_origem(request),
+        ip_origem=ip_origem, confirmar=False,
     )
-    if titulo.id_associado:
-        # v1.1 - pagamento é o gatilho principal: pode tirar o associado de Inadimplente.
-        recalcular_categoria_associado(db, titulo.id_associado)
     return {
         "mensagem": "Lançamento registrado no razão contábil.", "saldo_restante": titulo.saldo_devedor,
         "id_lancamento": lancamento.id_lancamento, "numero_sequencial": lancamento.numero_sequencial,
         "id_credito_gerado": credito.id_credito if credito else None,
-    }
+    }, titulo.id_associado
 
 
 @router.post("/api/lancamentos/{id_lancamento}/estornar", summary="Estornar Lançamento Contábil")
 def estornar_lancamento_endpoint(id_lancamento: int, dados: EstornoCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
     """v3.0 - imutabilidade: lançamento registrado nunca é editado nem apagado. Correção é
     estorno motivado (novo lançamento com cada partida invertida, mesmo valor) + o lançamento
-    original marcado `estornado`, nunca removido - ambos ficam visíveis no razão contábil."""
-    original = db.query(LancamentoContabil).filter(LancamentoContabil.id_lancamento == id_lancamento).first()
-    if not original:
-        raise HTTPException(status_code=404, detail="Lançamento não encontrado.")
-
-    # v5.4h: título aprovado pelo Conselho Fiscal está travado (só se estorna depois que um conselheiro reabrir a auditoria dele)
-    auditoria_financeira.exigir_titulo_destravado(db, original.id_titulo, "estornar o lançamento dele")
-    valor_original = contabilidade.valor_total_lancamento(original)
-    estorno = contabilidade.estornar_lancamento(db, original=original, motivo=dados.motivo, id_usuario=usuario.id_usuario)
-
-    titulo = None
-    if original.id_titulo:
-        titulo = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == original.id_titulo).first()
-        if titulo:
-            titulo.saldo_devedor += valor_original
-            if titulo.saldo_devedor > titulo.valor_original:
-                titulo.saldo_devedor = titulo.valor_original
-            titulo.status = "Pendente"
-    db.commit()
-    db.refresh(estorno)
+    original marcado `estornado`, nunca removido - ambos ficam visíveis no razão contábil. O que nasceu do lançamento (crédito, receita reconhecida,
+    doação) é desfeito junto, conforme a origem dele: app/services/estorno.py."""
+    original, lancado, desfeito = estorno.estornar(db, id_lancamento=id_lancamento, motivo=dados.motivo, id_usuario=usuario.id_usuario, ip_origem=_ip_origem(request))
     registrar_auditoria(
         db, usuario, "lancamentos_contabeis", "ESTORNO", id_registro_afetado=original.id_lancamento,
         dados_antes={"estornado": False},
-        dados_depois={"id_lancamento_estorno": estorno.id_lancamento, "numero_sequencial": estorno.numero_sequencial, "motivo": dados.motivo},
-        ip_origem=_ip_origem(request),
+        dados_depois={"id_lancamento_estorno": lancado.id_lancamento, "numero_sequencial": lancado.numero_sequencial, "motivo": dados.motivo, **desfeito},
+        ip_origem=_ip_origem(request), confirmar=False,
     )
-    if titulo and titulo.id_associado:
-        recalcular_categoria_associado(db, titulo.id_associado)
-    return {"mensagem": "Lançamento estornado.", "id_lancamento_estorno": estorno.id_lancamento, "numero_sequencial": estorno.numero_sequencial}
+    db.commit()
+    if original.id_titulo:
+        id_associado = db.query(TituloFinanceiro.id_associado).filter(TituloFinanceiro.id_titulo == original.id_titulo).scalar()
+        if id_associado:
+            recalcular_categoria_associado(db, id_associado)
+    return {"mensagem": "Lançamento estornado.", "id_lancamento_estorno": lancado.id_lancamento, "numero_sequencial": lancado.numero_sequencial}
 
 
 # ==========================================
@@ -898,9 +940,9 @@ def criar_transferencia(dados: TransferenciaCriar, request: Request, db: Session
     não duas entradas soltas que podem divergir: por baixo, é só mais um caso de uso de
     `contabilidade.criar_lancamento` (débito na conta de destino, crédito na de origem), exposto
     aqui pra quem opera não precisar montar a partida na mão."""
+    contabilidade.exigir_exercicio_aberto(db, dados.data_competencia)
     if dados.id_conta_financeira_origem == dados.id_conta_financeira_destino:
         raise HTTPException(status_code=400, detail="A conta de origem e a de destino não podem ser a mesma.")
-    exercicio = contabilidade.exigir_exercicio_aberto(db)
     origem = db.query(ContaFinanceira).filter(ContaFinanceira.id_conta_financeira == dados.id_conta_financeira_origem).first()
     if not origem:
         raise HTTPException(status_code=404, detail="Conta financeira de origem não encontrada.")
@@ -913,7 +955,7 @@ def criar_transferencia(dados: TransferenciaCriar, request: Request, db: Session
         (origem.id_conta, contabilidade.CREDITO, dados.valor, dados.id_centro_custo),
     ]
     lancamento = contabilidade.criar_lancamento(
-        db, exercicio=exercicio, historico=dados.historico, tipo_origem="TRANSFERENCIA",
+        db, historico=dados.historico, tipo_origem="TRANSFERENCIA",
         partidas=partidas, id_usuario=usuario.id_usuario,
         data_competencia=dados.data_competencia, comprovante=dados.comprovante,
     )
@@ -1011,9 +1053,11 @@ def cadastrar_plano_contribuicao(dados: PlanoDeContribuicaoCriar, request: Reque
     )
     db.add(novo_plano)
     db.flush()
+    # o valor inicial vale desde o dia 1 do mês do cadastro (no dia de Belém): a cobrança do mês usa o valor do dia 1, e o plano novo já entra nela
+    hoje = lancamento_tardio.hoje_da_associacao(db)
     db.add(ValorPlanoContribuicao(
         id_plano=novo_plano.id_plano, valor=dados.valor_inicial,
-        data_vigencia_inicio=datetime.utcnow(), id_usuario_registro=usuario.id_usuario,
+        data_vigencia_inicio=datetime(hoje.year, hoje.month, 1), id_usuario_registro=usuario.id_usuario,
     ))
     db.commit()
     registrar_auditoria(
@@ -1205,15 +1249,7 @@ def gerar_cobranca_bloco_endpoint(dados: GerarCobrancaBlocoRequest, request: Req
     cobrir algum mês do intervalo (ver app/services/contribuicoes.py::gerar_cobranca_bloco)."""
     titulo = contribuicoes.gerar_cobranca_bloco(
         db, id_associado=dados.id_associado, id_plano_contribuicao=dados.id_plano_contribuicao,
-        competencia_inicio=dados.competencia_inicio, id_usuario=usuario.id_usuario,
-    )
-    registrar_auditoria(
-        db, usuario, "titulos_financeiros", "GERACAO_COBRANCA_BLOCO", id_registro_afetado=titulo.id_titulo,
-        dados_depois={
-            "id_associado": titulo.id_associado, "competencia": titulo.competencia,
-            "competencia_fim": titulo.competencia_fim, "valor_original": str(titulo.valor_original),
-        },
-        ip_origem=_ip_origem(request),
+        competencia_inicio=dados.competencia_inicio, id_usuario=usuario.id_usuario, ip_origem=_ip_origem(request),
     )
     return {
         "mensagem": "Título-bloco gerado.", "id_titulo": titulo.id_titulo,
@@ -1231,17 +1267,9 @@ def gerar_cobrancas_endpoint(dados: GerarCobrancasRequest, request: Request, db:
     nada é gravado. `confirmar=true` grava de fato, e é sempre seguro rodar de novo na mesma
     competência: título já gerado nunca duplica (ver `TituloFinanceiro.uq_titulo_cobranca_por_competencia`
     e `app/services/contribuicoes.py::gerar_cobrancas`)."""
-    resultado = contribuicoes.gerar_cobrancas(db, competencia=dados.competencia, confirmar=dados.confirmar, id_usuario=usuario.id_usuario)
-    if dados.confirmar:
-        registrar_auditoria(
-            db, usuario, "titulos_financeiros", "GERACAO_COBRANCAS_LOTE",
-            dados_depois={
-                "competencia": dados.competencia, "total_gerados": resultado["total_gerados"],
-                "valor_total": str(resultado["valor_total"]),
-            },
-            ip_origem=_ip_origem(request),
-        )
-    return resultado
+    return contribuicoes.gerar_cobrancas(
+        db, competencia=dados.competencia, confirmar=dados.confirmar, id_usuario=usuario.id_usuario, ip_origem=_ip_origem(request),
+    )
 
 
 # ==========================================
@@ -1252,8 +1280,7 @@ def gerar_pix_titulo(id_titulo: int, db: Session = Depends(get_db), _usuario=Dep
     titulo = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == id_titulo).first()
     if not titulo:
         raise HTTPException(status_code=404, detail="Título não encontrado.")
-    if titulo.status == "Pago":
-        raise HTTPException(status_code=400, detail="Este título já está pago.")
+    _exigir_titulo_em_aberto(titulo)
 
     payload = pix_service.payload_pix_do_titulo(db, titulo)
     return {"payload": payload, "valor": titulo.saldo_devedor}
@@ -1278,12 +1305,14 @@ def listar_creditos_associado(id_associado: int, db: Session = Depends(get_db), 
 @router.post("/api/creditos-associado/aplicar", summary="Aplicar Crédito de Associado em um título")
 def aplicar_credito_endpoint(dados: AplicarCreditoRequest, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_financeiro)):
     exercicio = contabilidade.exigir_exercicio_aberto(db)
-    credito = db.query(CreditoAssociado).filter(CreditoAssociado.id_credito == dados.id_credito).first()
+    # a mesma ordem do estorno (título, depois crédito), para um não esperar pelo outro
+    titulo = _titulo_travado(db, dados.id_titulo)
+    credito = db.query(CreditoAssociado).filter(CreditoAssociado.id_credito == dados.id_credito).with_for_update().populate_existing().first()
     if not credito:
         raise HTTPException(status_code=404, detail="Crédito não encontrado.")
-    titulo = db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == dados.id_titulo).first()
     if not titulo:
         raise HTTPException(status_code=404, detail="Título não encontrado.")
+    _exigir_titulo_em_aberto(titulo)
 
     valor_aplicado = contribuicoes.aplicar_credito(
         db, credito=credito, titulo=titulo, id_conta_contabil_adiantamento=dados.id_conta_contabil_adiantamento,

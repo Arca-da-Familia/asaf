@@ -51,7 +51,7 @@ def _mensalidade_vencida(db, associado, dias=60):
     from app.models.financeiro import TituloFinanceiro
 
     db.add(TituloFinanceiro(
-        id_associado=associado.id_associado, tipo_titulo="Mensalidade", descricao="teste da credencial", valor_original=50, saldo_devedor=50,
+        id_associado=associado.id_associado, tipo_titulo="A Receber", descricao="teste da credencial", valor_original=50, saldo_devedor=50,
         status="Pendente", data_vencimento=datetime.utcnow() - timedelta(days=dias),
     ))
     db.commit()

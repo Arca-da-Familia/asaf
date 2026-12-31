@@ -22,6 +22,7 @@ concurrency:
 
 jobs:
   expirar-promocoes:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -135,9 +136,16 @@ jobs:
 
       # v6.2a - os avisos do mural marcados "também por e-mail" saem em lotes (teto por rodada e por dia, em Configurações > Regras do sistema; a conta do Google envia até 2.000 por dia).
       # Recusa de um endereço fica registrada no aviso e não derruba o passo; ele FALHA (sai com 1) se não conseguir conectar ao servidor de e-mail ou se o servidor recusar o remetente.
+      # O link "não quero mais receber" de cada e-mail é assinado com o JWT_SECRET, a mesma chave das sessões do sistema: ela é lida SÓ aqui, mascarada antes de
+      # qualquer uso, e nunca vai para o $GITHUB_ENV, para outro passo nem para um argumento. Sem ela nada é enviado. Teste: tests/test_tarefas_segredos_dos_pipelines.py.
       - name: Enviar por e-mail os avisos do mural
         if: always()
-        run: PYTHONPATH=. python scripts/enviar_emails_de_avisos.py
+        run: |
+          JWT_SECRET=$(az keyvault secret show --vault-name kv-asaf-arca --name JWT-SECRET --query value -o tsv) || JWT_SECRET=""
+          if [ -z "$JWT_SECRET" ]; then echo "::error::O segredo JWT-SECRET não veio do cofre: nenhum e-mail foi enviado."; exit 1; fi
+          echo "::add-mask::$JWT_SECRET"
+          export JWT_SECRET
+          PYTHONPATH=. python scripts/enviar_emails_de_avisos.py
 
       - name: Fechar o banco para esta máquina (apaga a regra temporária)
         if: always()

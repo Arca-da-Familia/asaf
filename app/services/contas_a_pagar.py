@@ -11,12 +11,16 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from app.auditoria import registrar_auditoria
 from app.models.compras import ContaAPagarRecorrente
+from app.models.core import Usuario
 from app.models.financeiro import TituloFinanceiro
 from app.services.contribuicoes import _mes_ano, data_vencimento_da_competencia
 
 
-def gerar_contas_a_pagar(db: Session, *, competencia: str, confirmar: bool, id_usuario: Optional[int] = None) -> dict:
+def gerar_contas_a_pagar(
+    db: Session, *, competencia: str, confirmar: bool, id_usuario: Optional[int] = None, ip_origem: Optional[str] = None,
+) -> dict:
     _mes_ano(competencia)  # a prévia também recusa competência inválida (mês 13, vazio): 400, como a confirmação
     contas = db.query(ContaAPagarRecorrente).filter(ContaAPagarRecorrente.ativo.is_(True)).all()
     ja_existentes = {
@@ -50,7 +54,11 @@ def gerar_contas_a_pagar(db: Session, *, competencia: str, confirmar: bool, id_u
             ))
 
     if confirmar:
-        db.commit()
+        # a linha da Auditoria sai daqui (da tela e da rotina do dia 1, sem usuário) e é gravada na mesma transação dos títulos: nunca um sem o outro
+        registrar_auditoria(
+            db, db.get(Usuario, id_usuario) if id_usuario else None, "titulos_financeiros", "GERACAO_CONTAS_A_PAGAR_RECORRENTES",
+            dados_depois={"competencia": competencia, "total_gerados": total_gerados, "valor_total": str(valor_total)}, ip_origem=ip_origem,
+        )
 
     return {
         "competencia": competencia, "confirmado": confirmar,

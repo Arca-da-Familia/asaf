@@ -1,10 +1,12 @@
 name: Tarefa Diária (lembretes de mensalidade por e-mail)
 
-# v6.2d (FASE 6) - os lembretes de mensalidade (Pix pronto) saem TODO DIA às 09:00 de Belém: antes do vencimento, no dia e depois
+# v6.2d (FASE 6) - os lembretes de mensalidade (Pix pronto) saem TODO DIA: antes do vencimento, no dia e depois. A hora marcada é 09:00
+# de Belém, mas o agendador do GitHub começa horas depois e às vezes pula um dia: nada aqui pode depender da hora certa
 # (ver app/services/lembretes.py). Até a v6.2c rodavam só no dia 1, junto com a cobrança, e o "5 dias antes" só pegava quem vencia no
 # dia 6. Uma rodada perdida é recuperada na seguinte (tolerância de 2 dias) e cada lembrete sai uma vez por título. Roda como SISTEMA,
 # direto contra o banco (mesmo mecanismo de confiança das demais tarefas). O passo FALHA (sai com 1) se a rodada parar por falha da
-# conta ou da conexão de e-mail; recusa de um endereço não derruba o lote.
+# conta, da conexão de e-mail ou da configuração; recusa de um endereço não derruba o lote. O passo seguinte confere, do dia 2 em
+# diante, se a cobrança do mês saiu.
 on:
   schedule:
     - cron: "0 12 * * *" # todo dia, 12:00 UTC = 09:00 em Belém (a cobrança do mês sai às 09:00 UTC do dia 1, antes)
@@ -21,6 +23,7 @@ concurrency:
 
 jobs:
   lembretes-de-mensalidade:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -89,8 +92,20 @@ jobs:
           echo "SMTP_SENHA=$SMTP_SENHA" >> "$GITHUB_ENV"
           echo "SMTP_REMETENTE=$SMTP_REMETENTE" >> "$GITHUB_ENV"
 
+      # O link "não quero mais receber" de cada e-mail é assinado com o JWT_SECRET, a mesma chave das sessões do sistema: ela é lida SÓ aqui, mascarada antes de
+      # qualquer uso, e nunca vai para o $GITHUB_ENV, para outro passo nem para um argumento. Sem ela nada é enviado. Teste: tests/test_tarefas_segredos_dos_pipelines.py.
       - name: Enviar os lembretes de mensalidade do dia
-        run: PYTHONPATH=. python scripts/enviar_lembretes_de_mensalidade.py
+        run: |
+          JWT_SECRET=$(az keyvault secret show --vault-name kv-asaf-arca --name JWT-SECRET --query value -o tsv) || JWT_SECRET=""
+          if [ -z "$JWT_SECRET" ]; then echo "::error::O segredo JWT-SECRET não veio do cofre: nenhum e-mail foi enviado."; exit 1; fi
+          echo "::add-mask::$JWT_SECRET"
+          export JWT_SECRET
+          PYTHONPATH=. python scripts/enviar_lembretes_de_mensalidade.py
+
+      # a rotina do dia 1 que não rodou não deixa nenhuma execução vermelha: quem acusa é este passo. Roda mesmo se o envio falhar, mas só com o banco à mão.
+      - name: Conferir se a cobrança do mês saiu
+        if: ${{ !cancelled() && env.DATABASE_URL != '' }}
+        run: PYTHONPATH=. python scripts/conferir_cobranca_do_mes.py
 
       - name: Fechar o banco para esta máquina (apaga a regra temporária)
         if: always()

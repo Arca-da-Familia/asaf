@@ -25,15 +25,16 @@ from app.models.eventos import (
 from app.models.espacos import Espaco
 from app.models.projetos import ProjetoEvento
 from app.models.pessoas import Papel, Pessoa
-from app.services import inscricao as servico_inscricao
+from app.services import cobranca_evento as servico_cobranca_evento
 from app.services.site_publico import link_para_cancelar_inscricao
 from app.services import notificacoes
+from app.services import precos_evento
 from app.services import vagas as servico_vagas
 from app.services.catalogos import validar_codigo_em_catalogo
 from app.services.documentos_verificacao import exigir_texto_sem_dado_pessoal
 from app.services.projetos import associado_do_usuario_ou_403
 from app.services.protecao_publica import gerar_codigo_checkin, gerar_token_cancelamento
-from app.services.status_do_evento import exigir_evento_aceita_inscricao, sem_fuso, tem_inscritos_ativos
+from app.services.status_do_evento import evento_ja_aconteceu, exigir_evento_aceita_inscricao, sem_fuso, tem_inscritos_ativos
 from app.config_cache import obter_configuracao
 
 TIPO_PAPEL_PARTICIPANTE_EXTERNO = "participante_externo"
@@ -263,10 +264,16 @@ def criar_nova_edicao(
         titulo=titulo or anterior.titulo, descricao=anterior.descricao, categoria=anterior.categoria,
         data_hora_inicio=data_hora_inicio, data_hora_fim=data_hora_fim, id_espaco=anterior.id_espaco,
         endereco_avulso=anterior.endereco_avulso, id_associado_responsavel=anterior.id_associado_responsavel,
-        vagas=anterior.vagas, gratuito=anterior.gratuito, visibilidade=anterior.visibilidade,
+        vagas=anterior.vagas, gratuito=anterior.valor_base is None, visibilidade=anterior.visibilidade,
         id_edicao_anterior=anterior.id_evento, id_usuario_criacao=id_usuario, id_projeto=anterior.id_projeto,  # a edição nova segue no mesmo projeto
+        # a edição de um evento pago nasce paga de verdade: com o valor, a conta de receita e a regra de devolução da anterior. O centro de custo, os cupons e as isenções são
+        # de cada edição
+        valor_base=anterior.valor_base, id_conta_contabil_receita=anterior.id_conta_contabil_receita,
+        prazo_cancelamento_horas=anterior.prazo_cancelamento_horas, percentual_reembolso_cancelamento=anterior.percentual_reembolso_cancelamento,
     )
     db.add(nova_edicao)
+    db.flush()
+    precos_evento.copiar_faixas_em_vigor(db, de_id_evento=anterior.id_evento, para_id_evento=nova_edicao.id_evento, id_usuario=id_usuario)
     db.commit()
     db.refresh(nova_edicao)
     return nova_edicao
@@ -301,35 +308,22 @@ def listar_cadeia_edicoes(db: Session, *, id_evento: int) -> list[Evento]:
 # ==========================================
 # INSCRIÇÃO (reaproveita o motor genérico da v4.0, nunca um mecanismo próprio)
 # ==========================================
-def _cobrar_inscricao_se_devido(
-    db: Session, *, evento: Evento, inscricao, id_pessoa: int,
-    categoria_preco: Optional[str] = None, codigo_cupom: Optional[str] = None, id_usuario: Optional[int] = None,
-):
-    """v4.9 - nunca cobra quem caiu na lista de espera (vaga ainda não é real - ver
-    app/services/vagas.py::inscrever_com_controle_de_vaga); evento sem `valor_base` continua
-    gratuito, comportamento preservado desde a v4.5."""
-    from app.models.motores import CONFIRMADO, PRE_INSCRITO
-    from app.services import cobranca_evento as servico_cobranca_evento
-
-    if inscricao.status not in (PRE_INSCRITO, CONFIRMADO) or evento.valor_base is None:
-        return None
-    calculo = servico_cobranca_evento.calcular_valor_inscricao(
-        db, evento=evento, id_pessoa=id_pessoa, categoria_preco=categoria_preco, codigo_cupom=codigo_cupom,
-    )
-    return servico_cobranca_evento.gerar_titulo_inscricao(
-        db, evento=evento, inscricao=inscricao, id_pessoa=id_pessoa, valor=calculo["valor_final"], id_usuario=id_usuario,
-    )
-
-
 def inscrever_no_evento(db: Session, *, id_evento: int, usuario: Usuario, codigo_cupom: Optional[str] = None):
     evento = obter_evento(db, id_evento)
     exigir_evento_aceita_inscricao(evento)
     associado = associado_do_usuario_ou_403(db, usuario)
-    inscricao_criada = servico_vagas.inscrever_com_controle_de_vaga(
-        db, contexto_tipo=CONTEXTO_EVENTO, id_contexto=id_evento, id_pessoa=associado.id_pessoa,
-        respostas_formulario=None,
+    return _inscrever_e_cobrar(
+        db, evento=evento, contexto_tipo=CONTEXTO_EVENTO, id_contexto=id_evento, id_pessoa=associado.id_pessoa, codigo_cupom=codigo_cupom,
     )
-    _cobrar_inscricao_se_devido(db, evento=evento, inscricao=inscricao_criada, id_pessoa=associado.id_pessoa, codigo_cupom=codigo_cupom, id_usuario=usuario.id_usuario)
+
+
+def _inscrever_e_cobrar(db: Session, *, evento: Evento, contexto_tipo: str, id_contexto: int, id_pessoa: int, codigo_cupom: Optional[str]):
+    """A inscrição feita pelo painel (o próprio associado ou a secretaria): a vaga, a inscrição, o cupom e a cobrança valem juntos ou nada fica gravado."""
+    with servico_vagas.tudo_ou_nada(db):
+        inscricao_criada = servico_vagas.inscrever_com_controle_de_vaga(
+            db, contexto_tipo=contexto_tipo, id_contexto=id_contexto, id_pessoa=id_pessoa, respostas_formulario=None,
+        )
+        servico_cobranca_evento.cobrar_inscricao(db, evento=evento, inscricao=inscricao_criada, codigo_cupom=codigo_cupom)
     return inscricao_criada
 
 
@@ -344,13 +338,9 @@ def inscrever_associado_no_evento(
     associado = db.query(Associado).filter(Associado.id_associado == id_associado).first()
     if not associado:
         raise HTTPException(status_code=404, detail="Associado não encontrado.")
-    inscricao_criada = servico_vagas.inscrever_com_controle_de_vaga(
-        db, contexto_tipo=CONTEXTO_EVENTO, id_contexto=id_evento, id_pessoa=associado.id_pessoa, respostas_formulario=None,
+    return _inscrever_e_cobrar(
+        db, evento=evento, contexto_tipo=CONTEXTO_EVENTO, id_contexto=id_evento, id_pessoa=associado.id_pessoa, codigo_cupom=codigo_cupom,
     )
-    _cobrar_inscricao_se_devido(
-        db, evento=evento, inscricao=inscricao_criada, id_pessoa=associado.id_pessoa, codigo_cupom=codigo_cupom, id_usuario=operador.id_usuario,
-    )
-    return inscricao_criada
 
 
 def inscrever_na_sessao(db: Session, *, id_sessao: int, usuario: Usuario, codigo_cupom: Optional[str] = None):
@@ -358,12 +348,9 @@ def inscrever_na_sessao(db: Session, *, id_sessao: int, usuario: Usuario, codigo
     evento = obter_evento(db, sessao.id_evento)
     exigir_evento_aceita_inscricao(evento)
     associado = associado_do_usuario_ou_403(db, usuario)
-    inscricao_criada = servico_vagas.inscrever_com_controle_de_vaga(
-        db, contexto_tipo=CONTEXTO_SESSAO_EVENTO, id_contexto=id_sessao, id_pessoa=associado.id_pessoa,
-        respostas_formulario=None,
+    return _inscrever_e_cobrar(
+        db, evento=evento, contexto_tipo=CONTEXTO_SESSAO_EVENTO, id_contexto=id_sessao, id_pessoa=associado.id_pessoa, codigo_cupom=codigo_cupom,
     )
-    _cobrar_inscricao_se_devido(db, evento=evento, inscricao=inscricao_criada, id_pessoa=associado.id_pessoa, codigo_cupom=codigo_cupom, id_usuario=usuario.id_usuario)
-    return inscricao_criada
 
 
 def minhas_inscricoes_em_eventos(db: Session, *, usuario: Usuario) -> list:
@@ -440,12 +427,6 @@ def listar_cotas(db: Session, *, contexto_tipo: str, id_contexto: int) -> list[C
 # INSCRIÇÃO PÚBLICA COM DEDUPLICAÇÃO (v4.6) - formulário do site, sem login. Rate limiting e
 # honeypot são checados no router (antes de chegar aqui); aqui é regra de negócio pura.
 # ==========================================
-def evento_ja_aconteceu(evento: Evento, agora: Optional[datetime] = None) -> bool:
-    """Passou do fim do evento (ou do início, se não tem fim): não se inscreve mais por fora."""
-    fim = evento.data_hora_fim or evento.data_hora_inicio
-    return fim is not None and fim < (agora or datetime.utcnow())
-
-
 def _texto_email_confirmacao(db: Session, *, evento: Evento, codigo_checkin: str, token_cancelamento: str, status: str) -> str:
     # v5.5c - o link leva à página `/cancelar-inscricao/` do site (config `URL_BASE_SITE_PUBLICO`, depois a variável de ambiente, depois o site de produção)
     linha_cancelamento = f"Para cancelar sua inscrição, acesse: {link_para_cancelar_inscricao(db, token_cancelamento)}"
@@ -502,8 +483,7 @@ def _dedupicar_pessoa_por_cpf(db: Session, *, nome_completo: str, cpf: str, emai
             pessoa = db.query(Pessoa).filter(Pessoa.cpf == cpf).first()
             if pessoa is None:
                 raise
-    db.commit()
-    db.refresh(pessoa)
+    db.flush()  # gravada junto com a inscrição: inscrição recusada não deixa cadastro de pessoa para trás
     return pessoa
 
 
@@ -511,7 +491,8 @@ def _inscrever_um_participante(
     db: Session, *, evento: Evento, contexto_tipo: str, id_contexto: int, nome_completo: str, cpf: str,
     email: str, telefone: str, respostas: dict, versao_texto_consentimento: str, identificador_grupo: Optional[str],
     codigo_cupom: Optional[str] = None,
-) -> dict:
+) -> tuple:
+    """(inscrição, título de cobrança ou `None`), ainda sem gravar."""
     _validar_respostas_obrigatorias(db, id_evento=evento.id_evento, respostas=respostas)
     pessoa = _dedupicar_pessoa_por_cpf(db, nome_completo=nome_completo, cpf=cpf, email=email, telefone=telefone)
 
@@ -523,17 +504,18 @@ def _inscrever_um_participante(
         token_cancelamento=token_cancelamento, consentimento_lgpd_versao=versao_texto_consentimento,
         identificador_grupo=identificador_grupo, email_da_inscricao=email,
     )
-    titulo_cobranca = _cobrar_inscricao_se_devido(
-        db, evento=evento, inscricao=inscricao_criada, id_pessoa=pessoa.id_pessoa, codigo_cupom=codigo_cupom,
-    )
+    titulo_cobranca = servico_cobranca_evento.cobrar_inscricao(db, evento=evento, inscricao=inscricao_criada, codigo_cupom=codigo_cupom)
+    return inscricao_criada, titulo_cobranca
 
+
+def _confirmar_por_email(db: Session, *, evento: Evento, nome_completo: str, email: str, inscricao_criada, titulo_cobranca) -> dict:
+    """Depois de gravada a inscrição: manda o e-mail de confirmação e monta a resposta de cada participante."""
     email_enviado = False
     try:
         notificacoes.enviar_email(
             email, assunto=f"Confirmação de inscrição - {evento.titulo}",
             corpo_texto=_texto_email_confirmacao(
-                db, evento=evento, codigo_checkin=inscricao_criada.codigo_checkin or codigo_checkin,
-                token_cancelamento=inscricao_criada.token_cancelamento or token_cancelamento,
+                db, evento=evento, codigo_checkin=inscricao_criada.codigo_checkin, token_cancelamento=inscricao_criada.token_cancelamento,
                 status=inscricao_criada.status,
             ),
         )
@@ -549,7 +531,7 @@ def _inscrever_um_participante(
         "nome_completo": nome_completo, "id_inscricao": inscricao_criada.id_inscricao,
         "status": inscricao_criada.status, "codigo_checkin": inscricao_criada.codigo_checkin,
         # v5.5c - o mesmo código do link do e-mail: a tela do site mostra o link de cancelamento também (o e-mail pode não chegar). É de quem acabou de se inscrever.
-        "token_cancelamento": inscricao_criada.token_cancelamento or token_cancelamento,
+        "token_cancelamento": inscricao_criada.token_cancelamento,
         "email_enviado": email_enviado,
         "valor_cobrado": titulo_cobranca.valor_original if titulo_cobranca else None,
     }
@@ -564,7 +546,9 @@ def inscrever_publicamente(
     automaticamente - nunca um erro pra quem se inscreve. Inscrição em grupo
     (`participantes_adicionais`): CADA nome vira uma inscrição própria, com seu próprio código de
     check-in - "tratamento individual", mesmo raciocínio já usado na reserva recorrente de espaço
-    (v4.3): um da família ficar na lista de espera nunca impede os outros de serem confirmados."""
+    (v4.3): um da família ficar na lista de espera nunca impede os outros de serem confirmados. Já a
+    recusa (cupom que não vale ou não chega para todos, alguém que já está inscrito) vale para o grupo
+    inteiro: ou todos ficam registrados, ou ninguém."""
     evento = obter_evento(db, id_evento)
     if evento.visibilidade != "Pública":
         raise HTTPException(status_code=404, detail="Evento não encontrado.")
@@ -581,29 +565,28 @@ def inscrever_publicamente(
 
     contexto_tipo = CONTEXTO_SESSAO_EVENTO if id_sessao is not None else CONTEXTO_EVENTO
     id_contexto = id_sessao if id_sessao is not None else id_evento
-    if id_sessao is not None:
-        obter_sessao(db, id_sessao)
+    if id_sessao is not None and obter_sessao(db, id_sessao).id_evento != id_evento:
+        # a visibilidade, a situação e a data conferidas acima são as do evento do endereço: a sessão tem de ser dele (a mesma resposta de sessão que não existe)
+        raise HTTPException(status_code=404, detail="Sessão de evento não encontrada.")
 
     participantes_adicionais = participantes_adicionais or []
     identificador_grupo = str(uuid.uuid4()) if participantes_adicionais else None
 
-    resultados = [
-        _inscrever_um_participante(
-            db, evento=evento, contexto_tipo=contexto_tipo, id_contexto=id_contexto, nome_completo=nome_completo,
-            cpf=cpf, email=email, telefone=telefone, respostas=respostas,
-            versao_texto_consentimento=versao_texto_consentimento, identificador_grupo=identificador_grupo,
-            codigo_cupom=codigo_cupom,
-        )
-    ]
-    for participante in participantes_adicionais:
-        resultados.append(
+    participantes = [{"nome_completo": nome_completo, "cpf": cpf, "respostas": respostas}, *participantes_adicionais]
+    with servico_vagas.tudo_ou_nada(db):
+        registrados = [
             _inscrever_um_participante(
                 db, evento=evento, contexto_tipo=contexto_tipo, id_contexto=id_contexto,
-                nome_completo=participante["nome_completo"], cpf=participante["cpf"], email=email, telefone=telefone,
-                respostas=participante.get("respostas") or {}, versao_texto_consentimento=versao_texto_consentimento,
+                nome_completo=p["nome_completo"], cpf=p["cpf"], email=email, telefone=telefone,
+                respostas=p.get("respostas") or {}, versao_texto_consentimento=versao_texto_consentimento,
                 identificador_grupo=identificador_grupo, codigo_cupom=codigo_cupom,
             )
-        )
+            for p in participantes
+        ]
+    resultados = [
+        _confirmar_por_email(db, evento=evento, nome_completo=p["nome_completo"], email=email, inscricao_criada=inscricao_criada, titulo_cobranca=titulo_cobranca)
+        for p, (inscricao_criada, titulo_cobranca) in zip(participantes, registrados)
+    ]
 
     primeiro = resultados[0]
     return {
