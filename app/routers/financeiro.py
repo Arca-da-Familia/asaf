@@ -915,7 +915,7 @@ def estornar_lancamento_endpoint(id_lancamento: int, dados: EstornoCriar, reques
     estorno motivado (novo lançamento com cada partida invertida, mesmo valor) + o lançamento
     original marcado `estornado`, nunca removido - ambos ficam visíveis no razão contábil. O que nasceu do lançamento (crédito, receita reconhecida,
     doação) é desfeito junto, conforme a origem dele: app/services/estorno.py."""
-    original, lancado, desfeito = estorno.estornar(db, id_lancamento=id_lancamento, motivo=dados.motivo, id_usuario=usuario.id_usuario)
+    original, lancado, desfeito = estorno.estornar(db, id_lancamento=id_lancamento, motivo=dados.motivo, id_usuario=usuario.id_usuario, ip_origem=_ip_origem(request))
     registrar_auditoria(
         db, usuario, "lancamentos_contabeis", "ESTORNO", id_registro_afetado=original.id_lancamento,
         dados_antes={"estornado": False},

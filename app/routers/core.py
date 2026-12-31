@@ -31,6 +31,7 @@ from app.schemas.core import (
     ValoresCampoDefinir,
 )
 from app.security import exigir_permissao, get_current_user, nivel_efetivo_id, usuario_tem_permissao
+from app.services import reembolso_cancelamento
 
 router = APIRouter()
 
@@ -759,9 +760,15 @@ def definir_valores_campo(
 _permissao_gerenciar_configuracoes = exigir_permissao("gerenciar_acesso")
 
 
-def _validar_valor_configuracao(config: ConfiguracaoInstitucional, valor: Optional[str]) -> None:
+def _validar_valor_configuracao(config: ConfiguracaoInstitucional, valor: Optional[str]) -> Optional[str]:
+    """Devolve o valor como deve ser gravado, ou recusa com 422."""
     if valor is None or valor == "":
-        return
+        return valor
+    if config.chave_configuracao == reembolso_cancelamento.CHAVE_PERCENTUAL_PADRAO:
+        percentual = reembolso_cancelamento.ler_percentual_padrao(valor)
+        if percentual is None:
+            raise HTTPException(status_code=422, detail="O percentual de devolução precisa ser um número de 0 a 100 (por exemplo, 50 ou 50,5).")
+        return f"{percentual.normalize():f}"  # sempre com ponto e sem zeros à toa: é o que o campo de número da tela sabe mostrar
     if config.tipo == "numero":
         try:
             float(valor)
@@ -781,6 +788,7 @@ def _validar_valor_configuracao(config: ConfiguracaoInstitucional, valor: Option
             datetime.strptime(valor, "%Y-%m-%d")
         except ValueError:
             raise HTTPException(status_code=422, detail=f"'{config.chave_configuracao}' precisa ser uma data (AAAA-MM-DD).")
+    return valor
 
 
 # v9.6s (achado A7 da revisão de 23/11/2026): as duas leituras eram de qualquer conta com login, e as regras trazem os limites do antifraude e
@@ -885,8 +893,7 @@ def importar_configuracao(
         if config is None:
             configs_ignoradas.append(cfg_in.chave)
             continue
-        _validar_valor_configuracao(config, cfg_in.valor)
-        config.valor_configuracao = cfg_in.valor
+        config.valor_configuracao = _validar_valor_configuracao(config, cfg_in.valor)
         config.atualizado_em = datetime.utcnow()
         config.id_usuario_atualizacao = usuario.id_usuario
         configs_atualizadas += 1
@@ -925,10 +932,10 @@ def atualizar_configuracao(
     config = db.query(ConfiguracaoInstitucional).filter(ConfiguracaoInstitucional.chave_configuracao == chave).first()
     if not config:
         raise HTTPException(status_code=404, detail="Configuração não encontrada.")
-    _validar_valor_configuracao(config, dados.valor)
+    valor_novo = _validar_valor_configuracao(config, dados.valor)
 
     valor_antes = config.valor_configuracao
-    config.valor_configuracao = dados.valor
+    config.valor_configuracao = valor_novo
     config.atualizado_em = datetime.utcnow()
     config.id_usuario_atualizacao = usuario.id_usuario
     db.commit()
@@ -936,7 +943,7 @@ def atualizar_configuracao(
 
     registrar_auditoria(
         db, usuario, "configuracoes_institucionais", "UPDATE", id_registro_afetado=config.id_config,
-        dados_antes={"valor": valor_antes}, dados_depois={"valor": dados.valor},
+        dados_antes={"valor": valor_antes}, dados_depois={"valor": valor_novo},
         ip_origem=request.client.host if request.client else None,
     )
     return {"chave": config.chave_configuracao, "valor": config.valor_configuracao}

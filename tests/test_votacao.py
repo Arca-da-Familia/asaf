@@ -99,7 +99,7 @@ def test_associado_nao_habilitado_nao_pode_votar(client, auth_headers, db):
 
     inadimplente, usuario = _criar_associado_com_login(db, "Votante Inadimplente")
     db.add(TituloFinanceiro(
-        id_associado=inadimplente.id_associado, tipo_titulo="Mensalidade", descricao="teste",
+        id_associado=inadimplente.id_associado, tipo_titulo="A Receber", descricao="teste",
         valor_original=50, saldo_devedor=50, status="Pendente", data_vencimento=datetime.utcnow() - timedelta(days=60),
     ))
     db.commit()

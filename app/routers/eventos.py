@@ -18,6 +18,7 @@ from app.schemas.eventos import (
     CotaInscricaoCriar,
     InscreverAssociadoCriar,
     CupomDescontoCriar,
+    CupomSituacao,
     EventoCobrancaConfig,
     EventoCriar,
     EventoEditar,
@@ -35,6 +36,7 @@ from app.schemas.portaria import TokenPortariaCriar
 from app.security import exigir_permissao, get_current_user
 from app.models.motores import CANCELADO, Inscricao, RegistroPresenca
 from app.services import certificados as servico_certificados
+from app.services import cobranca_evento as servico_cobranca_evento
 from app.services import cupons as servico_cupons
 from app.services import eventos
 from app.services import eventos_fotos as servico_de_fotos
@@ -264,9 +266,10 @@ def criar_nova_edicao_endpoint(id_evento: int, dados: NovaEdicaoEventoCriar, req
     )
     registrar_auditoria(
         db, usuario, "eventos", "NOVA_EDICAO", id_registro_afetado=nova_edicao.id_evento,
-        dados_depois={"id_edicao_anterior": id_evento}, ip_origem=_ip_origem(request),
+        dados_depois={"id_edicao_anterior": id_evento, "valor_base": str(nova_edicao.valor_base)}, ip_origem=_ip_origem(request),
     )
-    return {"mensagem": "Nova edição criada.", "id_evento": nova_edicao.id_evento}
+    confira = " Ela cobra inscrição com o valor da edição anterior: confira o preço antes de divulgar." if nova_edicao.valor_base is not None else ""
+    return {"mensagem": f"Nova edição criada.{confira}", "id_evento": nova_edicao.id_evento}
 
 
 @router.get("/api/eventos/{id_evento}/edicoes", summary="Listar toda a cadeia de edições deste evento")
@@ -349,7 +352,10 @@ def expirar_promocoes_vencidas_endpoint(request: Request, db: Session = Depends(
 @router.post("/api/eventos/{id_evento}/inscricao", summary="Inscrever-se neste evento (autoatendimento)")
 def inscrever_no_evento_endpoint(id_evento: int, request: Request, codigo_cupom: Optional[str] = None, db: Session = Depends(get_db), usuario=Depends(get_current_user)):
     inscricao_criada = eventos.inscrever_no_evento(db, id_evento=id_evento, usuario=usuario, codigo_cupom=codigo_cupom)
-    registrar_auditoria(db, usuario, "inscricoes", "INSCRICAO", id_registro_afetado=inscricao_criada.id_inscricao, ip_origem=_ip_origem(request))
+    registrar_auditoria(
+        db, usuario, "inscricoes", "INSCRICAO", id_registro_afetado=inscricao_criada.id_inscricao,
+        dados_depois={"status": inscricao_criada.status, **servico_cobranca_evento.cobranca_para_auditoria(db, inscricao_criada)}, ip_origem=_ip_origem(request),
+    )
     return {"mensagem": "Inscrição registrada.", "id_inscricao": inscricao_criada.id_inscricao, "status": inscricao_criada.status}
 
 
@@ -362,7 +368,8 @@ def inscrever_associado_no_evento_endpoint(
     )
     registrar_auditoria(
         db, usuario, "inscricoes", "INSCRICAO_PELA_SECRETARIA", id_registro_afetado=inscricao_criada.id_inscricao,
-        dados_depois={"id_evento": id_evento, "id_associado": dados.id_associado, "status": inscricao_criada.status}, ip_origem=_ip_origem(request),
+        dados_depois={"id_evento": id_evento, "id_associado": dados.id_associado, "status": inscricao_criada.status, **servico_cobranca_evento.cobranca_para_auditoria(db, inscricao_criada)},
+        ip_origem=_ip_origem(request),
     )
     return {"mensagem": "Inscrição registrada.", "id_inscricao": inscricao_criada.id_inscricao, "status": inscricao_criada.status}
 
@@ -370,7 +377,10 @@ def inscrever_associado_no_evento_endpoint(
 @router.post("/api/eventos/sessoes/{id_sessao}/inscricao", summary="Inscrever-se nesta sessão do evento (autoatendimento)")
 def inscrever_na_sessao_endpoint(id_sessao: int, request: Request, codigo_cupom: Optional[str] = None, db: Session = Depends(get_db), usuario=Depends(get_current_user)):
     inscricao_criada = eventos.inscrever_na_sessao(db, id_sessao=id_sessao, usuario=usuario, codigo_cupom=codigo_cupom)
-    registrar_auditoria(db, usuario, "inscricoes", "INSCRICAO", id_registro_afetado=inscricao_criada.id_inscricao, ip_origem=_ip_origem(request))
+    registrar_auditoria(
+        db, usuario, "inscricoes", "INSCRICAO", id_registro_afetado=inscricao_criada.id_inscricao,
+        dados_depois={"status": inscricao_criada.status, **servico_cobranca_evento.cobranca_para_auditoria(db, inscricao_criada)}, ip_origem=_ip_origem(request),
+    )
     return {"mensagem": "Inscrição registrada.", "id_inscricao": inscricao_criada.id_inscricao, "status": inscricao_criada.status}
 
 
@@ -502,6 +512,7 @@ def configurar_reembolso_evento_endpoint(id_evento: int, dados: EventoReembolsoC
 
 @router.post("/api/eventos/{id_evento}/faixas-preco", summary="Criar faixa de preço de inscrição (por categoria/vigência)")
 def criar_faixa_preco_endpoint(id_evento: int, dados: FaixaPrecoEventoCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_projetos)):
+    eventos.obter_evento(db, id_evento)  # 404 se não existe
     faixa = servico_precos_evento.criar_faixa_preco(
         db, id_evento=id_evento, categoria=dados.categoria, valor=dados.valor,
         data_vigencia_inicio=dados.data_vigencia_inicio, data_vigencia_fim=dados.data_vigencia_fim, id_usuario=usuario.id_usuario,
@@ -524,8 +535,19 @@ def listar_faixas_preco_endpoint(id_evento: int, db: Session = Depends(get_db), 
     ]
 
 
+@router.put("/api/eventos/{id_evento}/faixas-preco/{id_faixa}/encerrar-faixa", summary="Encerrar uma faixa de preço agora (o que já foi cobrado não muda)")
+def encerrar_faixa_preco_endpoint(id_evento: int, id_faixa: int, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_projetos)):
+    faixa = servico_precos_evento.encerrar_faixa_preco(db, id_evento=id_evento, id_faixa=id_faixa)
+    registrar_auditoria(
+        db, usuario, "faixas_preco_evento", "UPDATE", id_registro_afetado=faixa.id_faixa,
+        dados_depois={"id_evento": id_evento, "categoria": faixa.categoria, "valor": str(faixa.valor), "data_vigencia_fim": faixa.data_vigencia_fim}, ip_origem=_ip_origem(request),
+    )
+    return {"mensagem": "Faixa de preço encerrada: ela não vale mais para inscrições novas."}
+
+
 @router.post("/api/eventos/{id_evento}/cupons", summary="Criar cupom de desconto para inscrição no evento")
 def criar_cupom_evento_endpoint(id_evento: int, dados: CupomDescontoCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_projetos)):
+    eventos.obter_evento(db, id_evento)  # 404 se não existe
     cupom = servico_cupons.criar_cupom(
         db, codigo=dados.codigo, contexto_tipo="Evento", id_contexto=id_evento, tipo_desconto=dados.tipo_desconto,
         valor_desconto=dados.valor_desconto, limite_uso=dados.limite_uso,
@@ -550,18 +572,28 @@ def listar_cupons_evento_endpoint(id_evento: int, db: Session = Depends(get_db),
     ]
 
 
+@router.put("/api/eventos/{id_evento}/cupons/{id_cupom}/situacao-do-cupom", summary="Desligar (ou religar) um cupom de desconto do evento")
+def ligar_ou_desligar_cupom_endpoint(id_evento: int, id_cupom: int, dados: CupomSituacao, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_projetos)):
+    cupom = servico_cupons.ligar_ou_desligar_cupom(db, contexto_tipo="Evento", id_contexto=id_evento, id_cupom=id_cupom, ativo=dados.ativo)
+    registrar_auditoria(
+        db, usuario, "cupons_desconto", "UPDATE", id_registro_afetado=cupom.id_cupom,
+        dados_depois={"id_evento": id_evento, "codigo": cupom.codigo, "ativo": cupom.ativo}, ip_origem=_ip_origem(request),
+    )
+    return {"mensagem": "Cupom ligado." if cupom.ativo else "Cupom desligado: ele não vale mais para inscrições novas.", "ativo": cupom.ativo}
+
+
 @router.post("/api/eventos/{id_evento}/isencoes", summary="Conceder isenção justificada de taxa de inscrição")
 def conceder_isencao_evento_endpoint(id_evento: int, dados: IsencaoTaxaCriar, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_projetos)):
-    isencao = servico_isencoes_taxa.conceder_isencao(
-        db, contexto_tipo="Evento", id_contexto=id_evento, id_pessoa=dados.id_pessoa, motivo=dados.motivo,
+    isencao, recado = servico_cobranca_evento.conceder_isencao(
+        db, evento=eventos.obter_evento(db, id_evento), id_pessoa=dados.id_pessoa, motivo=dados.motivo,
         percentual_isencao=dados.percentual_isencao, id_usuario_aprovador=usuario.id_usuario,
     )
     registrar_auditoria(
         db, usuario, "isencoes_taxa_contexto", "CREATE", id_registro_afetado=isencao.id_isencao,
-        dados_depois={"id_evento": id_evento, "id_pessoa": isencao.id_pessoa, "percentual_isencao": str(isencao.percentual_isencao)},
+        dados_depois={"id_evento": id_evento, "id_pessoa": isencao.id_pessoa, "percentual_isencao": str(isencao.percentual_isencao), "cobranca": recado or None},
         ip_origem=_ip_origem(request),
     )
-    return {"mensagem": "Isenção concedida.", "id_isencao": isencao.id_isencao}
+    return {"mensagem": f"Isenção concedida. {recado}".strip(), "id_isencao": isencao.id_isencao}
 
 
 @router.get("/api/eventos/{id_evento}/isencoes", summary="Listar isenções de taxa de inscrição do evento")
@@ -575,15 +607,21 @@ def listar_isencoes_evento_endpoint(id_evento: int, db: Session = Depends(get_db
     ]
 
 
+@router.delete("/api/eventos/{id_evento}/isencoes/{id_isencao}", summary="Revogar uma isenção de taxa de inscrição (vale para inscrições novas)")
+def revogar_isencao_evento_endpoint(id_evento: int, id_isencao: int, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_projetos)):
+    revogada = servico_isencoes_taxa.revogar_isencao(db, contexto_tipo="Evento", id_contexto=id_evento, id_isencao=id_isencao)
+    registrar_auditoria(
+        db, usuario, "isencoes_taxa_contexto", "DELETE", id_registro_afetado=id_isencao, dados_antes={"id_evento": id_evento, **revogada}, ip_origem=_ip_origem(request),
+    )
+    return {"mensagem": "Isenção revogada: ela não vale mais para inscrições novas."}
+
+
 @router.post("/api/eventos/{id_evento}/fechamento", summary="Gerar fechamento financeiro do evento (manual, sem esperar a tarefa periódica)")
 def gerar_fechamento_evento_endpoint(id_evento: int, request: Request, db: Session = Depends(get_db), usuario=Depends(_permissao_projetos)):
     fechamento = servico_fechamento_evento.gerar_fechamento_evento(db, id_evento=id_evento, id_usuario=usuario.id_usuario)
     registrar_auditoria(
         db, usuario, "fechamentos_evento", "CREATE", id_registro_afetado=fechamento.id_fechamento,
-        dados_depois={
-            "id_evento": id_evento, "total_inscritos": fechamento.total_inscritos, "total_presentes": fechamento.total_presentes,
-            "total_arrecadado": str(fechamento.total_arrecadado), "total_custos": str(fechamento.total_custos), "resultado": str(fechamento.resultado),
-        },
+        dados_depois=servico_fechamento_evento.resumo_para_auditoria(fechamento),
         ip_origem=_ip_origem(request),
     )
     return {
@@ -773,7 +811,11 @@ def inscrever_publicamente_endpoint(id_evento: int, dados: InscricaoPublicaCriar
     # registro por participante do grupo (nunca só o principal) - mesma "tratamento individual"
     # já aplicada ao resto da inscrição em grupo.
     for participante in resultado["participantes"]:
-        registrar_auditoria(db, None, "inscricoes", "INSCRICAO_PUBLICA", id_registro_afetado=participante["id_inscricao"], ip_origem=_ip_publico(request))
+        gravada = db.query(Inscricao).filter(Inscricao.id_inscricao == participante["id_inscricao"]).one()
+        registrar_auditoria(
+            db, None, "inscricoes", "INSCRICAO_PUBLICA", id_registro_afetado=gravada.id_inscricao,
+            dados_depois={"status": gravada.status, **servico_cobranca_evento.cobranca_para_auditoria(db, gravada)}, ip_origem=_ip_publico(request),
+        )
     return {"mensagem": "Inscrição registrada.", **resultado}
 
 
@@ -789,7 +831,10 @@ def cancelar_inscricao_publica_endpoint(token_cancelamento: str, request: Reques
     inscricao_cancelada, titulo_reembolso = servico_vagas.cancelar_e_promover_por_token(db, token_cancelamento=token_cancelamento)
     registrar_auditoria(
         db, None, "inscricoes", "CANCELAMENTO_PUBLICO", id_registro_afetado=inscricao_cancelada.id_inscricao,
-        dados_depois={"id_titulo_reembolso": titulo_reembolso.id_titulo if titulo_reembolso else None},
+        dados_depois={
+            **servico_cobranca_evento.cobranca_para_auditoria(db, inscricao_cancelada),
+            "id_titulo_reembolso": titulo_reembolso.id_titulo if titulo_reembolso else None, "valor_do_reembolso": str(titulo_reembolso.valor_original) if titulo_reembolso else None,
+        },
         ip_origem=_ip_publico(request),
     )
     return {

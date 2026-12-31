@@ -24,7 +24,7 @@ def _criar_associado(db, nome, inadimplente=False) -> Associado:
     db.refresh(associado)
     if inadimplente:
         db.add(TituloFinanceiro(
-            id_associado=associado.id_associado, tipo_titulo="Mensalidade", descricao="teste",
+            id_associado=associado.id_associado, tipo_titulo="A Receber", descricao="teste",
             valor_original=50, saldo_devedor=50, status="Pendente", data_vencimento=datetime.utcnow() - timedelta(days=60),
         ))
         db.commit()

@@ -144,6 +144,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       '"Novo título" lança uma conta a pagar ou a receber; termine em "Registrar título".',
       'Num título em aberto, "Baixar" pede valor pago, forma de pagamento e conta de contrapartida (caixa ou banco); termine em "Confirmar baixa".',
       'Em títulos a receber, "Ver Pix" mostra o código para pagar e "Aplicar crédito" usa um crédito do associado.',
+      'A cobrança de um evento traz o número da inscrição. Quem desiste pelo link, depois de pagar, gera a devolução a pagar, na parte que a regra do evento manda.',
     ],
     atencao:
       'Se o valor pago passar do saldo, a sobra vira crédito do associado e a tela pede a conta onde registrá-la.',
@@ -302,7 +303,11 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'Clique num evento para abri-lo; com a lista grande, use "Procurar evento" (título ou número).',
       'O evento aberto tem as abas "Programação", "Inscritos", "Cobrança" e "Presença e certificado"; "Editar evento" corrige os dados.',
       'Em "Presença e certificado", "Gerar link da portaria" cria o link de check-in, que abre no celular sem entrar no painel.',
+      'Em "Cobrança", "Conceder isenção" vale também para quem já está inscrito e ainda não pagou: a cobrança muda na hora, e a tela diz o valor novo.',
+      '"Criar nova edição" leva a cobrança, os preços por categoria e a regra de devolução, sem a promoção: confira o preço antes de divulgar.',
     ],
+    atencao:
+      'Cancelar a inscrição de quem não pagou encerra a cobrança. Quem já pagou aparece com um aviso e o valor: a devolução é tratada com a tesouraria.',
   },
   '/comunicacao': {
     paraQue:
