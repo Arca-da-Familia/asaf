@@ -17,6 +17,7 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - Quando uma rotina automática falha (a cobrança do mês, os lembretes, os prazos ou o fechamento dos eventos), o Financeiro recebe um aviso no sino e o Presidente, um e-mail.
 - Só a mensalidade em atraso deixa o associado inadimplente e tira o voto. A dívida de evento, de reserva ou avulsa continua sendo cobrada, sem mexer na situação dele.
 - Evento com sessões cobra um valor só: quem se inscreve no evento e nas oficinas dele paga uma vez, e só recebe de volta quando sai de tudo.
+- Evento remarcado: quem já estava inscrito e não puder ir na nova data recebe o valor inteiro, e o e-mail da mudança diz isso.
 
 ## v9.6t, 31/12/2026: cargos e mandatos
 

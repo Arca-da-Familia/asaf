@@ -339,6 +339,11 @@ def _reembolsar_inscricao_se_devido(db: Session, *, inscricao: Inscricao, contex
     )
     if evento.status == STATUS_EVENTO_CANCELADO:
         percentual = Decimal("100")  # v5.5d - quem cancelou foi a ASAF: a pessoa recebe tudo de volta, sem a taxa de quem desiste
+    elif (
+        evento.data_hora_inicio_anterior is not None and inscricao.data_inscricao < evento.status_alterado_em
+        and not servico_status_do_evento.encerrado_para_o_inscrito(evento)
+    ):
+        percentual = Decimal("100")  # a ASAF mudou a data depois da inscrição: quem não puder ir recebe tudo (decisão do Presidente, 30/12/2026)
     return reembolso_cancelamento.gerar_reembolso(
         db, titulo_original=titulo_original, percentual=percentual,
         motivo=f"cancelamento da inscrição em '{evento.titulo}'",
