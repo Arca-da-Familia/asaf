@@ -186,7 +186,7 @@ def _alterar_status_na_mesma_operacao(db: Session, *, id_inscricao: int, novo_st
     if vai_ocupar and not ocupava:
         _cobrar_quem_ocupou_a_vaga(db, atualizada)
     elif not vai_ocupar:
-        _encerrar_cobranca(db, atualizada, se_nada_foi_pago=novo_status == LISTA_DE_ESPERA)
+        _encerrar_cobranca(db, atualizada)
 
     promovida = None
     if ocupava and not vai_ocupar:
@@ -203,10 +203,10 @@ def _cobrar_quem_ocupou_a_vaga(db: Session, inscricao: Inscricao) -> None:
         cobranca_evento.cobrar_inscricao(db, evento=evento, inscricao=inscricao)
 
 
-def _encerrar_cobranca(db: Session, inscricao: Inscricao, *, se_nada_foi_pago: bool = False) -> None:
+def _encerrar_cobranca(db: Session, inscricao: Inscricao) -> None:
     from app.services import cobranca_evento
 
-    cobranca_evento.encerrar_cobranca_da_inscricao(db, inscricao, se_nada_foi_pago=se_nada_foi_pago)
+    cobranca_evento.encerrar_cobranca_da_inscricao(db, inscricao)
 
 
 def _atualizar_situacao_do_associado(db: Session, inscricao: Inscricao) -> None:

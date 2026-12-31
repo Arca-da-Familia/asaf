@@ -19,7 +19,7 @@ from app.models.core import Usuario
 from app.models.espacos import Reserva
 from app.models.eventos import STATUS_EVENTO_CANCELADO
 from app.models.financeiro import LancamentoContabil, PartidaContabil, TituloFinanceiro
-from app.models.motores import CANCELADO, Inscricao
+from app.models.motores import CANCELADO, LISTA_DE_ESPERA, Inscricao
 from app.services import auditoria_financeira
 from app.services.contabilidade import CREDITO
 
@@ -147,7 +147,7 @@ def gerar_reembolso(
 
 
 def _foi_cancelado(db: Session, id_titulo: int) -> bool:
-    """O título é a cobrança de uma inscrição, de um evento ou de uma reserva que foi cancelada."""
+    """O título é a cobrança de uma inscrição, de um evento ou de uma reserva que foi cancelada, ou de quem voltou para a lista de espera: sem vaga, não deve."""
     from app.services.reservas import CANCELADA
     from app.services.status_do_evento import evento_do_contexto  # import local: aquele módulo depende deste
 
@@ -155,7 +155,7 @@ def _foi_cancelado(db: Session, id_titulo: int) -> bool:
         return True
     for status, contexto_tipo, id_contexto in db.query(Inscricao.status, Inscricao.contexto_tipo, Inscricao.id_contexto).filter(Inscricao.id_titulo_cobranca == id_titulo):
         evento = evento_do_contexto(db, contexto_tipo, id_contexto)
-        if status == CANCELADO or (evento is not None and evento.status == STATUS_EVENTO_CANCELADO):
+        if status in (CANCELADO, LISTA_DE_ESPERA) or (evento is not None and evento.status == STATUS_EVENTO_CANCELADO):
             return True
     return False
 

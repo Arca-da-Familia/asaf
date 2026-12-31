@@ -9,13 +9,14 @@ import pytest
 from fastapi import HTTPException
 
 from app.models.core import AuditLog
+from app.models.eventos import Evento
 from app.models.financeiro import CreditoAssociado, LancamentoContabil
-from app.models.motores import PRE_INSCRITO
+from app.models.motores import CONFIRMADO, LISTA_DE_ESPERA, PRE_INSCRITO
 from app.services import contabilidade, status_do_evento
 from tests.test_auditoria_financeira import _conselho, _decidir
 from tests.test_espacos import _criar_espaco
 from tests.test_eventos_dinheiro import (
-    _ISO, EM_DIA, _associado_com_acesso, _baixar, _cancelar_pelo_link, _categoria, _contas, _evento_pago, _insc, _inscrever, _passaram_31_dias_do_vencimento, _reembolsos_de, _titulo,
+    _ISO, EM_DIA, _associado_com_acesso, _baixar, _cancelar_pelo_link, _categoria, _contas, _evento_pago, _insc, _inscrever, _mudar_status, _passaram_31_dias_do_vencimento, _reembolsos_de, _titulo,
 )
 from tests.test_financeiro import _criar_conta
 
@@ -194,6 +195,24 @@ def test_estorno_do_credito_usado_na_inscricao_devolve_o_credito_sem_recriar_a_d
     assert db.query(CreditoAssociado.valor).filter(CreditoAssociado.id_credito == id_credito).scalar() == 100
     _passaram_31_dias_do_vencimento(db, inscricao.id_titulo)
     assert _categoria(db, id_associado) == EM_DIA
+
+
+@pytest.mark.parametrize("pago", [100, 40], ids=["pagou tudo", "pagou uma parte"])
+def test_13_quem_foi_para_a_espera_e_teve_o_pagamento_desfeito_nao_deve_nada(client, auth_headers, db, pago):
+    """Decisão do Presidente (30/12/2026): sem vaga, sem dívida. Quando a vaga vem, é cobrado como todos."""
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, inscricao, (baixa,) = _inscrito(client, auth_headers, db, receita, caixa, pago)
+    db.query(Evento).filter(Evento.id_evento == id_evento).update({Evento.vagas: 1, Evento.vagas_ocupadas: 2})  # cheio: quem volta para a fila fica nela
+    db.commit()
+    _mudar_status(client, auth_headers, inscricao.id, LISTA_DE_ESPERA)
+    assert _situacao(db, inscricao.id_titulo)[2] == 0, "na espera, ninguém é cobrado do que falta"
+    _estornar(client, auth_headers, baixa)
+    assert _situacao(db, inscricao.id_titulo) == ("Cancelado", 100, 0) and _reembolsos_de(db, inscricao.id_titulo) == []
+
+    db.query(Evento).filter(Evento.id_evento == id_evento).update({Evento.vagas_ocupadas: 0})
+    db.commit()
+    _mudar_status(client, auth_headers, inscricao.id, CONFIRMADO)
+    assert _situacao(db, _insc(db, inscricao.id).id_titulo) == ("Pendente", 100, 100)
 
 
 # ------------------------------------------------------------------ reserva cancelada
