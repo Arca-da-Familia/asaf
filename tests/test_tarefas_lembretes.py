@@ -13,6 +13,7 @@ from app.models.associados import Associado
 from app.models.core import AuditLog, ConfiguracaoInstitucional
 from app.models.financeiro import LembreteMensalidadeEnviado, PlanoDeContas, PlanoDeContribuicao, TituloFinanceiro
 from app.services import comunicacao, contas_a_pagar, contribuicoes, lembretes, preferencias_de_comunicacao
+from tests.apoio_mensalidade import id_de_um_plano
 from tests.test_cobranca_periodicidade import _escolher, _gerar, _plano
 from tests.test_contribuicoes import _criar_conta
 from tests.test_correcao_cobranca import _SO_NA_ROTINA, _na_rotina
@@ -307,16 +308,15 @@ def test_a_conta_recorrente_gera_no_dia_cadastrado_uma_vez_e_a_desativada_nao_ge
 
 def test_a_frase_da_reabilitacao_so_vai_para_quem_o_pagamento_reabilita(client, auth_headers, db, conta, caixa):
     hoje = datetime(2087, 4, 20)
-    _, ativo = _titulo(client, auth_headers, conta, hoje - timedelta(days=7))
-    _, falecido = _titulo(client, auth_headers, conta, hoje - timedelta(days=7))
-    _, suspenso = _titulo(client, auth_headers, conta, hoje - timedelta(days=7))
+    (mensalidade, ativo), (_, so_do_evento), (_, falecido), (_, suspenso) = (_titulo(client, auth_headers, conta, hoje - timedelta(days=7)) for _ in range(4))
+    db.get(TituloFinanceiro, mensalidade).id_plano_contribuicao = id_de_um_plano(db)
     r = client.post(f"/api/associados/{falecido}/desligar", json={"motivo": "FALECIMENTO", "data_efetiva": "2087-04-15"}, headers=auth_headers)
     assert r.status_code == 200, r.text
     db.get(Associado, suspenso).status_arrolamento = "Suspenso"
     db.commit()
     lembretes.rodada_de_lembretes(db, hoje=hoje)
-    corpos = {quem: [c for d, _, c in caixa if d == _email(db, quem)] for quem in (ativo, falecido, suspenso)}
-    assert ["reabilita" in c for c in corpos[ativo]] == [True]
+    corpos = {quem: [c for d, _, c in caixa if d == _email(db, quem)] for quem in (ativo, so_do_evento, falecido, suspenso)}
+    assert ["reabilita" in c for c in corpos[ativo] + corpos[so_do_evento]] == [True, False], "só a mensalidade tira direitos (decisão do Presidente, 30/12/2026)"
     assert not any("reabilita" in c for c in corpos[falecido] + corpos[suspenso])
 
 

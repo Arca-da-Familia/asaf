@@ -36,7 +36,7 @@ from app.models.core import ConfiguracaoInstitucional
 from app.models.financeiro import LembreteMensalidadeEnviado, TituloFinanceiro
 from app.models.preferencias_de_comunicacao import LEMBRETES_DE_MENSALIDADE
 from app.services import comunicacao, envio_de_avisos, notificacoes, pix, preferencias_de_comunicacao
-from app.services.categoria_associado import _ESTADOS_CALCULAVEIS
+from app.services.categoria_associado import _ESTADOS_CALCULAVEIS, torna_inadimplente
 from app.services.formato import reais
 
 LOG = logging.getLogger("asaf.lembretes")
@@ -180,6 +180,10 @@ def rodada_de_lembretes(db: Session, hoje: Optional[datetime] = None) -> dict:
 
             try:
                 payload_pix = pix.payload_pix_do_titulo(db, titulo)
+                # só a mensalidade tira direitos: na conta de evento ou de reserva, a frase da reabilitação não cabe
+                pagar_reabilita = associado.status_arrolamento in _ESTADOS_CALCULAVEIS and db.query(
+                    db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo == titulo.id_titulo, *torna_inadimplente(db)).exists()
+                ).scalar()
                 rodape, cabecalhos = preferencias_de_comunicacao.rodape(db, associado.id_pessoa, LEMBRETES_DE_MENSALIDADE)
                 db.add(LembreteMensalidadeEnviado(id_titulo=titulo.id_titulo, tipo_lembrete=tipo_lembrete))
                 db.flush()
@@ -187,7 +191,7 @@ def rodada_de_lembretes(db: Session, hoje: Optional[datetime] = None) -> dict:
                     email,
                     assunto=f"Lembrete de {'mensalidade' if _e_contribuicao(titulo) else 'pagamento'} - {titulo.descricao}",
                     corpo_texto=_corpo_lembrete(
-                        titulo, payload_pix, tipo_lembrete, hoje_data, pagar_reabilita=associado.status_arrolamento in _ESTADOS_CALCULAVEIS,
+                        titulo, payload_pix, tipo_lembrete, hoje_data, pagar_reabilita=pagar_reabilita,
                     ) + rodape,
                     cabecalhos=cabecalhos,
                 )

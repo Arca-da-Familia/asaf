@@ -5,6 +5,7 @@ no-show com bloqueio por reincidência, e checklist de devolução com avaria.""
 import uuid
 from datetime import datetime, timedelta
 
+from tests.apoio_mensalidade import e_mensalidade
 from tests.test_situacao import _criar_associado
 from tests.test_negociacao import _criar_titulo_vencido
 
@@ -108,11 +109,11 @@ def test_recusar_reserva_libera_o_horario_para_outra(client, auth_headers):
     assert r.status_code == 200, r.text
 
 
-def test_associado_inadimplente_nao_pode_reservar(client, auth_headers):
+def test_associado_inadimplente_nao_pode_reservar(client, auth_headers, db):
     id_espaco = _criar_espaco(client, auth_headers)
     conta_receita = _criar_conta(client, auth_headers, "Receita")
     associado = _criar_associado(client)
-    _criar_titulo_vencido(client, auth_headers, conta_receita, associado["id_associado"])
+    e_mensalidade(db, _criar_titulo_vencido(client, auth_headers, conta_receita, associado["id_associado"]))
 
     r = client.post("/api/reservas-espaco/", json={
         "id_espaco": id_espaco, "id_associado_solicitante": associado["id_associado"],

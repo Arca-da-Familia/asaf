@@ -10,6 +10,7 @@ from app.models.financeiro import TituloFinanceiro
 from app.models.governanca import PeticaoConvocacao
 from app.models.pessoas import Pessoa
 from app.security import criar_access_token, hash_senha
+from tests.apoio_mensalidade import id_de_um_plano
 
 _ISO = "%Y-%m-%dT%H:%M:%S"
 
@@ -33,7 +34,7 @@ def _criar_associado(db, nome, status_extra=None) -> Associado:
     db.refresh(associado)
     if status_extra == "inadimplente":
         db.add(TituloFinanceiro(
-            id_associado=associado.id_associado, tipo_titulo="A Receber", descricao="Mensalidade de teste",
+            id_associado=associado.id_associado, tipo_titulo="A Receber", descricao="Mensalidade de teste", id_plano_contribuicao=id_de_um_plano(db),
             valor_original=50, saldo_devedor=50, status="Pendente",
             data_vencimento=datetime.utcnow() - timedelta(days=60),
         ))

@@ -15,6 +15,7 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - Na Visão geral do Financeiro, a parcela vencida de um acordo também conta como em atraso.
 - Todo lembrete de pagamento diz para desconsiderar se já pagou, e o alarme da cobrança do mês só apaga quando o cadastro estiver certo e todos cobrados.
 - Quando uma rotina automática falha (a cobrança do mês, os lembretes, os prazos ou o fechamento dos eventos), o Financeiro recebe um aviso no sino e o Presidente, um e-mail.
+- Só a mensalidade em atraso deixa o associado inadimplente e tira o voto. A dívida de evento, de reserva ou avulsa continua sendo cobrada, sem mexer na situação dele.
 
 ## v9.6t, 31/12/2026: cargos e mandatos
 
