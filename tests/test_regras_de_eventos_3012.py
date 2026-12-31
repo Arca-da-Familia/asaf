@@ -133,12 +133,15 @@ def _no_sino(db, titulo_do_evento):
 
 @pytest.mark.parametrize("pago, pela_asaf, devolvido", [(100, False, 50), (40, False, 20), (40, True, 40)], ids=["pagou tudo", "pagou uma parte", "foi a ASAF"])
 def test_47_quem_cuida_do_evento_pede_e_o_financeiro_confirma(client, auth_headers, db, pago, pela_asaf, devolvido):
+    from tests.apoio_pessoas import nova_pessoa
+
+    _quem, quem_cuida = nova_pessoa(db, nome="Organizadora", nivel="Presidente")
     receita, caixa = _contas(client, auth_headers)
     id_evento, titulo = _evento_pago(client, auth_headers, receita, valor=100)
     _so_devolve_metade_fora_do_prazo(client, auth_headers, id_evento)
     inscricao = _insc(db, _inscrever(client, id_evento).json()["id_inscricao"])
     _baixar(client, auth_headers, inscricao.id_titulo, pago, caixa)
-    r = client.put(f"/api/inscricoes/{inscricao.id}/status", json={"status": CANCELADO, "pela_asaf": pela_asaf, "motivo": "A sala alagou"}, headers=auth_headers)
+    r = client.put(f"/api/inscricoes/{inscricao.id}/status", json={"status": CANCELADO, "pela_asaf": pela_asaf, "motivo": "A sala alagou"}, headers=quem_cuida)
     assert r.status_code == 200, r.text
     assert f"R$ {devolvido},00" in r.json()["aviso"] and "Financeiro" in r.json()["aviso"]
     ((id_devolucao, tipo, status, valor),) = _reembolsos_de(db, inscricao.id_titulo)
@@ -206,10 +209,49 @@ def test_47_ninguem_confirma_a_propria_devolucao(client, auth_headers, db, pelo_
     assert _pela_asaf(client, cabecalho, inscricao.id, motivo="A sala alagou").status_code == 200
     ((id_devolucao, *_),) = _reembolsos_de(db, inscricao.id_titulo)
     r = client.post("/baixar-titulo/", json={"id_titulo": id_devolucao, "valor_pago": 100, "forma_pagamento": "Pix", "id_conta_contabil_contrapartida": caixa}, headers=cabecalho)
-    assert r.status_code == 403 and "outra pessoa do Financeiro" in r.json()["detail"], r.text
+    assert r.status_code == 403 and "é para você" in r.json()["detail"] and "outra pessoa do Financeiro" in r.json()["detail"], r.text
     assert _titulo(db, id_devolucao).status == "Pendente"
     _baixar(client, auth_headers, id_devolucao, 100, caixa)
     assert _titulo(db, id_devolucao).status == "Pago"
+
+
+def test_47_quem_pediu_a_devolucao_nao_registra_o_pagamento_dela(client, auth_headers, db):
+    """Duas pessoas: uma pede e outra paga, também quando a devolução é de um terceiro."""
+    from tests.apoio_pessoas import nova_pessoa
+
+    _quem, quem_cuida = nova_pessoa(db, nome="Organizadora", nivel="Presidente")
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    inscricao = _insc(db, _inscrever(client, id_evento).json()["id_inscricao"])
+    _baixar(client, auth_headers, inscricao.id_titulo, 100, caixa)
+    assert "outra pessoa" in _mudar_status(client, quem_cuida, inscricao.id, CANCELADO)["aviso"]
+    ((id_devolucao, *_),) = _reembolsos_de(db, inscricao.id_titulo)
+    pagamento = {"id_titulo": id_devolucao, "valor_pago": 100, "forma_pagamento": "Pix", "id_conta_contabil_contrapartida": caixa}
+    for valor in (100, 1):  # nem uma parte
+        r = client.post("/baixar-titulo/", json={**pagamento, "valor_pago": valor}, headers=quem_cuida)
+        assert r.status_code == 403 and "pediu esta devolução" in r.json()["detail"] and "outra pessoa do Financeiro" in r.json()["detail"], r.text
+    assert _titulo(db, id_devolucao).status == "Pendente"
+    _baixar(client, auth_headers, id_devolucao, 100, caixa)
+    assert _titulo(db, id_devolucao).status == "Pago"
+
+
+def test_47_o_pedido_novo_vale_pelo_nome_de_quem_o_fez(client, auth_headers, db):
+    """O cancelamento foi engano, a inscrição voltou e outra pessoa cancelou de novo: quem não pode pagar é ela, não a primeira."""
+    from tests.apoio_pessoas import nova_pessoa
+
+    _a, primeira = nova_pessoa(db, nome="Organizadora", nivel="Presidente")
+    _b, segunda = nova_pessoa(db, nome="Secretária", nivel="Presidente")
+    receita, caixa = _contas(client, auth_headers)
+    id_evento, _t = _evento_pago(client, auth_headers, receita, valor=100)
+    inscricao = _insc(db, _inscrever(client, id_evento).json()["id_inscricao"])
+    _baixar(client, auth_headers, inscricao.id_titulo, 100, caixa)
+    _mudar_status(client, primeira, inscricao.id, CANCELADO)
+    _mudar_status(client, primeira, inscricao.id, PRE_INSCRITO)
+    _mudar_status(client, segunda, inscricao.id, CANCELADO)
+    id_devolucao = max(d[0] for d in _reembolsos_de(db, inscricao.id_titulo))
+    pagamento = {"id_titulo": id_devolucao, "valor_pago": 100, "forma_pagamento": "Pix", "id_conta_contabil_contrapartida": caixa}
+    assert client.post("/baixar-titulo/", json=pagamento, headers=segunda).status_code == 403
+    assert client.post("/baixar-titulo/", json=pagamento, headers=primeira).status_code == 200
 
 
 def test_47_quem_nao_pagou_nao_gera_pedido(client, auth_headers, db):

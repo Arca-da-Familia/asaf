@@ -153,9 +153,23 @@ def test_11_quem_reservou_nao_confirma_a_propria_devolucao(client, auth_headers,
     db.query(Associado).filter(Associado.id_associado == outra_pessoa.id_associado).update({"id_usuario": None})
     db.query(Associado).filter(Associado.id_associado == id_associado).update({"id_usuario": id_usuario})  # quem opera é quem reservou
     db.commit()
-    devolucao = _cancelar_reserva(client, auth_headers, reserva)["reembolso"]["id_titulo"]
+    _quem, quem_cancela = nova_pessoa(db, nome="Quem cuida dos espaços", nivel="Presidente")
+    devolucao = _cancelar_reserva(client, quem_cancela, reserva)["reembolso"]["id_titulo"]
     pagamento = {"id_titulo": devolucao, "valor_pago": 40, "forma_pagamento": "Pix", "id_conta_contabil_contrapartida": caixa}
-    assert client.post("/baixar-titulo/", json=pagamento, headers=cabecalho).status_code == 403
+    r = client.post("/baixar-titulo/", json=pagamento, headers=cabecalho)
+    assert r.status_code == 403 and "é para você" in r.json()["detail"], r.text
+    assert client.post("/baixar-titulo/", json=pagamento, headers=auth_headers).status_code == 200
+
+
+def test_11_quem_cancelou_a_reserva_nao_registra_o_pagamento_da_devolucao(client, auth_headers, db):
+    caixa = _criar_conta(client, auth_headers, "Ativo")
+    reserva, _associado, _ = _reserva(client, auth_headers)
+    _baixar(client, auth_headers, reserva["id_titulo_cobranca"], 40, caixa)
+    _quem, quem_cancela = nova_pessoa(db, nome="Quem cuida dos espaços", nivel="Presidente")
+    resposta = _cancelar_reserva(client, quem_cancela, reserva)
+    pagamento = {"id_titulo": resposta["reembolso"]["id_titulo"], "valor_pago": 40, "forma_pagamento": "Pix", "id_conta_contabil_contrapartida": caixa}
+    r = client.post("/baixar-titulo/", json=pagamento, headers=quem_cancela)
+    assert r.status_code == 403 and "pediu esta devolução" in r.json()["detail"], r.text
     assert client.post("/baixar-titulo/", json=pagamento, headers=auth_headers).status_code == 200
 
 

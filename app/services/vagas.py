@@ -156,27 +156,29 @@ class MudancaPeloPainel(NamedTuple):
     id_devolucao_desfeita: Optional[int] = None  # a inscrição voltou antes de o Financeiro pagar
 
 
-def alterar_status_com_controle_de_vaga(db: Session, *, id_inscricao: int, novo_status: str, pela_asaf: bool = False) -> MudancaPeloPainel:
+def alterar_status_com_controle_de_vaga(
+    db: Session, *, id_inscricao: int, novo_status: str, pela_asaf: bool = False, id_usuario: Optional[int] = None,
+) -> MudancaPeloPainel:
     """Mudança de status feita por quem opera o painel, com o mesmo controle de vaga do cancelamento por link: quem deixa de ocupar vaga (cancelado,
     volta à lista de espera) a devolve e o próximo da fila é promovido; quem passa a ocupar (cancelado que volta, espera confirmada à mão) só entra
     se houver vaga livre. Sem isto o contador ficava parado (2/2 depois de cancelar) e a fila nunca andava pelo painel.
 
     Quem é cancelado depois de pagar (tudo ou uma parte) tem a devolução pedida aqui, pela regra do prazo (inteira com `pela_asaf`), e o Financeiro confirma ao registrar o
-    pagamento dela (decisões do Presidente, 30/12/2026). Se o cancelamento foi engano e a inscrição volta antes disso, o pedido é desfeito."""
+    pagamento dela (decisões do Presidente, 30/12/2026): `id_usuario`, quem pediu, não é quem paga. Se o cancelamento foi engano e a inscrição volta antes disso, o pedido é desfeito."""
     promovida = None
     with tudo_ou_nada(db):
-        mudanca, promovida = _alterar_status_na_mesma_operacao(db, id_inscricao=id_inscricao, novo_status=novo_status, pela_asaf=pela_asaf)
+        mudanca, promovida = _alterar_status_na_mesma_operacao(db, id_inscricao=id_inscricao, novo_status=novo_status, pela_asaf=pela_asaf, id_usuario=id_usuario)
     _atualizar_situacao_do_associado(db, mudanca.inscricao)
     _avisar_quem_foi_chamado(db, promovida)
     return mudanca
 
 
-def _pedir_devolucao(db: Session, inscricao: Inscricao, pela_asaf: bool) -> MudancaPeloPainel:
+def _pedir_devolucao(db: Session, inscricao: Inscricao, pela_asaf: bool, id_usuario: Optional[int]) -> MudancaPeloPainel:
     cobranca = reembolso_cancelamento.travar_titulo(db, inscricao.id_titulo_cobranca)
     if cobranca is not None and cobranca.status == "Renegociado" and reembolso_cancelamento.negociado_com_outras_dividas(db, cobranca):
         return MudancaPeloPainel(inscricao, None, True)
     devolucao = _reembolsar_inscricao_se_devido(
-        db, inscricao=inscricao, contexto_tipo=inscricao.contexto_tipo, id_contexto=inscricao.id_contexto, pela_asaf=pela_asaf,
+        db, inscricao=inscricao, contexto_tipo=inscricao.contexto_tipo, id_contexto=inscricao.id_contexto, pela_asaf=pela_asaf, id_usuario=id_usuario,
     )
     if devolucao is not None:
         notificacoes_painel.notificar(
@@ -200,7 +202,9 @@ def _desfazer_o_pedido_de_devolucao(db: Session, inscricao: Inscricao) -> Option
     return devolucao.id_titulo
 
 
-def _alterar_status_na_mesma_operacao(db: Session, *, id_inscricao: int, novo_status: str, pela_asaf: bool) -> tuple[MudancaPeloPainel, Optional[Inscricao]]:
+def _alterar_status_na_mesma_operacao(
+    db: Session, *, id_inscricao: int, novo_status: str, pela_asaf: bool, id_usuario: Optional[int],
+) -> tuple[MudancaPeloPainel, Optional[Inscricao]]:
     """(o que mudou, quem foi chamado da fila para o lugar dela)"""
     contexto = db.query(Inscricao.contexto_tipo, Inscricao.id_contexto).filter(Inscricao.id_inscricao == id_inscricao).first()
     evento = servico_status_do_evento.travar_evento(db, *contexto) if contexto is not None else None
@@ -231,7 +235,7 @@ def _alterar_status_na_mesma_operacao(db: Session, *, id_inscricao: int, novo_st
     elif not vai_ocupar:
         _passar_cobranca_adiante(db, atualizada)
         if novo_status == CANCELADO:
-            mudanca = _pedir_devolucao(db, atualizada, pela_asaf)
+            mudanca = _pedir_devolucao(db, atualizada, pela_asaf, id_usuario)
         _encerrar_cobranca(db, atualizada)
 
     promovida = None
@@ -352,7 +356,9 @@ def promover_a_espera_apos_mudar_o_limite(db: Session, *, id_evento: int) -> int
     return len(chamados)
 
 
-def _reembolsar_inscricao_se_devido(db: Session, *, inscricao: Inscricao, contexto_tipo: str, id_contexto: int, pela_asaf: bool = False):
+def _reembolsar_inscricao_se_devido(
+    db: Session, *, inscricao: Inscricao, contexto_tipo: str, id_contexto: int, pela_asaf: bool = False, id_usuario: Optional[int] = None,
+):
     """v4.9 - reembolso da cobrança de inscrição (quando havia uma - ver
     app/services/cobranca_evento.py) no cancelamento, pelo link ou pelo painel. Nunca estorna o título original
     (o dinheiro realmente entrou) - gera um título 'A Pagar' novo (ver
@@ -391,7 +397,7 @@ def _reembolsar_inscricao_se_devido(db: Session, *, inscricao: Inscricao, contex
         percentual = Decimal("100")  # a ASAF mudou a data depois da inscrição: quem não puder ir recebe tudo (decisão do Presidente, 30/12/2026)
     return reembolso_cancelamento.gerar_reembolso(
         db, titulo_original=titulo_original, percentual=percentual,
-        motivo=f"cancelamento da inscrição em '{evento.titulo}'",
+        motivo=f"cancelamento da inscrição em '{evento.titulo}'", id_usuario=id_usuario,
     )
 
 

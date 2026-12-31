@@ -929,7 +929,8 @@ function SecaoReservas({ espaco }: { espaco: Espaco }) {
                 Reembolso gerado:{' '}
                 {formatarReais(reembolsosRecentes[r.id_reserva]!.valor)} —
                 título a pagar #{reembolsosRecentes[r.id_reserva]!.id_titulo}.
-                Dar baixa em{' '}
+                Quem cancelou não registra o pagamento: outra pessoa dá a baixa
+                em{' '}
                 <Link to="/financeiro/titulos" className="underline">
                   Financeiro &gt; Títulos
                 </Link>
