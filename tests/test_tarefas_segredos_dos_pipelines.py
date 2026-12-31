@@ -5,6 +5,9 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -201,3 +204,32 @@ def test_api_que_demora_a_responder_ganha_nova_tentativa_e_sem_resposta_nada_sai
     motivo = conferir_link_de_descadastro.motivo_para_nao_enviar()
     assert (motivo is None) is pode
     assert "não pode aparecer" not in (motivo or "")
+
+
+def test_o_registro_publico_nao_traz_o_endereco_dos_pedidos():
+    """O roteiro inteiro, com o registro seguro ligado como no pipeline, contra um servidor local que não reconhece a chave."""
+    pedidos = []
+
+    class Servidor(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - nome do http.server
+            pedidos.append(self.path)
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, *_a):
+            pass
+
+    servidor = HTTPServer(("127.0.0.1", 0), Servidor)
+    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    env = {**os.environ, "DATABASE_URL": "sqlite://", "PYTHONPATH": str(RAIZ), "PYTHONIOENCODING": "utf-8", "ASAF_REGISTRO_SEGURO": "1", "JWT_SECRET": SEGREDO * 2,
+           "API_PUBLICA_URL": f"http://127.0.0.1:{servidor.server_port}"}
+    try:
+        r = subprocess.run([sys.executable, "scripts/enviar_lembretes_de_mensalidade.py"], cwd=RAIZ, env=env, capture_output=True, text=True, encoding="utf-8",
+                           timeout=120)
+    finally:
+        servidor.shutdown()
+        servidor.server_close()
+    assert r.returncode == 1 and "::error::" in r.stdout
+    assert len(pedidos) == 1 and "token=" in pedidos[0]
+    saida = r.stdout + r.stderr
+    assert pedidos[0].split("token=")[1] not in saida and "token=" not in saida and "127.0.0.1" not in saida
