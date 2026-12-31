@@ -47,6 +47,23 @@ export function faixasRepetidas(
   )
 }
 
+/** A faixa que vale para o valor, como no servidor: entre as em vigor que o cobrem, a que começa mais alto. */
+export function faixaDoValor(
+  alcadas: AlcadaAprovacao[],
+  valor: number,
+): AlcadaAprovacao | undefined {
+  return alcadas
+    .filter(
+      (a) =>
+        a.ativo &&
+        a.valor_minimo <= valor &&
+        (a.valor_maximo === null || valor <= a.valor_maximo),
+    )
+    .sort(
+      (a, b) => b.valor_minimo - a.valor_minimo || a.id_alcada - b.id_alcada,
+    )[0]
+}
+
 export type ParteDaRegua =
   | { tipo: 'faixa'; alcada: AlcadaAprovacao; repete: boolean }
   | { tipo: 'buraco'; texto: string }

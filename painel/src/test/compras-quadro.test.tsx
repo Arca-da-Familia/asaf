@@ -524,6 +524,67 @@ describe('Compras no computador: o quadro por etapa do mês', () => {
     },
   )
 
+  it('antes de enviar, avisa quem é um dos dois que assinam a faixa: ninguém concluiria a aprovação', async () => {
+    const faixa = {
+      cargos_autorizados: ['PRESIDENTE', 'TESOUREIRO'],
+      ativo: true,
+    }
+    vi.mocked(api.listarAlcadasAprovacao).mockResolvedValue([
+      {
+        ...faixa,
+        id_alcada: 1,
+        valor_minimo: 0,
+        valor_maximo: 1000,
+        exige_dupla_assinatura: false,
+        falta_quem_assine_se_eu_pedir: false,
+      },
+      {
+        ...faixa,
+        id_alcada: 2,
+        valor_minimo: 1000.01,
+        valor_maximo: null,
+        exige_dupla_assinatura: true,
+        falta_quem_assine_se_eu_pedir: true,
+      },
+    ])
+    desenhar()
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Nova solicitação' }),
+    )
+    const janela = await screen.findByRole('alertdialog')
+    const aviso = within(janela).getByRole('status')
+    expect(aviso).toBeEmptyDOMElement()
+    const valor = within(janela).getByLabelText('Valor estimado (R$)')
+    await userEvent.clear(valor)
+    await userEvent.type(valor, '1000.01')
+    expect(aviso).toHaveTextContent(
+      'Uma das duas assinaturas deste valor seria a sua, e quem pede não assina: ninguém conseguirá concluir a aprovação. Peça a outra pessoa para fazer este pedido.',
+    )
+    // é aviso, não trava: o botão continua lá, e o valor de uma assinatura só não avisa nada
+    expect(
+      within(janela).getByRole('button', { name: 'Criar solicitação' }),
+    ).toBeEnabled()
+    await userEvent.clear(valor)
+    await userEvent.type(valor, '1000')
+    expect(aviso).toBeEmptyDOMElement()
+  })
+
+  it('o pedido que ninguém consegue concluir diz o motivo, no cartão e aberto', async () => {
+    const motivo =
+      'Uma das duas assinaturas deste valor seria a de quem pediu, e quem pede não assina: ninguém conseguirá concluir a aprovação. O pedido deve ser feito por outra pessoa.'
+    comQuadro({
+      itens: [{ ...som, posso_aprovar: true, falta_quem_assine: true }],
+    })
+    desenhar()
+    const esperando = await coluna('Esperando assinatura')
+    expect(await within(esperando).findByText(motivo)).toBeInTheDocument()
+    await userEvent.click(
+      within(esperando).getByRole('button', { name: 'Abrir Caixa de som' }),
+    )
+    const janela = await screen.findByRole('alertdialog')
+    expect(within(janela).getAllByText(motivo)).toHaveLength(1)
+  })
+
   it('o link com os filtros abre a tela já filtrada; valor estranho no endereço é ignorado', async () => {
     desenhar('/financeiro/compras?mes=2026-01&minha=1&quem=abc&faixa=x')
     await coluna('Aprovadas')
@@ -631,6 +692,19 @@ describe('Compras no celular: os cartões que esperam a assinatura', () => {
     ).toBeInTheDocument()
     expect(api.obterQuadroDeCompras).not.toHaveBeenCalled()
     expect(await axe(container)).toHaveNoViolations()
+  })
+
+  it('o cartão com "Aprovar" também diz quando ninguém consegue concluir', async () => {
+    vi.mocked(api.listarSolicitacoesCompra).mockResolvedValue([
+      { ...som, posso_aprovar: true, falta_quem_assine: true },
+    ])
+    desenhar()
+    expect(
+      await screen.findByText(/ninguém conseguirá concluir a aprovação/),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Aprovar Caixa de som' }),
+    ).toBeInTheDocument()
   })
 
   it('"Ver todos os pedidos" abre o quadro, e dá para voltar', async () => {

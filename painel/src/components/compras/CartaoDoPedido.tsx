@@ -100,7 +100,7 @@ export function CartaoDoPedido({
           className={grande ? 'w-[90px]' : undefined}
         />
       )}
-      {!(grande && aprovar) && (
+      {(!(grande && aprovar) || p.falta_quem_assine) && (
         <p
           className={cn(
             'text-[12.5px] [overflow-wrap:anywhere]',

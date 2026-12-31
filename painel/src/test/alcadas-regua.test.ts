@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   cargosEmTexto,
+  faixaDoValor,
   faixaEmTexto,
   faixasRepetidas,
   montarRegua,
@@ -28,6 +29,31 @@ const emTexto = (faixas: AlcadaAprovacao[]) =>
       ? `buraco ${p.texto}`.replace(/\s/g, ' ')
       : `faixa ${p.alcada.id_alcada}${p.repete ? ' repete' : ''}`,
   )
+
+describe('a faixa que vale para um valor', () => {
+  const faixas = [
+    faixa(1, 0, 1000),
+    faixa(2, 500, 800),
+    { ...faixa(3, 600, 700), ativo: false },
+    faixa(4, 1000.01, null),
+  ]
+  it.each([
+    [0.01, 1],
+    [499.99, 1],
+    [500, 2],
+    [650, 2],
+    [800.01, 1],
+    [1000, 1],
+    [1000.01, 4],
+    [999999, 4],
+  ])('%d é da faixa %d', (valor, id) => {
+    expect(faixaDoValor(faixas, valor)?.id_alcada).toBe(id)
+  })
+  it('sem faixa em vigor para o valor, nenhuma', () => {
+    expect(faixaDoValor([faixa(1, 100, 200)], 99)).toBeUndefined()
+    expect(faixaDoValor([faixa(1, 100, 200)], 201)).toBeUndefined()
+  })
+})
 
 describe('a régua das alçadas', () => {
   it('as três faixas do desenho se encaixam, da menor à maior, sem buraco nem repetição', () => {

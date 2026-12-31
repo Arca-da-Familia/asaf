@@ -3277,6 +3277,8 @@ export type AlcadaAprovacao = {
   cargos_autorizados: string[]
   exige_dupla_assinatura: boolean
   ativo: boolean
+  // se ESTA pessoa pedir uma compra desta faixa, não sobra quem dê as duas assinaturas (só para avisar; a regra é do servidor)
+  falta_quem_assine_se_eu_pedir?: boolean
 }
 
 export function listarAlcadasAprovacao(): Promise<AlcadaAprovacao[]> {
@@ -3383,6 +3385,8 @@ export type SolicitacaoCompra = {
   } | null
   // se ESTA pessoa pode assinar agora (cargo, delegação, quem pediu não aprova, conflito de interesse); aprovar revalida tudo
   posso_aprovar: boolean
+  // quem pediu é uma das pessoas que assinam a faixa e, sem ela, não há quem dê as duas assinaturas
+  falta_quem_assine?: boolean
   faltam_cotacoes: number
   cotacoes: { id_cotacao: number; fornecedor: string | null; valor: number }[]
   titulo: {

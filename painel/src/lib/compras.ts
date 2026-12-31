@@ -38,6 +38,8 @@ export function oQueFalta(p: SolicitacaoCompra, meuId?: number): string {
       : 'Virou título a pagar'
   if (!p.alcada)
     return 'Nenhuma alçada cobre este valor: cadastre a faixa em Alçadas de aprovação'
+  if (p.falta_quem_assine)
+    return 'Uma das duas assinaturas deste valor seria a de quem pediu, e quem pede não assina: ninguém conseguirá concluir a aprovação. O pedido deve ser feito por outra pessoa.'
   if (p.faltam_cotacoes > 0)
     return `${p.faltam_cotacoes === 1 ? 'Falta' : 'Faltam'} ${plural(p.faltam_cotacoes, 'cotação', 'cotações')} de fornecedores diferentes`
   const quem = cargosEmTexto(p.alcada.cargos)

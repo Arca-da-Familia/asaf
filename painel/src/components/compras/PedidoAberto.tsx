@@ -264,7 +264,10 @@ export function PedidoAberto({
             </Dado>
           )}
         </dl>
-        {(!esperando || !p.alcada || p.faltam_cotacoes > 0) && (
+        {(!esperando ||
+          !p.alcada ||
+          p.falta_quem_assine ||
+          p.faltam_cotacoes > 0) && (
           <p
             className={cn(
               'font-semibold',
