@@ -653,3 +653,35 @@ def test_c5_na_juncao_de_cadastros_a_parcela_nao_e_outra_mensalidade(client, aut
     db.expire_all()
     status = {t.id_titulo: t.status for t in db.query(TituloFinanceiro).filter(TituloFinanceiro.id_titulo.in_([original, repetida, *parcelas]))}
     assert status == {original: "Renegociado", repetida: "Cancelado", **{p: "Pendente" for p in parcelas}}
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------------
+# 12 (decisão do Presidente, 30/12/2026) - a cobrança gerada depois do dia do plano vence 10 dias depois de gerada
+# ---------------------------------------------------------------------------------------------------------------------------------------
+@pytest.fixture()
+def hoje_e(monkeypatch):
+    """O dia de hoje da associação passa a ser o que o teste disser (meio-dia em Belém)."""
+    def mudar(ano, mes, dia):
+        class Parado(datetime):
+            @classmethod
+            def utcnow(cls):
+                return cls(ano, mes, dia, 15, 0)
+
+        monkeypatch.setattr(contabilidade, "datetime", Parado)
+    return mudar
+
+
+def test_12_gerada_depois_do_dia_do_plano_a_cobranca_vence_10_dias_depois(client, auth_headers, db, hoje_e):
+    cenario = _mensal_e_semestral(client, auth_headers, "66")
+    _campanha(client, auth_headers, cenario["passivo"])
+    mensal, semestral, antecipado = (_associado(client, auth_headers, cenario["categoria"], forma) for forma in ("Mensal", "Semestral", "Mensal"))
+
+    hoje_e(2070, 7, 10)  # no próprio dia do plano ainda não há atraso
+    assert _do(_gerar(client, auth_headers, "2070-07", confirmar=False), mensal)[0]["data_vencimento"][:10] == "2070-07-10"
+    hoje_e(2070, 7, 25)
+    r = client.post(ROTA_BLOCO, json={"id_associado": antecipado, "id_plano_contribuicao": cenario["id_mensal"], "competencia_inicio": "2070-07"}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    previa, gerada = (_gerar(client, auth_headers, "2070-07", confirmar=confirmar) for confirmar in (False, True))
+    for associado in (mensal, semestral):
+        assert _do(previa, associado)[0]["data_vencimento"][:10] == _do(gerada, associado)[0]["data_vencimento"][:10] == "2070-08-04", "a prévia já mostra a data"
+    assert [t.data_vencimento.date() for a in (mensal, semestral, antecipado) for t in _titulos(db, a)] == [date(2070, 8, 4)] * 3

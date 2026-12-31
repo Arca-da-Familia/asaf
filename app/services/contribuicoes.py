@@ -5,7 +5,7 @@ crédito de associado. Reaproveita o `TituloFinanceiro`/`baixar_titulo` que já 
 v2.6/v3.0 - uma "Cobrança" é só um título "A Receber" que nasce em lote, nunca um conceito
 paralelo com sua própria baixa/estorno/auditoria."""
 import calendar
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 
@@ -62,6 +62,19 @@ def data_vencimento_da_competencia(competencia: str, dia_vencimento: int) -> dat
     ano, mes = _mes_ano(competencia)
     ultimo_dia = calendar.monthrange(ano, mes)[1]
     return datetime(ano, mes, min(dia_vencimento, ultimo_dia))
+
+
+# Decisão do Presidente (30/12/2026): a cobrança gerada depois do dia do plano não nasce vencida.
+DIAS_PARA_PAGAR_A_GERADA_COM_ATRASO = 10
+
+
+def vencimento_da_cobranca(db: Session, competencia: str, dia_vencimento: int) -> datetime:
+    """O dia do plano; se ele já passou quando a cobrança é gerada, 10 dias depois de gerada (gerada em 12/12, vence em 22/12)."""
+    do_plano = data_vencimento_da_competencia(competencia, dia_vencimento)
+    hoje = contabilidade.data_de_competencia(db)
+    if do_plano.date() >= hoje.date():
+        return do_plano
+    return datetime(hoje.year, hoje.month, hoje.day) + timedelta(days=DIAS_PARA_PAGAR_A_GERADA_COM_ATRASO)
 
 
 def _somar_meses(competencia: str, quantidade: int) -> str:
@@ -245,7 +258,7 @@ def gerar_cobranca_bloco(
         id_associado=id_associado,
         descricao=f"{plano.descricao} — bloco de {campanha.quantidade_meses} meses ({competencia_inicio} a {competencia_fim}), desconto de {campanha.percentual_desconto}% por pagamento antecipado",
         valor_original=valor_final,
-        data_vencimento=data_vencimento_da_competencia(competencia_inicio, plano.dia_vencimento),
+        data_vencimento=vencimento_da_cobranca(db, competencia_inicio, plano.dia_vencimento),
         id_plano_contribuicao=plano.id_plano,
         competencia=competencia_inicio, competencia_fim=competencia_fim,
         id_campanha_desconto_antecipado=campanha.id_campanha,
@@ -573,7 +586,8 @@ def gerar_cobrancas(
             pulados[associado.id_associado] = (associado, titular.id_associado, plano.id_plano)
             continue
 
-        data_vencimento = data_vencimento_da_competencia(competencia, plano.dia_vencimento)
+        data_do_plano = data_vencimento_da_competencia(competencia, plano.dia_vencimento)
+        data_vencimento = vencimento_da_cobranca(db, competencia, plano.dia_vencimento)
         valor_base = valor_da_chave[chave]
         competencia_inicio, competencia_fim = competencia, None
         meses_cobrados = 1
@@ -587,7 +601,7 @@ def gerar_cobrancas(
             meses_cobrados = _quantidade_meses_entre(competencia_inicio, competencia_fim)
             valor_base = (valor_base * meses_cobrados / meses).quantize(Decimal("0.01"))
 
-        percentual = _percentual_isencao(db, associado.id_associado, plano.id_plano, data_vencimento)
+        percentual = _percentual_isencao(db, associado.id_associado, plano.id_plano, data_do_plano)
         valor_final = (valor_base * (Decimal("100") - percentual) / Decimal("100")).quantize(Decimal("0.01"))
         if valor_final <= 0:
             total_isentos_totais += 1
@@ -605,6 +619,7 @@ def gerar_cobrancas(
             "id_associado": associado.id_associado, "nome": associado.nome_completo,
             "id_plano": plano.id_plano, "descricao_plano": plano.descricao, "valor": valor_final,
             "periodicidade": plano.periodicidade, "periodo": periodo, "meses": meses_cobrados, "meses_do_periodo": meses,
+            "data_vencimento": data_vencimento,
         })
         valor_total += valor_final
         total_gerados += 1
