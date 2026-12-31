@@ -219,6 +219,41 @@ describe('Compras no computador: o quadro por etapa do mês', () => {
     ).toBeInTheDocument()
   })
 
+  it('quem pediu e quem assinou aparecem com nome e cargo', async () => {
+    const u = userEvent.setup()
+    comQuadro({
+      itens: [
+        pedido(9, 'Lona', {
+          cargo_solicitante: '1º Secretário',
+          exigidas: 2,
+          aprovacoes: [
+            {
+              nome: 'Gisele de Teste',
+              cargo: '2º Tesoureiro',
+              data: '2026-10-06T15:10:00',
+              por_delegacao: true,
+            },
+          ],
+        }),
+      ],
+    })
+    desenhar()
+    expect(
+      await screen.findByText('Bruno de Teste (1º Secretário) · 06/10'),
+    ).toBeInTheDocument()
+    await u.click(screen.getByRole('button', { name: 'Abrir Lona' }))
+    const janela = await screen.findByRole('alertdialog', { name: 'Lona' })
+    expect(janela).toHaveTextContent(
+      /Gisele de Teste \(2º Tesoureiro\) aprovou em 06\/10\/2026.* \(por delegação\)/,
+    )
+    expect(janela).toHaveTextContent(
+      'Pedido por Bruno de Teste (1º Secretário)',
+    )
+    expect(janela).toHaveTextContent(
+      'Bruno de Teste (1º Secretário) pediu a compra, por isso não pode aprovar',
+    )
+  })
+
   it('"Aprovar" só existe no pedido que o servidor diz que esta pessoa pode assinar', async () => {
     desenhar()
     expect(
@@ -426,6 +461,68 @@ describe('Compras no computador: o quadro por etapa do mês', () => {
       expect(Object.fromEntries(noEndereco())).toEqual({ minha: '1' }),
     )
   })
+
+  it('a caixa de busca e o que vai ao servidor acompanham o endereço que chega de fora', async () => {
+    const u = userEvent.setup()
+    desenhar('/financeiro/compras?mes=2026-05&busca=cadeira')
+    await coluna('Esperando assinatura')
+    expect(screen.getByRole('searchbox')).toHaveValue('cadeira')
+    await u.click(screen.getByRole('link', { name: 'Compras pelo menu' }))
+    expect(screen.getByRole('searchbox')).toHaveValue('')
+    // já no primeiro pedido do mês novo, sem esperar a pausa da digitação
+    const doMes = vi
+      .mocked(api.obterQuadroDeCompras)
+      .mock.calls.filter(([mes]) => mes === MES)
+    expect(doMes.length).toBeGreaterThan(0)
+    expect(doMes.map(([, filtros]) => filtros?.busca)).toEqual(
+      doMes.map(() => undefined),
+    )
+    // e a busca de antes não volta para o endereço
+    await new Promise((pronto) => setTimeout(pronto, 500))
+    expect(noEndereco().has('busca')).toBe(false)
+    expect(ultimosFiltros()?.[1]?.busca).toBeUndefined()
+  })
+
+  it('as assinaturas já bastam (a faixa mudou): quem pode aprovar conclui, e os outros veem quem conclui', async () => {
+    const u = userEvent.setup()
+    const aprovacoes = [
+      { nome: 'Fábio de Teste', data: null, por_delegacao: false },
+    ]
+    comQuadro({
+      itens: [
+        pedido(7, 'Mesas', { aprovacoes, posso_aprovar: true }),
+        pedido(8, 'Lona', { aprovacoes }),
+      ],
+    })
+    desenhar()
+    expect(
+      await screen.findByText(
+        'Já tem a assinatura que precisa: falta concluir',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Já tem a assinatura que precisa: conclui Presidente ou 1º Tesoureiro',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Aprovar Mesas' }),
+    ).toBeInTheDocument()
+    await u.click(screen.getByRole('button', { name: 'Abrir Lona' }))
+    const janela = await screen.findByRole('alertdialog')
+    expect(janela).toHaveTextContent(
+      'Presidente ou 1º Tesoureiro falta concluir: as assinaturas já bastam para a faixa de agora',
+    )
+  })
+
+  it.each(['1999-05', '2200-01', '2026-13'])(
+    'o mês %s, que o servidor não aceita, vira o mês de hoje',
+    async (mes) => {
+      desenhar(`/financeiro/compras?mes=${mes}`)
+      await coluna('Esperando assinatura')
+      expect(ultimosFiltros()?.[0]).toBe(MES)
+    },
+  )
 
   it('o link com os filtros abre a tela já filtrada; valor estranho no endereço é ignorado', async () => {
     desenhar('/financeiro/compras?mes=2026-01&minha=1&quem=abc&faixa=x')

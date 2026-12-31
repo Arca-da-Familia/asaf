@@ -3319,8 +3319,11 @@ export type DelegacaoAprovacao = {
   id_delegacao: number
   id_associado_delegante: number
   nome_delegante?: string | null
+  // o cargo que a pessoa tinha quando a delegação começou (nulo sem mandato no dia)
+  cargo_delegante?: string | null
   id_associado_delegado: number
   nome_delegado?: string | null
+  cargo_delegado?: string | null
   data_inicio: string
   data_fim: string
   motivo: string
@@ -3359,11 +3362,14 @@ export type SolicitacaoCompra = {
   data_solicitacao: string | null
   // v9.6f - o que o cartão do quadro mostra, calculado no servidor (`app/services/compras.py::quadro_de_compras`)
   nome_solicitante: string | null
+  // o cargo do dia em que a pessoa pediu ou assinou (nulo sem mandato no dia)
+  cargo_solicitante?: string | null
   fornecedor: string | null
   // "paga" vem do título gerado: estornada a baixa, o pedido volta a "aprovada" sozinho
   etapa: 'esperando' | 'aprovada' | 'paga' | 'reprovada'
   aprovacoes: {
     nome: string | null
+    cargo?: string | null
     data: string | null
     por_delegacao: boolean
   }[]
@@ -4411,13 +4417,18 @@ export type CompraParaAprovar = {
   fornecedor: string | null
   data_solicitacao: string | null
   solicitante: string | null
+  cargo_solicitante?: string | null
   alcada: {
     valor_minimo: number
     valor_maximo: number | null
     cargos: string
     exigidas: number
   }
-  assinaturas: { nome: string | null; data: string | null }[]
+  assinaturas: {
+    nome: string | null
+    cargo?: string | null
+    data: string | null
+  }[]
   faltam_cotacoes: number
 }
 

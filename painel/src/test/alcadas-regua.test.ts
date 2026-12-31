@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { cargosEmTexto, faixaEmTexto, montarRegua } from '@/lib/alcadas'
+import {
+  cargosEmTexto,
+  faixaEmTexto,
+  faixasRepetidas,
+  montarRegua,
+} from '@/lib/alcadas'
 import type { AlcadaAprovacao } from '@/lib/api'
 
 const faixa = (
@@ -49,6 +54,21 @@ describe('a régua das alçadas', () => {
     expect(
       emTexto([faixa(1, 0, 1000), faixa(2, 1, 50), faixa(3, 1000, null)]),
     ).toEqual(['faixa 1', 'faixa 2 repete', 'faixa 3 repete'])
+  })
+
+  it('diz com que faixas em vigor a que está sendo escrita se repete, sem contar ela mesma', () => {
+    const emVigor = [faixa(1, 0, 1000), faixa(2, 1000.01, 5000)]
+    const repete = (minimo: number, maximo: number | null, id?: number) =>
+      faixasRepetidas(
+        { valor_minimo: minimo, valor_maximo: maximo },
+        [...emVigor, { ...faixa(9, 0, null), ativo: false }],
+        id,
+      ).map((a) => a.id_alcada)
+    expect(repete(5000.01, null)).toEqual([])
+    expect(repete(5000, null)).toEqual([2])
+    expect(repete(500, 2000)).toEqual([1, 2])
+    expect(repete(0, 1000, 1)).toEqual([])
+    expect(repete(0, 1000.01, 1)).toEqual([2])
   })
 
   it('sem nenhuma faixa não há régua', () => {

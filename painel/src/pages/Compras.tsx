@@ -471,7 +471,8 @@ export function ComprasPage() {
   const soMinha = endereco.get('minha') === '1'
   // no celular a tela abre no que espera a assinatura da pessoa; o quadro inteiro fica em "Ver todos os pedidos"
   const mostraQuadro = !celular || endereco.get('todos') === '1'
-  const [busca, setBusca] = useState(endereco.get('busca') ?? '')
+  const buscaDoEndereco = endereco.get('busca') ?? ''
+  const [busca, setBusca] = useState(buscaDoEndereco)
   const buscaEspera = useDebounce(busca.trim())
 
   // o endereço da tela só muda no redesenho: duas escolhas seguidas partiriam do mesmo endereço, e a segunda apagaria a primeira. As escolhas daqui são
@@ -481,6 +482,12 @@ export function ComprasPage() {
   useEffect(() => {
     if (chegada !== 'REPLACE') enderecoMaisNovo.current = endereco
   }, [chegada, endereco])
+  // a caixa de busca também acompanha o que vem de fora: o link do menu a limpa, voltar e avançar a refazem
+  const [chegou, setChegou] = useState(endereco)
+  if (chegada !== 'REPLACE' && chegou !== endereco) {
+    setChegou(endereco)
+    setBusca(buscaDoEndereco)
+  }
   function mudar(chave: string, valor: string) {
     const novo = new URLSearchParams(enderecoMaisNovo.current)
     if (valor) novo.set(chave, valor)
@@ -489,14 +496,13 @@ export function ComprasPage() {
     setEndereco(novo, { replace: true })
   }
   useEffect(() => {
-    if ((endereco.get('busca') ?? '') !== buscaEspera)
-      mudar('busca', buscaEspera)
-    // só quando a pessoa para de digitar: o endereço acompanha a busca, nunca o contrário
+    if (buscaDoEndereco !== buscaEspera) mudar('busca', buscaEspera)
+    // só quando a pessoa para de digitar: aí a busca vai para o endereço, e é o endereço que vale para o servidor
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [buscaEspera])
 
   const filtros: FiltrosDeCompras = {
-    busca: buscaEspera || undefined,
+    busca: buscaDoEndereco || undefined,
     so_minha_assinatura: soMinha || undefined,
   }
   if (/^\d+$/.test(quem)) filtros.id_usuario_solicitante = Number(quem)

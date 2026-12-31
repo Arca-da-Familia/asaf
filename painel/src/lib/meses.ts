@@ -19,9 +19,9 @@ export function mesDeHoje(agora = new Date()): string {
   return `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, '0')}`
 }
 
-/** Aceita só AAAA-MM com mês de 1 a 12; o resto vira o mês de hoje. */
+/** Aceita só AAAA-MM com mês de 1 a 12, de 2000 a 2199 (os anos que o servidor aceita); o resto vira o mês de hoje. */
 export function mesValido(valor: string | null | undefined): string | null {
-  if (!valor || !/^\d{4}-\d{2}$/.test(valor)) return null
+  if (!valor || !/^2[01]\d{2}-\d{2}$/.test(valor)) return null
   const mes = Number(valor.slice(5, 7))
   return mes >= 1 && mes <= 12 ? valor : null
 }

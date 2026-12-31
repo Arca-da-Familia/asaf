@@ -14,7 +14,12 @@ import { DialogoDeFormulario } from '@/components/feedback/DialogoDeFormulario'
 import { ErroCampo, FormShell } from '@/components/forms/FormShell'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
-import { faixaEmTexto, montarRegua, regraEmTexto } from '@/lib/alcadas'
+import {
+  faixaEmTexto,
+  faixasRepetidas,
+  montarRegua,
+  regraEmTexto,
+} from '@/lib/alcadas'
 import {
   alternarAlcadaAprovacao,
   criarAlcadaAprovacao,
@@ -28,6 +33,7 @@ import {
   type DelegacaoAprovacao,
 } from '@/lib/api'
 import { ehCelular } from '@/lib/celular'
+import { nomeECargo } from '@/lib/compras'
 import { formatarDia, paraInstante } from '@/lib/datas'
 import { usePaginaLocal } from '@/lib/pagina-local'
 import { useRotuloDoCatalogo } from '@/lib/rotulo-do-catalogo'
@@ -42,13 +48,69 @@ const POR_PAGINA = 10
 // as três tintas do desenho, na ordem da régua; com mais faixas, recomeçam
 const TINTAS = ['sm:bg-verde-tinta', 'sm:bg-ouro-tinta', 'sm:bg-azul-tinta']
 
+/** O que a pessoa precisa saber da faixa que está escrevendo, antes de salvar. São avisos: a faixa é salva mesmo assim. */
+function AvisosDaFaixa({
+  minimo,
+  maximo,
+  cargos,
+  dupla,
+  emVigor,
+  idEditada,
+}: {
+  minimo: unknown
+  maximo: unknown
+  cargos: number
+  dupla: boolean
+  emVigor: AlcadaAprovacao[]
+  idEditada?: number
+}) {
+  const de = String(minimo ?? '').trim()
+  const ate = String(maximo ?? '').trim()
+  const teto = ate ? lerValorEmReais(ate) : null
+  // sem os dois valores escritos direito ainda não há faixa para comparar
+  const repetidas =
+    de === '' || Number.isNaN(Number(de)) || (ate && teto === null)
+      ? []
+      : faixasRepetidas(
+          {
+            valor_minimo: Number(de),
+            valor_maximo: teto === null ? null : Number(teto),
+          },
+          emVigor,
+          idEditada,
+        )
+  return (
+    <div
+      role="status"
+      className="grid gap-1 text-[13px] text-ouro-texto empty:hidden sm:col-span-2"
+    >
+      {repetidas.length > 0 && (
+        <p>
+          {`Repete valores ${new Intl.ListFormat('pt-BR').format(
+            repetidas.map((a) => `da faixa de ${faixaEmTexto(a)}`),
+          )}: no valor repetido, vale a faixa que começa mais alto.`}
+        </p>
+      )}
+      {dupla && cargos === 1 && (
+        <p>
+          As duas assinaturas vêm de pessoas diferentes e há só um cargo
+          marcado: se uma pessoa só ocupa esse cargo, marque outro, ou a compra
+          não termina de ser aprovada.
+        </p>
+      )}
+    </div>
+  )
+}
+
 function FormularioAlcada({
   alcada,
+  emVigor,
   aoSalvar,
   aoInativar,
   aoCancelar,
 }: {
   alcada?: AlcadaAprovacao
+  emVigor: AlcadaAprovacao[]
   aoSalvar: (mensagem: string) => void
   aoInativar?: () => void
   aoCancelar: () => void
@@ -173,6 +235,14 @@ function FormularioAlcada({
             />
             Exige dupla assinatura (duas aprovações de pessoas diferentes)
           </label>
+          <AvisosDaFaixa
+            minimo={form.watch('valor_minimo')}
+            maximo={form.watch('valor_maximo')}
+            cargos={form.watch('cargos_autorizados').length}
+            dupla={form.watch('exige_dupla_assinatura')}
+            emVigor={emVigor}
+            idEditada={alcada?.id_alcada}
+          />
           <div className="flex flex-wrap justify-end gap-2 sm:col-span-2">
             {aoInativar && (
               <Button
@@ -707,12 +777,18 @@ export function AlcadasAprovacaoPage() {
                     className="border-t border-border [&>td]:px-4 [&>td]:py-2"
                   >
                     <td className="font-bold">
-                      {d.nome_delegante ??
-                        `associado nº ${d.id_associado_delegante}`}
+                      {nomeECargo(
+                        d.nome_delegante ??
+                          `associado nº ${d.id_associado_delegante}`,
+                        d.cargo_delegante,
+                      )}
                     </td>
                     <td>
-                      {d.nome_delegado ??
-                        `associado nº ${d.id_associado_delegado}`}
+                      {nomeECargo(
+                        d.nome_delegado ??
+                          `associado nº ${d.id_associado_delegado}`,
+                        d.cargo_delegado,
+                      )}
                     </td>
                     <td className="tabular-nums">
                       {dia(d.data_inicio)} a {dia(d.data_fim)}
@@ -752,6 +828,7 @@ export function AlcadasAprovacaoPage() {
         >
           <FormularioAlcada
             alcada={janela.alcada}
+            emVigor={alcadas ?? []}
             aoSalvar={fechar}
             aoCancelar={() => fechar()}
             aoInativar={

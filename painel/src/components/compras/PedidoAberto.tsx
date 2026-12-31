@@ -13,7 +13,13 @@ import {
   type SolicitacaoCompra,
 } from '@/lib/api'
 import { cargosEmTexto, faixaEmTexto, regraEmTexto } from '@/lib/alcadas'
-import { assinaturasEmTexto, oQueFalta, podeAprovarAgora } from '@/lib/compras'
+import {
+  assinaturasEmTexto,
+  faltaSoConcluir,
+  nomeECargo,
+  oQueFalta,
+  podeAprovarAgora,
+} from '@/lib/compras'
 import { formatarData, formatarDia } from '@/lib/datas'
 import { formatarReais } from '@/lib/lugares-da-visao-geral'
 import { cotacaoCompraCriarSchema } from '@/lib/schemas'
@@ -67,7 +73,11 @@ function QuemAssina({ pedido: p }: { pedido: SolicitacaoCompra }) {
   return (
     <ul className="flex flex-col gap-1.5">
       {p.aprovacoes.map((a, i) => (
-        <Passo key={i} estado="ok" quem={a.nome ?? 'Alguém'}>
+        <Passo
+          key={i}
+          estado="ok"
+          quem={nomeECargo(a.nome ?? 'Alguém', a.cargo)}
+        >
           aprovou
           {a.data && ` em ${formatarData(a.data, { comHora: true })}`}
           {a.por_delegacao && ' (por delegação)'}
@@ -84,8 +94,22 @@ function QuemAssina({ pedido: p }: { pedido: SolicitacaoCompra }) {
             ` (assina quem for ${cargosEmTexto(p.alcada.cargos)}${faltam > 1 ? `; faltam ${faltam} pessoas diferentes` : ''})`}
         </Passo>
       )}
+      {faltaSoConcluir(p) && p.alcada && (
+        <Passo
+          estado="falta"
+          quem={p.posso_aprovar ? 'Você' : cargosEmTexto(p.alcada.cargos)}
+        >
+          falta concluir: as assinaturas já bastam para a faixa de agora
+        </Passo>
+      )}
       {p.etapa === 'esperando' && (
-        <Passo estado="nao" quem={p.nome_solicitante ?? 'Quem pediu'}>
+        <Passo
+          estado="nao"
+          quem={nomeECargo(
+            p.nome_solicitante ?? 'Quem pediu',
+            p.cargo_solicitante,
+          )}
+        >
           pediu a compra, por isso não pode aprovar
         </Passo>
       )}
@@ -197,7 +221,11 @@ export function PedidoAberto({
       titulo={p.descricao}
       descricao={
         <p>
-          Pedido por {p.nome_solicitante ?? 'não informado'}
+          Pedido por{' '}
+          {nomeECargo(
+            p.nome_solicitante ?? 'não informado',
+            p.cargo_solicitante,
+          )}
           {p.data_solicitacao && ` em ${formatarData(p.data_solicitacao)}`}
         </p>
       }

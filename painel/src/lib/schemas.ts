@@ -727,11 +727,16 @@ export const dadosBancariosFornecedorCriarSchema = z.object({
 
 // v3.3 - alçada de aprovação: cargos_autorizados fica como texto ("TESOUREIRO,PRESIDENTE") no
 // formulário, convertido pra string[] só na hora de chamar a API.
+// o que cabe na coluna de valor do banco (o servidor recusa acima disso)
+const MAIOR_VALOR = 999_999_999_999.99
+const VALOR_ALTO_DEMAIS = 'O maior valor aceito é R$ 999.999.999.999,99.'
+
 export const alcadaAprovacaoCriarSchema = z
   .object({
     valor_minimo: z.coerce
       .number()
-      .min(0, 'Valor mínimo não pode ser negativo.'),
+      .min(0, 'Valor mínimo não pode ser negativo.')
+      .max(MAIOR_VALOR, VALOR_ALTO_DEMAIS),
     valor_maximo: textoOpcional,
     // v9.3r: marcados numa lista (antes: códigos digitados e separados por vírgula)
     cargos_autorizados: z
@@ -749,6 +754,12 @@ export const alcadaAprovacaoCriarSchema = z
         path: ['valor_maximo'],
         message:
           'Informe um valor válido (ex.: 4.999,99) ou deixe em branco para "sem teto".',
+      })
+    } else if (Number(lido) > MAIOR_VALOR) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['valor_maximo'],
+        message: VALOR_ALTO_DEMAIS,
       })
     } else if (Number(lido) < d.valor_minimo) {
       ctx.addIssue({

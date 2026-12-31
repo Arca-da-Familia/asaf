@@ -197,6 +197,80 @@ describe('Alçadas: a régua de valores', () => {
     })
   })
 
+  it('a faixa escrita por cima de outra avisa antes de salvar, e salva mesmo assim', async () => {
+    const u = userEvent.setup()
+    vi.mocked(api.criarAlcadaAprovacao).mockResolvedValue(
+      {} as Awaited<ReturnType<typeof api.criarAlcadaAprovacao>>,
+    )
+    desenhar()
+    await waitFor(() => expect(faixasNaTela()).toHaveLength(3))
+    await u.click(screen.getByRole('button', { name: 'Nova alçada' }))
+    const janela = await screen.findByRole('alertdialog')
+    const minimo = within(janela).getByLabelText('Valor mínimo (R$)')
+    const maximo = within(janela).getByLabelText('Valor máximo (R$)')
+    await u.clear(minimo)
+    await u.type(minimo, '800')
+    await u.type(maximo, '1.200,00')
+    expect(
+      within(janela).getByText(
+        'Repete valores da faixa de R$ 0,00 a R$ 1.000,00 e da faixa de R$ 1.000,01 a R$ 5.000,00: no valor repetido, vale a faixa que começa mais alto.',
+        semEspacoDuro,
+      ),
+    ).toBeInTheDocument()
+    // sem repetir, o aviso some
+    await u.clear(maximo)
+    await u.clear(minimo)
+    await u.type(maximo, 'abc')
+    expect(within(janela).queryByText(/^Repete valores/)).toBeNull()
+    await u.clear(maximo)
+    await u.type(minimo, '900')
+    await u.type(maximo, '950')
+    await u.click(await within(janela).findByLabelText('Presidente'))
+    await u.click(
+      within(janela).getByRole('button', { name: 'Cadastrar alçada' }),
+    )
+    await waitFor(() => expect(api.criarAlcadaAprovacao).toHaveBeenCalled())
+  })
+
+  it('dupla assinatura com um cargo só avisa que a segunda pessoa vai faltar', async () => {
+    const u = userEvent.setup()
+    desenhar()
+    await waitFor(() => expect(faixasNaTela()).toHaveLength(3))
+    await u.click(
+      screen.getAllByRole('button', { name: /^Editar a faixa/ })[0]!,
+    )
+    const janela = await screen.findByRole('alertdialog')
+    expect(within(janela).queryByText(/só um cargo marcado/)).toBeNull()
+    await u.click(within(janela).getByLabelText(/^Exige dupla assinatura/))
+    expect(
+      within(janela).getByText(
+        'As duas assinaturas vêm de pessoas diferentes e há só um cargo marcado: se uma pessoa só ocupa esse cargo, marque outro, ou a compra não termina de ser aprovada.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('o valor maior do que o sistema guarda é recusado antes de enviar', async () => {
+    const u = userEvent.setup()
+    desenhar()
+    await waitFor(() => expect(faixasNaTela()).toHaveLength(3))
+    await u.click(
+      screen.getAllByRole('button', { name: /^Editar a faixa/ })[0]!,
+    )
+    const janela = await screen.findByRole('alertdialog')
+    for (const campo of ['Valor mínimo (R$)', 'Valor máximo (R$)']) {
+      const entrada = within(janela).getByLabelText(campo)
+      await u.clear(entrada)
+      await u.type(entrada, '9999999999999')
+    }
+    await u.click(within(janela).getByRole('button', { name: 'Salvar alçada' }))
+    expect(
+      await within(janela).findAllByText(
+        'O maior valor aceito é R$ 999.999.999.999,99.',
+      ),
+    ).toHaveLength(2)
+    expect(api.editarAlcadaAprovacao).not.toHaveBeenCalled()
+  })
+
   it('inativar (dentro de Editar) tira a faixa da régua; em "Faixas inativas" ela pode voltar', async () => {
     const u = userEvent.setup()
     desenhar()
@@ -258,6 +332,26 @@ describe('Alçadas: a régua de valores', () => {
     expect(
       screen.getByRole('navigation', { name: 'Páginas das delegações' }),
     ).toBeInTheDocument()
+  })
+
+  it('quem delega e quem recebe aparecem com nome e cargo', async () => {
+    vi.mocked(api.listarDelegacoesAprovacao).mockResolvedValue([
+      {
+        ...delegacao(1),
+        cargo_delegante: '1º Tesoureiro',
+        cargo_delegado: '2º Tesoureiro',
+      },
+      delegacao(2),
+    ])
+    desenhar()
+    expect(
+      await screen.findByRole('cell', { name: 'Ana Lúcia (1º Tesoureiro)' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('cell', { name: 'Gisele Moraes (2º Tesoureiro)' }),
+    ).toBeInTheDocument()
+    // sem mandato no dia, só o nome
+    expect(screen.getByRole('cell', { name: 'Ana Lúcia' })).toBeInTheDocument()
   })
 
   it('cada delegação diz o período e se vale, vai começar ou terminou; o último dia é o que a pessoa escolheu', async () => {

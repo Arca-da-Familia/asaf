@@ -31,6 +31,22 @@ export function regraEmTexto(cargos: string[], duplaAssinatura: boolean) {
   )
 }
 
+/** As faixas em vigor que cobrem algum valor da faixa que está sendo escrita (sem contar ela mesma, ao editar). */
+export function faixasRepetidas(
+  nova: { valor_minimo: number; valor_maximo: number | null },
+  alcadas: AlcadaAprovacao[],
+  idEditada?: number,
+): AlcadaAprovacao[] {
+  const teto = (maximo: number | null) => maximo ?? Number.POSITIVE_INFINITY
+  return alcadas.filter(
+    (a) =>
+      a.ativo &&
+      a.id_alcada !== idEditada &&
+      a.valor_minimo <= teto(nova.valor_maximo) &&
+      nova.valor_minimo <= teto(a.valor_maximo),
+  )
+}
+
 export type ParteDaRegua =
   | { tipo: 'faixa'; alcada: AlcadaAprovacao; repete: boolean }
   | { tipo: 'buraco'; texto: string }

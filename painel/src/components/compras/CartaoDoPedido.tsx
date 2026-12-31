@@ -2,7 +2,12 @@ import { Check } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import type { SolicitacaoCompra } from '@/lib/api'
-import { assinaturasEmTexto, oQueFalta, podeAprovarAgora } from '@/lib/compras'
+import {
+  assinaturasEmTexto,
+  nomeECargo,
+  oQueFalta,
+  podeAprovarAgora,
+} from '@/lib/compras'
 import { formatarData } from '@/lib/datas'
 import { formatarReais } from '@/lib/lugares-da-visao-geral'
 import { cn } from '@/lib/utils'
@@ -70,7 +75,10 @@ export function CartaoDoPedido({
             )}
           </h3>
           <p className="text-[12.5px] text-muted-foreground [overflow-wrap:anywhere]">
-            {p.nome_solicitante ?? 'Não informado'}
+            {nomeECargo(
+              p.nome_solicitante ?? 'Não informado',
+              p.cargo_solicitante,
+            )}
             {p.data_solicitacao &&
               ` · ${formatarData(p.data_solicitacao).slice(0, 5)}`}
           </p>
