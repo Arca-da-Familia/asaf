@@ -252,12 +252,13 @@ def quem_tem_cada_cargo(db: Session) -> dict[str, set[int]]:
 def falta_quem_assine(
     alcada: AlcadaAprovacao, id_associado_de_quem_pede: Optional[int], em_exercicio: dict[str, set[int]], titulares: Iterable[int] = (),
 ) -> bool:
-    """v9.6f - só para AVISAR (a regra é a de `_pode_aprovar`): na faixa de dupla assinatura, quem pede é uma das pessoas que assinam e, sem ela, as que
-    restam (com as que já assinaram) não chegam a duas. A conta é por pessoa: há cargo com mais de uma."""
+    """v9.6f - só para AVISAR (a regra é a de `_pode_aprovar`): quem pede é uma das pessoas que assinam a faixa e, sem ela, não resta quem conclua, ou as
+    que restam (com as que já assinaram) não chegam às assinaturas que a faixa exige. A conta é por pessoa: há cargo com mais de uma."""
     podem_assinar = set().union(*(em_exercicio.get(c, set()) for c in alcada.cargos_autorizados.split(",")))
-    if not alcada.exige_dupla_assinatura or id_associado_de_quem_pede not in podem_assinar:
+    if id_associado_de_quem_pede not in podem_assinar:
         return False
-    return len((podem_assinar | set(titulares)) - {id_associado_de_quem_pede}) < _exigidas(alcada)
+    outros = podem_assinar - {id_associado_de_quem_pede}
+    return not outros or len(outros | set(titulares)) < _exigidas(alcada)
 
 
 def _travar_solicitacao(db: Session, id_solicitacao: int) -> SolicitacaoCompra:

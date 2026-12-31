@@ -168,8 +168,14 @@ def registrar_remanejamento(
         raise HTTPException(status_code=400, detail="Valor do remanejamento deve ser maior que zero.")
     if id_centro_custo_origem == id_centro_custo_destino:
         raise HTTPException(status_code=400, detail="Origem e destino do remanejamento não podem ser o mesmo centro de custo.")
+    # os dois centros travados até o fim da transação, sempre do menor número para o maior: o que sai do mesmo centro (outro remanejamento, uma compra
+    # aprovada) passa um de cada vez, e dois remanejamentos em sentidos contrários não ficam um esperando o outro
+    centros = {
+        c.id_centro_custo for c in db.query(CentroDeCusto).filter(CentroDeCusto.id_centro_custo.in_((id_centro_custo_origem, id_centro_custo_destino)))
+        .order_by(CentroDeCusto.id_centro_custo).with_for_update().populate_existing()
+    }
     for id_cc in (id_centro_custo_origem, id_centro_custo_destino):
-        if not db.query(CentroDeCusto).filter(CentroDeCusto.id_centro_custo == id_cc).first():
+        if id_cc not in centros:
             raise HTTPException(status_code=404, detail=f"Centro de custo #{id_cc} não encontrado.")
 
     saldo_origem = saldo_disponivel_centro_custo(db, id_centro_custo_origem)
