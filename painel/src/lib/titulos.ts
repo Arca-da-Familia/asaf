@@ -108,6 +108,12 @@ export function rotaDoNovoTitulo(tipo?: TipoDoTitulo): string {
   return '/financeiro/titulos/novo'
 }
 
+/** Na trilha das páginas de um título: o mesmo item que o menu do módulo marca nelas. */
+export const TRILHA_DOS_TITULOS = {
+  rotulo: 'Todos os títulos',
+  href: '/financeiro/titulos',
+}
+
 /** A chave do título detalhado no cache (a página, o painel ao lado da lista e a janela da baixa leem a mesma). */
 export const CHAVE_DO_TITULO = (id: number) => ['titulos', 'detalhe', id]
 

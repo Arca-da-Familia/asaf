@@ -11,7 +11,11 @@ import {
 } from '@/components/titulos/BaixaDoTitulo'
 import { Button } from '@/components/ui/button'
 import { obterTitulo } from '@/lib/api'
-import { abasDoTitulo, CHAVE_DO_TITULO, ehEntrada } from '@/lib/titulos'
+import {
+  abasDoTitulo,
+  CHAVE_DO_TITULO,
+  TRILHA_DOS_TITULOS,
+} from '@/lib/titulos'
 import { cn } from '@/lib/utils'
 
 // v9.6d - a baixa no celular (escolha do Presidente, `fin-baixa`, celular op1 "Tela própria, botão no fim"): o título no alto, "Ver Pix" e "Usar
@@ -35,10 +39,6 @@ export function TituloBaixaPage() {
   const paginaDoTitulo = `/financeiro/titulos/${idTitulo}`
   const abas = titulo ? abasDoTitulo(titulo) : []
   const mostrando = aba === 'pix' || aba === 'credito' ? aba : null
-  const lista =
-    titulo && !ehEntrada(titulo.tipo_titulo)
-      ? { rotulo: 'Saídas', href: '/financeiro/saidas' }
-      : { rotulo: 'Entradas', href: '/financeiro/entradas' }
 
   function concluir(mensagem: string) {
     navegar(paginaDoTitulo, { state: { aviso: mensagem } })
@@ -55,7 +55,7 @@ export function TituloBaixaPage() {
         descricao="Registre que o dinheiro entrou ou saiu."
         trilha={[
           { rotulo: 'Financeiro', href: '/financeiro' },
-          lista,
+          TRILHA_DOS_TITULOS,
           { rotulo: `Título nº ${idTitulo || id}`, href: paginaDoTitulo },
           { rotulo: 'Dar baixa' },
         ]}

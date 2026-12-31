@@ -9,6 +9,7 @@ import { obterTitulo } from '@/lib/api'
 import {
   CHAVE_DO_TITULO,
   ehEntrada,
+  TRILHA_DOS_TITULOS,
   useEhCelular,
   type AbaDaBaixa,
 } from '@/lib/titulos'
@@ -36,12 +37,6 @@ export function TituloDetalhePage() {
     enabled: idTitulo > 0,
   })
 
-  const lista = !titulo
-    ? { rotulo: 'Todos os títulos', href: '/financeiro/titulos' }
-    : ehEntrada(titulo.tipo_titulo)
-      ? { rotulo: 'Entradas', href: '/financeiro/entradas' }
-      : { rotulo: 'Saídas', href: '/financeiro/saidas' }
-
   function abrir(aba: AbaDaBaixa) {
     if (celular) {
       navegar(
@@ -67,7 +62,7 @@ export function TituloDetalhePage() {
         }
         trilha={[
           { rotulo: 'Financeiro', href: '/financeiro' },
-          lista,
+          TRILHA_DOS_TITULOS,
           { rotulo: `Título nº ${idTitulo || id}` },
         ]}
       />

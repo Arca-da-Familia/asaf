@@ -2668,7 +2668,7 @@ Antes de seguir adiante: aplicar o checklist padrão da seção 4.1 e conferir e
       o novo título e, no celular, a baixa em páginas próprias; no computador, a baixa numa janela com Pix e crédito. Criar e dar baixa é uma
       operação só, com uma chave por envio: o mesmo pedido repetido não lança duas vezes. Título pago, renegociado ou cancelado não aceita
       baixa, também no servidor. Escolhas da rodada 7. Sem migração.]**
-      **Correções do portão (23 e 30/12/2026)**: no celular, os cartões vêm logo depois do mês, e procurar e filtrar ficam recolhidos no fim;
+      **Correções do portão (23 e 30/12/2026)**: no celular, os cartões vêm logo depois do mês, e "Procurar e filtrar" fica recolhido no começo;
       no tema escuro, o anexo e o calendário seguem o tema; os robôs que passam pela tela antiga de Títulos foram adaptados.
       No celular, o "Continuar" do novo título só anda um passo (há um teste em navegador de verdade em `painel/e2e`); a baixa, a entrada e a
       saída não aceitam data depois de hoje, pelo dia de Belém; o botão de confirmar espera o anexo subir, e o anexo mostra o nome e pode ser

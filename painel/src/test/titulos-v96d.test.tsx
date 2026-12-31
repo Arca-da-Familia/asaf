@@ -323,7 +323,7 @@ describe('a lista: tabela, lista com o título ao lado e cartões', () => {
     )
   })
 
-  it('no celular, depois do mês vêm logo os cartões; o resumo e os filtros ficam recolhidos em "Procurar e filtrar", no fim', async () => {
+  it('no celular, "Procurar e filtrar" abre no começo da tela, recolhido, e depois do mês vêm logo os cartões', async () => {
     ehCelular = true
     const u = userEvent.setup()
     const { container } = desenhar('/financeiro/entradas')
@@ -338,7 +338,12 @@ describe('a lista: tabela, lista com o título ao lado e cartões', () => {
         Node.DOCUMENT_POSITION_FOLLOWING,
       )
     expect(vemDepois(mes, lista)).toBe(true)
-    expect(vemDepois(lista, filtros)).toBe(true)
+    expect(
+      vemDepois(
+        filtros,
+        screen.getByRole('navigation', { name: 'Entradas, saídas ou todos' }),
+      ),
+    ).toBe(true)
     // nada entre o mês e os cartões: o resumo e os 4 filtros estão dentro da parte recolhida
     expect(filtros.open).toBe(false)
     for (const dentro of [
@@ -362,6 +367,58 @@ describe('a lista: tabela, lista com o título ao lado e cartões', () => {
     )
     expect(screen.queryByText('Lista filtrada.')).not.toBeInTheDocument()
   })
+
+  it('no celular, o cartão do título pago em parte diz quanto falta, e a paginação põe os dois botões lado a lado', async () => {
+    ehCelular = true
+    vi.mocked(api.listarTitulosDoMes).mockResolvedValue([
+      linhaDaLista(7, { valor_original: 60, saldo_devedor: 25 }),
+      linhaDaLista(8),
+    ])
+    vi.mocked(api.resumirTitulos).mockResolvedValue({
+      total: 60,
+      soma_original: 3600,
+      soma_saldo: 3565,
+    })
+    desenhar('/financeiro/entradas')
+    const lista = await screen.findByRole('list', { name: 'Títulos do mês' })
+    const [emParte, inteiro] = await within(lista).findAllByRole('listitem')
+    expect(emParte).toHaveTextContent(/falta R\$\s25,00/)
+    expect(inteiro).not.toHaveTextContent('falta')
+    const paginas = await screen.findByRole('navigation', {
+      name: 'Páginas de títulos',
+    })
+    // duas colunas iguais; os dois textos ocupam a linha inteira, acima dos botões
+    expect(paginas).toHaveClass('max-sm:grid', 'max-sm:grid-cols-2')
+    for (const texto of [/^Mostrando/, /^Página 1 de/])
+      expect(within(paginas).getByText(texto)).toHaveClass(
+        'max-sm:col-span-2',
+        'max-sm:order-first',
+      )
+  })
+
+  it.each([
+    ['a página do título', '/financeiro/titulos/7'],
+    ['a tela da baixa', '/financeiro/titulos/7/baixa'],
+    ['o novo título', '/financeiro/titulos/novo?tipo=entrada'],
+  ])(
+    'em %s, a trilha diz "Todos os títulos", o mesmo item que o menu marca',
+    async (_nome, endereco) => {
+      ehCelular = true
+      const { container } = desenhar(endereco)
+      const trilha = await screen.findByRole('navigation', {
+        name: 'Trilha de navegação',
+      })
+      await waitFor(() =>
+        expect(container).not.toHaveTextContent('Carregando o título…'),
+      )
+      expect(
+        within(trilha).getByRole('link', { name: 'Todos os títulos' }),
+      ).toHaveAttribute('href', '/financeiro/titulos')
+      expect(
+        within(trilha).queryByRole('link', { name: 'Entradas' }),
+      ).not.toBeInTheDocument()
+    },
+  )
 
   it.each(['Renegociado', 'Cancelado'])(
     'título %s: nem a tabela nem o cartão do celular oferecem baixa ou Pix',
@@ -1458,13 +1515,29 @@ describe('igual ao desenho aprovado', () => {
     ).toHaveClass('v3-space-y-0')
   })
 
-  it('no escuro, o botão de escolher o arquivo e o calendário do campo seguem o tema (senão ficam ilegíveis)', async () => {
+  it('o anexo usa o botão do sistema; a forma e a conta começam sem nada escolhido', async () => {
+    desenhar('/financeiro/entradas?baixar=7')
+    const arquivo = await screen.findByLabelText('Comprovante (opcional)')
+    expect(arquivo).toHaveClass('sr-only')
+    expect(screen.getByText('Anexar PDF ou foto')).toHaveAttribute(
+      'for',
+      arquivo.id,
+    )
+    expect(screen.getByLabelText('Forma de pagamento *')).toHaveValue('')
+    expect(screen.getByLabelText('Conta que recebeu *')).toHaveValue('')
+  })
+
+  it('no celular, o anexo oferece a câmera ou um arquivo', async () => {
     ehCelular = true
     desenhar('/financeiro/titulos/7/baixa')
-    for (const campo of ['Comprovante (opcional)', 'Data (vazia = hoje)'])
-      expect(await screen.findByLabelText(campo)).toHaveClass(
-        'dark:scheme-dark',
-      )
+    expect(
+      await screen.findByText('Tirar foto ou escolher arquivo'),
+    ).toBeInTheDocument()
+    // o tipo da imagem (e não só a extensão) é o que faz o aparelho oferecer a câmera
+    expect(screen.getByLabelText('Comprovante (opcional)')).toHaveAttribute(
+      'accept',
+      expect.stringContaining('image/jpeg'),
+    )
   })
 
   it('no novo título, o ícone de "A receber" e de "A pagar" fica ao lado do nome também no celular', async () => {

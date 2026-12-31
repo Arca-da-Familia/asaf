@@ -6,7 +6,9 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 
 - Entradas, Saídas e Todos ficam numa tela só, mês a mês, com as setas; "Todo o período" mostra todos os meses.
 - Cada título tem a sua página: de onde ele veio, as baixas, a nota fiscal e a situação na Auditoria do Conselho Fiscal.
-- No celular, cada título é um cartão com "Dar baixa"; procurar e filtrar ficam depois da lista.
+- No celular, cada título é um cartão com "Dar baixa", e "Procurar e filtrar" fica no começo da tela.
+- O cartão do título pago em parte diz quanto ainda falta.
+- No novo título pelo celular, a pergunta "Já foi recebido?" (ou "Já foi pago?") vem sem resposta marcada, e só depois dela o título é criado.
 - A baixa abre numa janela (no celular, numa tela própria) com o Pix e o crédito do associado ao lado.
 - No novo título, quem já recebeu ou já pagou lança e dá a baixa de uma vez.
 - O mesmo envio repetido, por queda da internet ou clique duplo, não lança nem baixa duas vezes.

@@ -32,6 +32,7 @@ import {
   naoEstaNoFuturo,
   novaChaveDeEnvio,
   SEM_DATA_NO_FUTURO,
+  TRILHA_DOS_TITULOS,
   useEhCelular,
   type TipoDoTitulo,
 } from '@/lib/titulos'
@@ -126,9 +127,9 @@ const CAMPOS_DO_PASSO: Record<number, (keyof ValoresDoNovo)[]> = {
 }
 const NOMES_DOS_PASSOS = ['O que é', 'Valor e de quem'] // o 3º é "Já foi recebido?" ou "Já foi pago?"
 
-const LISTA_DE_ORIGEM: Record<string, { rotulo: string; href: string }> = {
-  entrada: { rotulo: 'Entradas', href: '/financeiro/entradas' },
-  saida: { rotulo: 'Saídas', href: '/financeiro/saidas' },
+const LISTA_DE_ORIGEM: Record<string, string> = {
+  entrada: '/financeiro/entradas',
+  saida: '/financeiro/saidas',
 }
 
 const rotuloDoGrupo = 'mb-1 block text-sm font-medium'
@@ -170,13 +171,11 @@ export function TituloNovoPage() {
     queryFn: listarCentrosCusto,
   })
 
-  // a lista de onde veio (?tipo=entrada ou ?tipo=saida), para a trilha e o "Cancelar". Pela tabela LISTA_DE_ORIGEM, sem a palavra entrada
+  // a lista de onde veio (?tipo=entrada ou ?tipo=saida), para o "Cancelar". Pela tabela LISTA_DE_ORIGEM, sem a palavra entrada
   // entre aspas: a trava de tests/test_rotas_com_tela.py aceita o último trecho de uma rota entre aspas como "tem tela", e a palavra assim
   // escrita passaria pela rota das presenças (/api/presencas/...), que ainda não tem tela.
-  const lista = LISTA_DE_ORIGEM[filtros.get('tipo') ?? ''] ?? {
-    rotulo: 'Todos os títulos',
-    href: '/financeiro/titulos',
-  }
+  const listaDeOrigem =
+    LISTA_DE_ORIGEM[filtros.get('tipo') ?? ''] ?? TRILHA_DOS_TITULOS.href
 
   async function enviar(v: ValoresDoNovo) {
     // o segundo clique, enquanto o primeiro ainda espera, não sai daqui (e o servidor confere de novo pela chave)
@@ -289,7 +288,7 @@ export function TituloNovoPage() {
         descricao="Uma conta a receber ou a pagar. Se o dinheiro já entrou ou saiu, registre tudo de uma vez, no fim da tela."
         trilha={[
           { rotulo: 'Financeiro', href: '/financeiro' },
-          lista,
+          TRILHA_DOS_TITULOS,
           { rotulo: 'Novo título' },
         ]}
       />
@@ -800,7 +799,7 @@ export function TituloNovoPage() {
                       type="button"
                       variant="outline"
                       disabled={ocupado}
-                      onClick={() => navegar(lista.href)}
+                      onClick={() => navegar(listaDeOrigem)}
                       className="min-h-11 sm:min-h-9"
                     >
                       Cancelar

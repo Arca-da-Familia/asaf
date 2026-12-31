@@ -63,8 +63,8 @@ const botaoPequeno = 'min-h-11 px-3 sm:min-h-8'
 // Títulos = as entradas (a receber) e as saídas (a pagar). v9.6d (escolhas do Presidente, rodada 7, `fin-titulos`): Entradas, Saídas e Todos na mesma
 // tela (os três botões do alto; as três rotas continuam), o mês no alto com as setas e "Todo o período", e a situação, a categoria e a busca junto da
 // lista. Com o menu do módulo aberto, a tabela; com ele recolhido (ou tela larga), a lista com o título aberto ao lado; no celular, um cartão por
-// título com "Dar baixa" (e o Pix, nas entradas) ali mesmo, logo depois do mês: o resumo e os filtros ficam recolhidos em "Procurar e filtrar", depois
-// dos cartões (o desenho escolhido não tem nada entre o mês e eles). Clicar no título abre a página dele. "Baixar" abre a janela da baixa (no celular,
+// título com "Dar baixa" (e o Pix, nas entradas) ali mesmo, logo depois do mês: o resumo e os filtros ficam recolhidos em "Procurar e filtrar", no
+// começo da tela (decisão do Presidente, 30/12/2026). Clicar no título abre a página dele. "Baixar" abre a janela da baixa (no celular,
 // a tela própria). Os filtros ficam no endereço (`?mes=2026-10&status=Pendente&pagina=2`). A Visão geral abre esta tela com `?vencidos=1` (só o que venceu e
 // não foi pago, de qualquer mês), `?baixar=<título>` (a janela da baixa já aberta) e `?novo=1` (vai para a página do novo título).
 export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
@@ -349,6 +349,18 @@ export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
         // no celular, sem quadro em volta: os cartões ficam na largura toda, como no desenho
         className="rounded-xl border border-border bg-card p-4 max-sm:border-0 max-sm:bg-transparent max-sm:p-0 sm:p-6"
       >
+        {celular && (
+          <details className="group mb-4 rounded-xl border border-border bg-card px-3">
+            <summary className="flex min-h-11 cursor-pointer items-center justify-between text-sm font-bold text-foreground">
+              Procurar e filtrar
+              <ChevronDown
+                aria-hidden="true"
+                className="size-5 group-open:rotate-180"
+              />
+            </summary>
+            <div className="pt-1">{resumoEFiltros}</div>
+          </details>
+        )}
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <nav
             aria-label="Entradas, saídas ou todos"
@@ -526,9 +538,10 @@ export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
         {totalDePaginas > 1 && (
           <nav
             aria-label="Páginas de títulos"
-            className="mt-4 flex flex-wrap items-center gap-2 text-sm max-sm:justify-between"
+            // no celular, os dois textos em cima e os dois botões do mesmo tamanho, lado a lado, embaixo
+            className="mt-4 flex flex-wrap items-center gap-2 text-sm max-sm:grid max-sm:grid-cols-2"
           >
-            <span className="text-muted-foreground max-sm:w-full sm:mr-auto">
+            <span className="text-muted-foreground max-sm:order-first max-sm:col-span-2 sm:mr-auto">
               Mostrando {lista.length} de {resumo?.total} · {porPagina} por
               página
             </span>
@@ -540,7 +553,7 @@ export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
             >
               Página anterior
             </Button>
-            <span className="text-muted-foreground">
+            <span className="text-muted-foreground max-sm:order-first max-sm:col-span-2">
               Página {pagina} de {totalDePaginas}
             </span>
             <Button
@@ -552,19 +565,6 @@ export function TitulosPage({ tipoFixo }: { tipoFixo?: Tipo }) {
               Próxima página
             </Button>
           </nav>
-        )}
-
-        {celular && (
-          <details className="group mt-4 rounded-xl border border-border bg-card px-3">
-            <summary className="flex min-h-11 cursor-pointer items-center justify-between text-sm font-bold text-foreground">
-              Procurar e filtrar
-              <ChevronDown
-                aria-hidden="true"
-                className="size-5 group-open:rotate-180"
-              />
-            </summary>
-            <div className="pt-1">{resumoEFiltros}</div>
-          </details>
         )}
       </section>
 
@@ -632,6 +632,17 @@ function AcoesDoTitulo({
         {grande ? 'Dar baixa' : 'Baixar'}
       </Button>
       {!grande && pix}
+    </span>
+  )
+}
+
+/** No título pago em parte, quanto ainda falta (o saldo que o servidor mandou), embaixo do valor. */
+function QuantoFalta({ t }: { t: TituloDaLista }) {
+  if (!podeDarBaixa(t.status) || t.saldo_devedor === t.valor_original)
+    return null
+  return (
+    <span className="block text-xs text-muted-foreground">
+      falta {formatarReais(t.saldo_devedor)}
     </span>
   )
 }
@@ -705,12 +716,7 @@ function TabelaDosTitulos({
               </td>
               <td className="py-2 pr-3 text-right">
                 <ValorDoTitulo tipo={t.tipo_titulo} valor={t.valor_original} />
-                {podeDarBaixa(t.status) &&
-                  t.saldo_devedor !== t.valor_original && (
-                    <span className="block text-xs text-muted-foreground">
-                      falta {formatarReais(t.saldo_devedor)}
-                    </span>
-                  )}
+                <QuantoFalta t={t} />
               </td>
               <td className="py-2 text-right">
                 <AcoesDoTitulo t={t} aoBaixar={aoBaixar} />
@@ -754,7 +760,10 @@ function CartoesDosTitulos({
                 {diaEMes(t.data_vencimento, comAno)} · {t.beneficiario}
               </span>
             </span>
-            <ValorDoTitulo tipo={t.tipo_titulo} valor={t.valor_original} />
+            <span className="shrink-0 text-right">
+              <ValorDoTitulo tipo={t.tipo_titulo} valor={t.valor_original} />
+              <QuantoFalta t={t} />
+            </span>
           </span>
           <span className="flex flex-wrap items-center gap-2">
             <SituacaoDoTitulo status={t.status} emAtraso={t.em_atraso} />
