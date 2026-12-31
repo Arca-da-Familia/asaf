@@ -24,6 +24,7 @@ from app.services import fotos_da_diretoria as servico_fotos
 from app.services.estatuto import obter_regra_vigente
 from app.services.fuso import dia_em_belem, hoje_em_belem
 from app.services.mandatos import (
+    ATO_DO_INTERINO,
     ORGAO_DIRETORIA,
     PRESIDENTE,
     REGISTRADORES,
@@ -279,7 +280,7 @@ def _dar_posse_a_quem_assume(db: Session, usuario, sai: Mandato, quem: QuemAssum
     if quem.forma == "INTERINO":
         if not any(m.id_associado == quem.id_associado for m in em_exercicio_na_diretoria(db, *VICE_PRESIDENTES)):
             raise HTTPException(status_code=400, detail="Só o 1º ou o 2º Vice-Presidente em exercício assume a Presidência interinamente (Estatuto, art. 21).")
-        ato = "Interino (Estatuto, art. 21, parágrafo único)" + (f" - {referencia_ato}" if referencia_ato else "")
+        ato = ATO_DO_INTERINO + (f" - {referencia_ato}" if referencia_ato else "")
         if fim is None:  # até o fim do mandato de quem saiu, ou até a posse do Presidente já registrado para o período seguinte
             proximo = db.query(func.min(Mandato.data_inicio)).filter(
                 Mandato.orgao_codigo == ORGAO_DIRETORIA, Mandato.cargo_codigo == PRESIDENTE, Mandato.data_inicio > datetime.combine(inicio, datetime.min.time()),

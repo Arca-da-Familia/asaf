@@ -112,6 +112,12 @@ export function montarComposicao(membros: MembroDaDiretoria[]): Composicao {
   }
 }
 
+/** O cargo como o cartão o mostra: "Presidente (interino)" para quem está nele provisoriamente (decisão do Presidente, 30/12/2026). */
+export const rotuloDoCargo = (
+  cargo: string,
+  { interino }: Pick<MembroDaDiretoria, 'interino'>,
+): string => (interino ? `${cargo} (interino)` : cargo)
+
 /** Palavras de ligação que não entram nas iniciais ("Maria de Teste da Silva" -> "MS"). */
 const PALAVRAS_DE_LIGACAO = new Set(['de', 'da', 'do', 'das', 'dos', 'e'])
 

@@ -12,7 +12,7 @@ import FotoLeve from './FotoLeve.astro'
 import { formatarDataCurta } from '../lib/datas'
 import { caminhoDaFotoDaDiretoria } from '../lib/dados-publicos'
 import type { MembroDaDiretoria } from '../lib/dados-publicos'
-import { iniciaisDoNome } from '../lib/diretoria'
+import { iniciaisDoNome, rotuloDoCargo } from '../lib/diretoria'
 
 interface Props {
   membro: MembroDaDiretoria
@@ -64,7 +64,9 @@ const iniciais = iniciaisDoNome(membro.nome)
     </span>
   )}
   <div class="min-w-0">
-    <p class="text-sm font-medium text-primary">{cargo}</p>
+    <p class="text-sm font-medium text-primary">
+      {rotuloDoCargo(cargo, membro)}
+    </p>
     <p
       class:list={[
         'mt-1 font-semibold break-words',

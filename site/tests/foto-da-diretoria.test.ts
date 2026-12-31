@@ -121,6 +121,17 @@ describe('normalizarFotoDaDiretoria (o que a API entrega vira o que o site usa)'
     ])
   })
 
+  it('só o `interino: true` da API marca o interino', () => {
+    const de = (interino?: unknown) =>
+      normalizarMembroDaDiretoria({ nome: 'Ana', interino }).interino
+    expect([de(true), de(false), de(), de('sim')]).toEqual([
+      true,
+      false,
+      false,
+      false,
+    ])
+  })
+
   it('o membro de uma API antiga (sem o campo foto) fica sem foto, e o resto dele não muda', () => {
     const antigo = {
       orgao_codigo: 'CONSELHO_FISCAL',
@@ -129,6 +140,7 @@ describe('normalizarFotoDaDiretoria (o que a API entrega vira o que o site usa)'
     }
     expect(normalizarMembroDaDiretoria(antigo)).toEqual({
       ...antigo,
+      interino: false,
       foto: null,
     })
     expect(

@@ -154,9 +154,13 @@ export function normalizarFotoDaDiretoria(foto) {
   }
 }
 
-/** Membro da Diretoria/Conselho: `foto` ausente (API antiga) ou inválida = `null`. */
+/** Membro da Diretoria/Conselho: `foto` ausente (API antiga) ou inválida = `null`; `interino` ausente = não é. */
 export function normalizarMembroDaDiretoria(membro) {
-  return { ...membro, foto: normalizarFotoDaDiretoria(membro.foto) }
+  return {
+    ...membro,
+    interino: membro.interino === true,
+    foto: normalizarFotoDaDiretoria(membro.foto),
+  }
 }
 
 /**

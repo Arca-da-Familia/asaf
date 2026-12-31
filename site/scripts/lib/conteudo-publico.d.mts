@@ -154,6 +154,8 @@ export interface MembroDaDiretoria {
   nome: string
   data_inicio: string | null
   data_fim_previsto: string | null
+  /** Ocupa o cargo provisoriamente: o Vice-Presidente que assumiu a Presidência (Estatuto, art. 21, parágrafo único). */
+  interino: boolean
   /** `null` = sem foto autorizada (ou API antiga, sem o campo, ou a cópia da foto não passou na conferência do build). */
   foto: FotoDaDiretoria | null
 }

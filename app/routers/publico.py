@@ -41,6 +41,7 @@ from app.services import parcerias as servico_de_parcerias
 from app.services import parcerias_fotos as servico_de_fotos
 from app.services import publico_contexto
 from app.services.assembleia import horarios_convocacao
+from app.services.mandatos import e_interino
 
 router = APIRouter()
 
@@ -103,7 +104,7 @@ def diretoria_publica(db: Session = Depends(get_db)):
             {
                 "orgao_codigo": m.orgao_codigo, "orgao": orgao_rotulo,
                 "cargo_codigo": m.cargo_codigo, "cargo": cargo_rotulo,
-                "nome": nome, "data_inicio": _data(m.data_inicio), "data_fim_previsto": _data(m.data_fim_previsto),
+                "nome": nome, "data_inicio": _data(m.data_inicio), "data_fim_previsto": _data(m.data_fim_previsto), "interino": e_interino(m),
                 "foto": _foto_publica_da_diretoria(fotos.get(associados[m.id_associado].id_pessoa), nome, cargo_rotulo),
             },
         ))

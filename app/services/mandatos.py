@@ -19,6 +19,7 @@ VICE_PRESIDENTES = ("VICE_PRESIDENTE", "VICE_PRESIDENTE_2")
 PRIMEIRO_SECRETARIO, SEGUNDO_SECRETARIO = "SECRETARIO", "VICE_SECRETARIO"
 REGISTRADORES = (PRESIDENTE, PRIMEIRO_SECRETARIO, SEGUNDO_SECRETARIO)
 REGISTRAR_MANDATOS = "registrar_mandatos"  # calculada (ver `pode_registrar_mandatos`): não existe na tabela de permissões
+ATO_DO_INTERINO = "Interino (Estatuto, art. 21, parágrafo único)"  # é assim que o ato de quem assume a Presidência interinamente começa
 REDIGIR_ATAS = "redigir_atas"  # calculada também (ver `redige_atas_no_lugar_do_1o`)
 
 
@@ -138,6 +139,11 @@ def sucessao_no_mesmo_dia(ocupantes: list[Mandato], id_associado: int, inicio: d
     entram = precisos([m for m in ocupantes if m.data_inicio.date() == fim])
     faltam -= len(entram)
     return precisos([m for m in ocupantes if m.data_fim_previsto.date() == inicio]), entram
+
+
+def e_interino(mandato: Mandato) -> bool:
+    """Ocupa a Presidência provisoriamente? (a marca é gravada no ato pela posse do Vice-Presidente que assume)"""
+    return mandato.cargo_codigo == PRESIDENTE and (mandato.ato_origem or "").startswith(ATO_DO_INTERINO)
 
 
 def mandatos_vigentes_do_associado(db: Session, id_associado: int, em: Optional[datetime] = None) -> list[Mandato]:

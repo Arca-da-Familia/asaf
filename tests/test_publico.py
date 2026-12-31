@@ -19,7 +19,7 @@ from app.security import hash_senha
 
 _ISO = "%Y-%m-%dT%H:%M:%S"
 # v5.7c: `foto` só traz alguma coisa para quem autorizou o uso da imagem (ver tests/test_foto_da_diretoria.py); sem foto autorizada é `None`
-CAMPOS_DIRETORIA = {"orgao_codigo", "orgao", "cargo_codigo", "cargo", "nome", "data_inicio", "data_fim_previsto", "foto"}
+CAMPOS_DIRETORIA = {"orgao_codigo", "orgao", "cargo_codigo", "cargo", "nome", "data_inicio", "data_fim_previsto", "interino", "foto"}
 CAMPOS_PROJETO = {
     "id_projeto", "nome", "descricao", "tipo_codigo", "tipo", "status_codigo", "status",
     "publico_alvo", "data_inicio", "data_fim_prevista", "destaque",
