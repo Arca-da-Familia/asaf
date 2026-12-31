@@ -13,8 +13,8 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 - Quem pede uma compra não a aprova, nem por meio de quem recebeu a delegação dele.
 - As duas assinaturas de uma compra são de pessoas diferentes: quem delega e quem recebe a delegação contam como uma só.
 - O conflito de interesse vale também para a delegação: quem recebe não aprova a compra de um fornecedor com quem a pessoa que delegou declarou conflito.
-- Quem vai pedir uma compra de dupla assinatura é avisado, antes de enviar, quando a assinatura dele faz falta para concluir a aprovação e o pedido deve ser feito por outra pessoa. O pedido já feito mostra o mesmo motivo.
-- O saldo de um centro de custo com destinação restrita é respeitado também quando duas compras são aprovadas ao mesmo tempo.
+- Quem vai pedir uma compra é avisado, antes de enviar, quando a assinatura dele faz falta para concluir a aprovação (nas faixas de duas assinaturas e nas de uma só) e o pedido deve ser feito por outra pessoa. O pedido já feito mostra o mesmo motivo.
+- O saldo de um centro de custo com destinação restrita é respeitado também quando duas compras, dois remanejamentos ou uma compra e um remanejamento são feitos ao mesmo tempo.
 - Quem não tem nome cadastrado aparece como "Usuário sem nome cadastrado" em Compras e na Visão geral do Financeiro.
 - Se a faixa muda e o pedido já tem a assinatura que precisa, quem pode aprovar conclui, sem assinar de novo.
 - Duas pessoas decidindo a mesma compra ao mesmo tempo: vale a primeira decisão, e a outra pessoa é avisada.

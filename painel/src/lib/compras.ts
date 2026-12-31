@@ -1,6 +1,6 @@
 // v9.6f - os textos do quadro de Compras (escolhas do Presidente: `fin-compras-2`, opção 1, no computador; `fin-compras`, opção 2, no celular). Quem pode
 // assinar vem pronto do servidor (`posso_aprovar`): aqui só se escreve a frase.
-import { cargosEmTexto } from './alcadas'
+import { cargosEmTexto, faltaQuemAssineEmTexto } from './alcadas'
 import type { SolicitacaoCompra } from './api'
 import { formatarData, formatarDia } from './datas'
 import { plural } from './lugares-da-visao-geral'
@@ -39,7 +39,7 @@ export function oQueFalta(p: SolicitacaoCompra, meuId?: number): string {
   if (!p.alcada)
     return 'Nenhuma alçada cobre este valor: cadastre a faixa em Alçadas de aprovação'
   if (p.falta_quem_assine)
-    return 'Uma das duas assinaturas deste valor seria a de quem pediu, e quem pede não assina: ninguém conseguirá concluir a aprovação. O pedido deve ser feito por outra pessoa.'
+    return `${faltaQuemAssineEmTexto(p.alcada, 'a de quem pediu')} O pedido deve ser feito por outra pessoa.`
   if (p.faltam_cotacoes > 0)
     return `${p.faltam_cotacoes === 1 ? 'Falta' : 'Faltam'} ${plural(p.faltam_cotacoes, 'cotação', 'cotações')} de fornecedores diferentes`
   const quem = cargosEmTexto(p.alcada.cargos)

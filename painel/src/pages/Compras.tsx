@@ -35,7 +35,11 @@ import { DialogoDeFormulario } from '@/components/feedback/DialogoDeFormulario'
 import { FormShell } from '@/components/forms/FormShell'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Button } from '@/components/ui/button'
-import { faixaDoValor, faixaEmTexto } from '@/lib/alcadas'
+import {
+  faixaDoValor,
+  faixaEmTexto,
+  faltaQuemAssineEmTexto,
+} from '@/lib/alcadas'
 import {
   ApiError,
   aprovarSolicitacaoCompra,
@@ -187,6 +191,8 @@ function NovaSolicitacao({
         {(form) => {
           const erros = form.formState.errors
           const valor = Number(form.watch('valor_estimado'))
+          const faixa =
+            valor > 0 ? faixaDoValor(alcadas ?? [], valor) : undefined
           return (
             <>
               <Rotulado
@@ -277,10 +283,8 @@ function NovaSolicitacao({
                 role="status"
                 className="text-sm font-semibold text-ouro-texto empty:hidden sm:col-span-2"
               >
-                {valor > 0 &&
-                  faixaDoValor(alcadas ?? [], valor)
-                    ?.falta_quem_assine_se_eu_pedir &&
-                  'Uma das duas assinaturas deste valor seria a sua, e quem pede não assina: ninguém conseguirá concluir a aprovação. Peça a outra pessoa para fazer este pedido.'}
+                {faixa?.falta_quem_assine_se_eu_pedir &&
+                  `${faltaQuemAssineEmTexto(faixa, 'a sua')} Peça a outra pessoa para fazer este pedido.`}
               </div>
               <BotoesDaJanela
                 texto={criar.isPending ? 'Salvando…' : 'Criar solicitação'}

@@ -540,6 +540,14 @@ describe('Compras no computador: o quadro por etapa do mês', () => {
       },
       {
         ...faixa,
+        id_alcada: 3,
+        valor_minimo: 500,
+        valor_maximo: 600,
+        exige_dupla_assinatura: false,
+        falta_quem_assine_se_eu_pedir: true,
+      },
+      {
+        ...faixa,
         id_alcada: 2,
         valor_minimo: 1000.01,
         valor_maximo: null,
@@ -560,7 +568,13 @@ describe('Compras no computador: o quadro por etapa do mês', () => {
     expect(aviso).toHaveTextContent(
       'Uma das duas assinaturas deste valor seria a sua, e quem pede não assina: ninguém conseguirá concluir a aprovação. Peça a outra pessoa para fazer este pedido.',
     )
-    // é aviso, não trava: o botão continua lá, e o valor de uma assinatura só não avisa nada
+    // na faixa de uma assinatura só, quando é a da própria pessoa
+    await userEvent.clear(valor)
+    await userEvent.type(valor, '550')
+    expect(aviso).toHaveTextContent(
+      /^A assinatura deste valor seria a sua, e quem pede não assina: ninguém conseguirá concluir a aprovação\. Peça a outra pessoa para fazer este pedido\.$/,
+    )
+    // é aviso, não trava: o botão continua lá, e onde há quem assine não se avisa nada
     expect(
       within(janela).getByRole('button', { name: 'Criar solicitação' }),
     ).toBeEnabled()
@@ -573,11 +587,24 @@ describe('Compras no computador: o quadro por etapa do mês', () => {
     const motivo =
       'Uma das duas assinaturas deste valor seria a de quem pediu, e quem pede não assina: ninguém conseguirá concluir a aprovação. O pedido deve ser feito por outra pessoa.'
     comQuadro({
-      itens: [{ ...som, posso_aprovar: true, falta_quem_assine: true }],
+      itens: [
+        {
+          ...som,
+          alcada: { ...som.alcada!, exige_dupla_assinatura: true },
+          posso_aprovar: true,
+          falta_quem_assine: true,
+        },
+        { ...cadeiras, posso_aprovar: false, falta_quem_assine: true },
+      ],
     })
     desenhar()
     const esperando = await coluna('Esperando assinatura')
     expect(await within(esperando).findByText(motivo)).toBeInTheDocument()
+    expect(
+      within(esperando).getByText(
+        'A assinatura deste valor seria a de quem pediu, e quem pede não assina: ninguém conseguirá concluir a aprovação. O pedido deve ser feito por outra pessoa.',
+      ),
+    ).toBeInTheDocument()
     await userEvent.click(
       within(esperando).getByRole('button', { name: 'Abrir Caixa de som' }),
     )

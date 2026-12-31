@@ -64,6 +64,14 @@ export function faixaDoValor(
     )[0]
 }
 
+/** Por que ninguém concluiria a aprovação: `deQuem` é a assinatura que falta ("a sua", "a de quem pediu"). */
+export function faltaQuemAssineEmTexto(
+  faixa: { exige_dupla_assinatura: boolean },
+  deQuem: string,
+): string {
+  return `${faixa.exige_dupla_assinatura ? 'Uma das duas assinaturas' : 'A assinatura'} deste valor seria ${deQuem}, e quem pede não assina: ninguém conseguirá concluir a aprovação.`
+}
+
 export type ParteDaRegua =
   | { tipo: 'faixa'; alcada: AlcadaAprovacao; repete: boolean }
   | { tipo: 'buraco'; texto: string }

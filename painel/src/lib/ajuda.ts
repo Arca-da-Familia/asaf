@@ -216,7 +216,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'No celular a tela abre no que espera a sua assinatura; "Ver todos os pedidos" mostra o quadro.',
     ],
     atencao:
-      'Quem solicita nunca aprova a própria compra: se o valor pede duas assinaturas e uma delas seria a sua, a tela avisa para outra pessoa fazer o pedido. O pedido de um mês anterior que ainda espera assinatura continua aparecendo, na faixa amarela, até ser decidido.',
+      'Quem solicita nunca aprova a própria compra: se a sua assinatura faz falta para concluir, a tela avisa para outra pessoa fazer o pedido. O pedido de um mês anterior que ainda espera assinatura continua aparecendo, na faixa amarela, até ser decidido.',
   },
   '/financeiro/reembolso-despesa': {
     paraQue:
