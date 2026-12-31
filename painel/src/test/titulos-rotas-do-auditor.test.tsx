@@ -63,6 +63,7 @@ const TITULO = {
   auditoria: { situacao: 'Pendente', aprovacoes: 0, quorum: 2, votos: [] },
   perguntas: [],
   lancado_por: null,
+  historico: [],
   lancado_em: null,
   dias_ate_o_lancamento: null,
   lancamento_tardio: false,

@@ -42,6 +42,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   registrarEntrada: vi.fn(),
   registrarSaidaComChave: vi.fn(),
   enviarComprovante: vi.fn(),
+  anexarNotaFiscal: vi.fn(),
 }))
 
 const linhaDaLista = (
@@ -665,6 +666,86 @@ describe('a página do título', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Título não encontrado.',
     )
+  })
+})
+
+describe('a nota fiscal e o histórico no título aberto', () => {
+  const notaDe = (nome: string) =>
+    new File(['%PDF'], nome, { type: 'application/pdf' })
+
+  it('conta o histórico, com a data e quem fez; "Lançado por" mostra o nome e o cargo', async () => {
+    vi.mocked(api.obterTitulo).mockResolvedValue(
+      tituloDetalhado({
+        historico: [
+          {
+            data: '2061-03-01',
+            texto: 'Lançado por Ana Teste, 1º Tesoureiro (Mensalidade)',
+          },
+          { data: '2061-03-11', texto: 'Passou do vencimento sem baixa' },
+        ],
+      }),
+    )
+    const { container } = desenhar('/financeiro/titulos/7')
+    const historico = await screen.findByRole('region', {
+      name: 'Histórico deste título',
+    })
+    const linhas = within(historico).getAllByRole('listitem')
+    expect(linhas.map((l) => l.textContent)).toEqual([
+      '01/03/2061 · Lançado por Ana Teste, 1º Tesoureiro (Mensalidade)',
+      '11/03/2061 · Passou do vencimento sem baixa',
+    ])
+    expect(
+      screen.getByText('Tesoureiro Teste, 1º Tesoureiro · 01/03/2061'),
+    ).toBeInTheDocument()
+    expect(await axe(container)).toHaveNoViolations()
+  })
+
+  it('anexa a nota de um título já lançado: escolhe o arquivo, confere e guarda; passa no axe', async () => {
+    const u = userEvent.setup()
+    vi.mocked(api.anexarNotaFiscal).mockResolvedValue({
+      mensagem: 'Nota fiscal anexada.',
+      nota_fiscal: '/uploads/comprovantes/n.pdf',
+    })
+    const { container } = desenhar('/financeiro/titulos/7')
+    expect(
+      await screen.findByText('Ainda não anexada · PDF ou foto'),
+    ).toBeInTheDocument()
+    const guardar = { name: 'Guardar a nota fiscal' }
+    // antes de escolher o arquivo não há o que guardar
+    expect(screen.queryByRole('button', guardar)).not.toBeInTheDocument()
+    await u.upload(screen.getByLabelText('Nota fiscal'), notaDe('nota.pdf'))
+    expect(await screen.findByText('nota.pdf')).toBeInTheDocument()
+    expect(api.anexarNotaFiscal).not.toHaveBeenCalled()
+    expect(await axe(container)).toHaveNoViolations()
+
+    vi.mocked(api.obterTitulo).mockResolvedValue(
+      tituloDetalhado({ nota_fiscal: '/uploads/comprovantes/n.pdf' }),
+    )
+    await u.dblClick(screen.getByRole('button', guardar))
+    expect(await screen.findByText('Nota fiscal anexada')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Ver nota fiscal' })).toBeVisible()
+    expect(screen.queryByLabelText('Nota fiscal')).not.toBeInTheDocument()
+    expect(api.anexarNotaFiscal).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(api.anexarNotaFiscal).mock.calls[0]![0]).toBe(7)
+  })
+
+  it('a recusa do servidor aparece e o arquivo escolhido continua lá', async () => {
+    const u = userEvent.setup()
+    vi.mocked(api.anexarNotaFiscal).mockRejectedValue(
+      new Error('Este título já tem a nota fiscal.'),
+    )
+    desenhar('/financeiro/titulos/7')
+    await u.upload(
+      await screen.findByLabelText('Nota fiscal'),
+      notaDe('outra.pdf'),
+    )
+    await u.click(
+      await screen.findByRole('button', { name: 'Guardar a nota fiscal' }),
+    )
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Este título já tem a nota fiscal.',
+    )
+    expect(screen.getByText('outra.pdf')).toBeInTheDocument()
   })
 })
 

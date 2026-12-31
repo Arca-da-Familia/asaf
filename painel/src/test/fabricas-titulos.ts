@@ -39,7 +39,13 @@ export function tituloDetalhado(
     exige_comprovante: false,
     auditoria: { situacao: 'Pendente', aprovacoes: 0, quorum: 2, votos: [] },
     perguntas: [],
-    lancado_por: 'Tesoureiro Teste',
+    lancado_por: 'Tesoureiro Teste, 1º Tesoureiro',
+    historico: [
+      {
+        data: '2061-03-01',
+        texto: 'Lançado por Tesoureiro Teste, 1º Tesoureiro (Mensalidade)',
+      },
+    ],
     lancado_em: '2061-03-01T12:00:00',
     dias_ate_o_lancamento: null,
     lancamento_tardio: false,

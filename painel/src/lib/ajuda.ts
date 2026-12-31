@@ -141,7 +141,7 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'Todos os títulos, a pagar e a receber, mês a mês, e a baixa de cada um (o registro de que foi pago ou recebido).',
     passos: [
       'No alto, escolha "Entradas", "Saídas" ou "Todos" e o mês nas setas (começa no mês atual); "Todo o período" mostra todos os meses.',
-      'Filtre por situação, tipo, categoria ou busca. "Em atraso" marca o que venceu e não foi pago.',
+      'Filtre por situação, tipo, categoria ou busca (no celular, em "Procurar e filtrar", no começo da tela). "Em atraso" marca o que venceu e não foi pago.',
       'Clique na descrição para abrir a página do título: de onde ele veio, as baixas, a nota fiscal e a situação na Auditoria do Conselho Fiscal.',
       'Num título em aberto, "Baixar" abre a janela da baixa; termine em "Confirmar baixa". "Novo título" abre a página de uma conta nova.',
       'A cobrança de um evento traz o número da inscrição. Quem desiste pelo link, depois de pagar, gera a devolução a pagar, na parte que a regra do evento manda.',
@@ -178,6 +178,8 @@ export const AJUDA: Record<string, AjudaDaTela> = {
       'Tudo sobre um título: valor, vencimento, quem paga ou recebe, a categoria e de onde ele veio.',
     passos: [
       'Em "Origem", veja de onde o título veio: a mensalidade e o mês, a parcela de uma negociação, uma compra, um reembolso, uma conta fixa ou um evento.',
+      'Se falta a nota fiscal, anexe o PDF ou a foto, confira e clique em "Guardar a nota fiscal". Depois de guardada, ela não pode ser trocada por aqui.',
+      'Em "Histórico deste título", veja quando ele foi lançado e por quem, se passou do vencimento, as baixas e os estornos.',
       'Em "Baixas", cada pagamento aparece com a forma, a data, a conta e o comprovante.',
       'Se o título está em aberto, "Dar baixa" registra o pagamento; em entradas, "Ver Pix" mostra o código.',
       'Embaixo, a situação na Auditoria do Conselho Fiscal e as perguntas do Conselho sobre este título.',

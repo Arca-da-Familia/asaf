@@ -7380,8 +7380,11 @@ export type TituloDetalhado = {
     data: string | null
     respostas: { texto: string; data: string | null }[]
   }[]
+  /** o nome e o cargo de quem lançou ("Fulana de Tal, 1º Tesoureiro"); nunca o e-mail */
   lancado_por: string | null
   lancado_em: string | null
+  /** o que aconteceu com o título, do mais antigo para o mais novo; `data` é só-dia (AAAA-MM-DD) */
+  historico: { data: string; texto: string }[]
   dias_ate_o_lancamento: number | null
   lancamento_tardio: boolean
   hoje: string
@@ -7389,6 +7392,17 @@ export type TituloDetalhado = {
 
 export function obterTitulo(idTitulo: number): Promise<TituloDetalhado> {
   return apiFetch(`/api/titulos/${idTitulo}`)
+}
+
+/** Anexa a nota fiscal a um título já lançado; `notaFiscal` é o caminho que `enviarComprovante` devolveu. Uma vez só: não troca a que já existe. */
+export function anexarNotaFiscal(
+  idTitulo: number,
+  notaFiscal: string,
+): Promise<{ mensagem: string; nota_fiscal: string }> {
+  return apiFetch(`/api/titulos/${idTitulo}/nota-fiscal`, {
+    method: 'POST',
+    body: JSON.stringify({ nota_fiscal: notaFiscal }),
+  })
 }
 
 export type DadosDoTituloNovo = {

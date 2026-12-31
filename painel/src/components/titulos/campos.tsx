@@ -56,6 +56,8 @@ export const TEXTO_ENQUANTO_SOBE = 'Espere o arquivo subir…'
 // o nome do arquivo e deixa tirar.
 export function Anexo({
   rotulo,
+  dica,
+  depoisDeSubir = 'anexado',
   valor,
   erro,
   aoAnexar,
@@ -63,6 +65,10 @@ export function Anexo({
   className,
 }: {
   rotulo: string
+  /** uma linha embaixo do rótulo, enquanto não há arquivo */
+  dica?: string
+  /** o que a tela diz do arquivo que terminou de subir ("Comprovante: anexado.") */
+  depoisDeSubir?: string
   valor: string
   erro?: string
   /** o caminho do arquivo no servidor; vazio quando a pessoa tira o anexo */
@@ -82,6 +88,9 @@ export function Anexo({
       <label htmlFor={id} className="mb-1 block text-sm font-medium">
         {rotulo}
       </label>
+      {dica && !valor && (
+        <p className="mb-2 text-xs text-muted-foreground">{dica}</p>
+      )}
       {/* o campo do navegador fica só para o teclado e o leitor de tela; quem aparece é o segundo rótulo, com a cara dos botões do sistema.
           O tipo da imagem (e não só a extensão) é o que faz o celular oferecer a câmera */}
       <input
@@ -134,7 +143,7 @@ export function Anexo({
       {valor && !enviando && (
         <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs">
           <span className="font-medium text-verde-texto">
-            {nomeDoCampo}: anexado.
+            {nomeDoCampo}: {depoisDeSubir}.
           </span>
           <span className="min-w-0 break-all text-muted-foreground">
             {NOMES_DOS_ANEXOS.get(valor)}

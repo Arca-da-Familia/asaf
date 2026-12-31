@@ -5,7 +5,8 @@ Uma linha por mudança, em linguagem de quem usa. O detalhe de cada versão est�
 ## v9.6d, ainda não publicada: Títulos do Financeiro
 
 - Entradas, Saídas e Todos ficam numa tela só, mês a mês, com as setas; "Todo o período" mostra todos os meses.
-- Cada título tem a sua página: de onde ele veio, as baixas, a nota fiscal e a situação na Auditoria do Conselho Fiscal.
+- Cada título tem a sua página: de onde ele veio, o histórico, as baixas, a nota fiscal e a situação na Auditoria do Conselho Fiscal.
+- A nota fiscal pode ser anexada a um título já lançado, e "Lançado por" mostra o nome e o cargo da pessoa.
 - No celular, cada título é um cartão com "Dar baixa", e "Procurar e filtrar" fica no começo da tela.
 - O cartão do título pago em parte diz quanto ainda falta.
 - No novo título pelo celular, a pergunta "Já foi recebido?" (ou "Já foi pago?") vem sem resposta marcada, e só depois dela o título é criado.

@@ -1,9 +1,10 @@
 // v9.6d - o título aberto (pedido do Presidente: "clicou no título, abre uma tela secundária"): os dados, de quem, a categoria, a ORIGEM (mensalidade e
-// competência, parcela de negociação, compra, reembolso, conta fixa, evento...), as baixas (forma, data, conta e comprovante), a nota fiscal, a situação
-// na Auditoria do Conselho Fiscal e as perguntas. Serve à página do título e ao painel ao lado da lista (com o menu do módulo recolhido).
+// competência, parcela de negociação, compra, reembolso, conta fixa, evento...), a nota fiscal (que pode ser anexada aqui), o histórico, as baixas
+// (forma, data, conta e comprovante), a situação na Auditoria do Conselho Fiscal e as perguntas. Serve à página do título e ao painel ao lado da lista (com o menu do módulo recolhido).
 import { Check, QrCode } from 'lucide-react'
 import type { ReactNode } from 'react'
 
+import { NotaFiscalDoTitulo } from '@/components/titulos/NotaFiscalDoTitulo'
 import { SituacaoDoTitulo, TipoDoTitulo } from '@/components/titulos/pecas'
 import { Button } from '@/components/ui/button'
 import { urlArquivo, type TituloDetalhado } from '@/lib/api'
@@ -158,21 +159,9 @@ export function DetalheDoTitulo({
             .filter(Boolean)
             .join(' · ') || '—'}
         </Dado>
-        <Dado rotulo="Nota fiscal">
-          {titulo.nota_fiscal ? (
-            <a
-              href={urlArquivo(titulo.nota_fiscal)}
-              target="_blank"
-              rel="noreferrer"
-              className="font-medium text-primary underline"
-            >
-              Ver nota fiscal
-            </a>
-          ) : (
-            'Não anexada'
-          )}
-        </Dado>
       </dl>
+
+      <NotaFiscalDoTitulo key={titulo.id_titulo} titulo={titulo} />
 
       {titulo.lancamento_tardio && (
         <p className="rounded-lg bg-ouro-tinta p-3 text-sm text-foreground">
@@ -182,6 +171,23 @@ export function DetalheDoTitulo({
       )}
 
       {celular && botoes}
+
+      <section aria-labelledby={`historico-${titulo.id_titulo}`}>
+        <h3
+          id={`historico-${titulo.id_titulo}`}
+          className="mb-2 text-base font-bold"
+        >
+          Histórico deste título
+        </h3>
+        <ul className="flex flex-col gap-1 text-sm text-foreground">
+          {titulo.historico.map((h, i) => (
+            <li key={i}>
+              <strong className="tabular-nums">{formatarDia(h.data)}</strong> ·{' '}
+              {h.texto}
+            </li>
+          ))}
+        </ul>
+      </section>
 
       <section aria-labelledby={`baixas-${titulo.id_titulo}`}>
         <h3
