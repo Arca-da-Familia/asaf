@@ -12,11 +12,15 @@ import sys
 from app import security
 from app.database import SessaoLocal
 from app.services import envio_de_avisos
+from scripts import conferir_link_de_descadastro
 
 
 def main() -> int:
     if not security.JWT_SECRET:
         print("[enviar-emails-de-avisos] JWT_SECRET ausente no ambiente: nada foi enviado")
+        return 1
+    if motivo := conferir_link_de_descadastro.motivo_para_nao_enviar():
+        print(f"::error::[enviar-emails-de-avisos] {motivo}: nenhum e-mail foi enviado")
         return 1
     db = SessaoLocal()
     try:
