@@ -9,8 +9,8 @@ import * as api from '@/lib/api'
 import { ConciliacaoPage } from '@/pages/Conciliacao'
 import { ExerciciosPage } from '@/pages/Exercicios'
 
-// Fechar o mês e fechar o exercício travam lançamentos e hoje não têm volta pelo sistema: a tela propõe o mês que já acabou e, antes do que trava
-// o que ainda está em uso, pergunta dizendo a consequência.
+// Fechar o mês e fechar o exercício travam lançamentos e hoje não têm volta pelo sistema: só fecham depois de acabar (decisão do Presidente,
+// 30/12/2026). A tela propõe o mês que já acabou, e o ano que corre nem tem o botão.
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
   listarExercicios: vi.fn(),
@@ -82,39 +82,13 @@ describe('Conciliação: fechar o mês', () => {
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 
-  it('no mês que ainda não acabou, pergunta dizendo o que trava, em que conta, e que não há volta; cancelar não fecha nada', async () => {
-    const u = await preencher('2027-01')
-    const janela = await screen.findByRole('alertdialog', {
-      name: 'Fechar 01/2027 antes de o mês acabar?',
-    })
-    expect(janela).toHaveTextContent('1.1.02 — Banco de teste')
-    expect(janela).toHaveTextContent('até 31/01/2027')
-    expect(janela).toHaveTextContent(
-      /recebimento, saída, transferência nem estorno/,
-    )
-    expect(janela).toHaveTextContent('não dá para reabrir o mês')
-    expect(api.fecharMes).not.toHaveBeenCalled()
-    expect(await axe(janela)).toHaveNoViolations()
-
-    await u.click(within(janela).getByRole('button', { name: 'Cancelar' }))
-    await waitFor(() =>
-      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument(),
-    )
-    expect(api.fecharMes).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: 'Fechar mês' })).toBeEnabled()
-  })
-
-  it('confirmado, fecha; e a recusa do servidor aparece no formulário', async () => {
+  it('a recusa do servidor (o mês que ainda não acabou) aparece no formulário, sem pergunta no meio', async () => {
     vi.mocked(api.fecharMes).mockRejectedValue(
-      new api.ApiError(400, 'Divergência de R$ 10,00'),
+      new api.ApiError(400, 'A competência 2027-01 ainda não acabou'),
     )
-    const u = await preencher('2027-01')
-    await u.click(
-      await screen.findByRole('button', { name: 'Fechar mesmo assim' }),
-    )
-    await waitFor(() => expect(api.fecharMes).toHaveBeenCalledTimes(1))
+    await preencher('2027-01')
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Divergência de R$ 10,00',
+      'A competência 2027-01 ainda não acabou',
     )
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
@@ -151,13 +125,17 @@ describe('Exercícios contábeis', () => {
     vi.mocked(api.fecharExercicio).mockResolvedValue({} as never)
   })
 
-  it('só o aberto tem o botão de fechar', async () => {
+  it('só o aberto de um ano que já acabou tem o botão de fechar; o do ano que corre diz quando', async () => {
     montar(<ExerciciosPage />)
     await screen.findByText(/Exercício 2025/)
-    expect(screen.getAllByRole('button', { name: 'Fechar' })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: 'Fechar' })).toHaveLength(1)
     expect(
-      within(cartao(2025) as HTMLElement).queryByRole('button'),
-    ).not.toBeInTheDocument()
+      within(cartao(2026) as HTMLElement).getByRole('button', {
+        name: 'Fechar',
+      }),
+    ).toBeEnabled()
+    expect(cartao(2027)).toHaveTextContent('Fecha depois de 31/12/2027')
+    expect(cartao(2025)).not.toHaveTextContent('Fecha depois')
   })
 
   it('pergunta com o ano e a consequência; cancelar não fecha; confirmar fecha o exercício daquele cartão', async () => {
@@ -169,7 +147,6 @@ describe('Exercícios contábeis', () => {
       'Nenhum lançamento com data de 2026 será mais aceito',
     )
     expect(janela).toHaveTextContent('não dá para reabrir')
-    expect(janela).not.toHaveTextContent('ainda não acabou')
     expect(await axe(janela)).toHaveNoViolations()
     await u.click(within(janela).getByRole('button', { name: 'Cancelar' }))
     expect(api.fecharExercicio).not.toHaveBeenCalled()
@@ -186,16 +163,6 @@ describe('Exercícios contábeis', () => {
     await waitFor(() =>
       expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument(),
     )
-  })
-
-  it('no ano que ainda não acabou, avisa que os lançamentos de hoje param', async () => {
-    await clicarFechar(2027)
-    expect(
-      await screen.findByRole('alertdialog', {
-        name: 'Fechar o exercício de 2027?',
-      }),
-    ).toHaveTextContent('O ano de 2027 ainda não acabou')
-    expect(api.fecharExercicio).not.toHaveBeenCalled()
   })
 
   it('a recusa do servidor aparece na tela, com a pergunta fechada', async () => {
